@@ -37,7 +37,7 @@ export const LiveCommand = {
           onClick={() =>
             setMessage((value) => ({
               ...value,
-              status: args.outcome,
+              status: args.outcome === "nonzero" ? "exited" : args.outcome,
               exit: args.outcome === "nonzero" ? 1 : undefined,
               output: args.output ? { output: "ready\n", cursor: 6, size: 6, truncated: false } : undefined,
               time: { created: 1, completed: 2 },

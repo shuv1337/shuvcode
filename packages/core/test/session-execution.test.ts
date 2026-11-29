@@ -43,6 +43,7 @@ import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Schedule,
 import { CallID } from "@opencode/schema/tool"
 import { eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
+import { noToolCalls } from "./lib/tool"
 
 const it = testEffect(
   AppNodeBuilder.build(
@@ -102,6 +103,7 @@ describe("SessionExecution lifecycle", () => {
                       messageID: SessionMessage.ID.make("msg_lease"),
                       id: CallID.make("call_lease"),
                       progress: () => Effect.void,
+                      tool: noToolCalls,
                     },
                   )
                   yield* Deferred.succeed(held, yield* activity.count(sessionID))

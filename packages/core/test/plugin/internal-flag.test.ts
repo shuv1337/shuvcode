@@ -155,7 +155,7 @@ describe("Flag-driven tool reloads", () => {
       yield* drain
       expect(builds.count).toBe(initial + 1)
       expect((yield* tools.list()).map((tool) => tool.id)).toContain(TodoTool.name)
-      expect((yield* tools.list()).map((tool) => tool.id)).toContain("opencode_artifact_create")
+      expect((yield* tools.list()).map((tool) => tool.id)).toContain("shuvcode_artifact_create")
       expect((yield* toolDefinitions(tools)).map((tool) => tool.name)).not.toContain("websearch")
 
       yield* config.setEntries([])

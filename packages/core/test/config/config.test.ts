@@ -36,7 +36,6 @@ import { location } from "../fixture/location"
 import { tmpdir, withTempDir } from "../fixture/tmpdir"
 import { advance, trackSleeps } from "../lib/clock"
 import { testEffect } from "../lib/effect"
-import { advance } from "../lib/clock"
 
 const it = testEffect(Layer.empty)
 const itWithPermissions = process.platform === "win32" || process.getuid?.() === 0 ? it.live.skip : it.live

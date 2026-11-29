@@ -41,6 +41,7 @@ import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { trackSleeps } from "./lib/clock"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { noToolCalls } from "./lib/tool"
 import { Permission } from "@opencode/core/permission"
 
 // Per-workspace experimental.location_idle_timeout, read by each location's Config.
@@ -337,6 +338,7 @@ describe("LocationActivity eviction", () => {
           SessionStore.node,
           LocationServiceMap.node,
           SessionExecution.node,
+          ToolActivity.node,
           LocationActivity.node,
         ]),
         [
@@ -344,7 +346,7 @@ describe("LocationActivity eviction", () => {
             makeGlobalNode({
               service: LocationServiceMap.Service,
               layer: locations,
-              deps: [Bus.node],
+              deps: [Bus.node, ToolActivity.node],
             }),
           ),
         ],
@@ -537,7 +539,9 @@ const toolLocations = Layer.effect(
                       const result = yield* activity
                         .lease(sessionID)
                         .pipe(
-                          Effect.andThen(execute(tool, {}, { sessionID, ...context }).pipe(Effect.orDie)),
+                          Effect.andThen(
+                            execute(tool, {}, { sessionID, ...context, tool: noToolCalls }).pipe(Effect.orDie),
+                          ),
                           Effect.scoped,
                         )
                       const item = result.content[0]
@@ -711,7 +715,7 @@ describe("LocationActivity tool leases", () => {
       const running = yield* execution.resume(sessionID).pipe(Effect.exit, Effect.forkScoped)
       yield* Deferred.await(gate.started)
 
-      yield* TestClock.adjust("5 seconds")
+      yield* TestClock.adjust("4 seconds")
       expect(yield* map.keys).toEqual([ref])
       expect(interrupted).toEqual([])
       yield* TestClock.adjust("2 seconds")

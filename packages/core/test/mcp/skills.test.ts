@@ -147,13 +147,16 @@ describe("MCP skills", () => {
     return { server, place, capabilities }
   })
 
+  const offersSkills = (capabilities: unknown) =>
+    isRecord(capabilities) &&
+    isRecord(capabilities.extensions) &&
+    "io.modelcontextprotocol/skills" in capabilities.extensions
+
   it.live("advertises and lists skills by default on latest without reading their files", () =>
     Effect.gen(function* () {
       const { server, place, capabilities } = yield* advertised()
       yield* until("the skill", place.skills.list(), (list) => list.some((skill) => skill.id === "team:deploy"))
-      expect(capabilities).toContainEqual(
-        expect.objectContaining({ extensions: { "io.modelcontextprotocol/skills": {} } }),
-      )
+      expect(capabilities.some(offersSkills)).toBe(true)
       expect(server.seen.methods).not.toContain("resources/read")
     }),
   )
@@ -162,9 +165,7 @@ describe("MCP skills", () => {
     Effect.gen(function* () {
       const { server, place, capabilities } = yield* advertised(new ConfigExperimental.Info({ mcp_skills: false }))
       expect(capabilities.length).toBeGreaterThan(0)
-      capabilities.forEach((item) =>
-        expect(item).not.toMatchObject({ extensions: { "io.modelcontextprotocol/skills": {} } }),
-      )
+      expect(capabilities.some(offersSkills)).toBe(false)
       expect(server.seen.methods.filter((method) => method.startsWith("skills/"))).toEqual([])
       expect(yield* place.skills.list()).toEqual([])
     }),
