@@ -245,6 +245,11 @@ describe("MCP tools", () => {
         (yield* run('return await tools.shuvcode.list_mcp_events({ server: "fixture" })')).output?.output,
       )
       expect(events).toEqual({ events: [{ server: "fixture", event: "job.finished", args: {}, data: {} }] })
+      expect(asked.at(-1)).toMatchObject({
+        action: "opencode_list_mcp_events",
+        resources: ["fixture"],
+        save: ["fixture"],
+      })
       yield* place.mcp.disconnect("direct")
       expect(
         (yield* run('return await tools.shuvcode.list_mcp_events({ server: "direct" })')).output?.output,
