@@ -2,6 +2,21 @@
 
 Release notes for OpenCode V2, newest first.
 
+## v2.4.2-shuv.3 — 2026-11-28
+
+Fork release syncing upstream `dev` (`2b8f912c86`, 89 commits beyond `v2.4.2` in [#524](https://github.com/shuv1337/shuvcode/pull/524)) and setting **S2Code Dark (`s2-dark`)** as the default theme across both the Terminal UI and Web/App UI ([#525](https://github.com/shuv1337/shuvcode/pull/525)).
+
+### Highlights
+
+- **S2Code Dark (`s2-dark`) Default Theme ([#525](https://github.com/shuv1337/shuvcode/pull/525)):** Unifies the default Terminal UI (`packages/tui`) and Web/App UI (`packages/ui` + `packages/app`) around deep obsidian-slate surfaces (`#0c1119` / `#121923` / `#161d28` / `#1b232f` / `#1f2835`), crisp cool-white/slate text, and calm steel-blue accents (`#60a5fa` / `#93c5fd` / `#2f6fb8`) with zero purple/indigo tints and no amber primary chrome.
+  - Ships a native V2 dual-mode TUI theme (`dark` + `light`), recovers safely when a custom `s2-dark.json` is invalid, and guards composer effort/variant contrast with alpha-composited WCAG AA checks across built-in and custom themes.
+  - Ships a synchronous `s2-dark` default and fallback for Web/App with zero-FOUC cold-paint preload (`oc-theme-preload.js`), full WCAG AA light/dark contrast, and all prior themes (`nightowl`, `opencode`, `opencode-classic`, `oc-2`, and custom themes) preserved.
+- **Upstream `dev` Sync to `2b8f912c86` ([#524](https://github.com/shuv1337/shuvcode/pull/524)):** Incorporates 89 upstream commits beyond `v2.4.2`, including Spaces (`20261123115523_space` migration and protocol support), unconditional model speeds, Code Mode `agent()` / `llm()` with hardened permission and orphan/descendant restart cleanup, experimental binary WebSocket attachments, invalid `service.json` protection, and enriched mobile push payloads while preserving all Shuvcode fork deltas (OSC 7577 v0.5, default-on MCP Skills, hidden Claude Agent SDK, root-family permissions, and `shuvcode` identity).
+
+### Rollback
+
+Roll back to `v2.4.2-shuv.2`.
+
 ## v2.4.2-shuv.2 — 2026-11-26
 
 Fork release on upstream `v2.4.2` (`fc31a48531`) adding native OSC 7577 Program Resume support to the full TUI ([#522](https://github.com/shuv1337/shuvcode/pull/522)).
