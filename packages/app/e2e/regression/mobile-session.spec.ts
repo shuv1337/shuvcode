@@ -328,7 +328,11 @@ test.describe("touch", () => {
     await expect(page).toHaveURL(new RegExp(`/session/${fixture.sourceID}$`))
     await expect(drawer).toBeHidden()
     await expect(trigger).toContainText(fixture.expected.sourceTitle)
-    await expect(trigger).toBeFocused()
+    // Depending on lazy session-route chunk timing, focus either stays on the closed drawer's
+    // trigger or is handed off from that trigger to the session composer by ComposerFocusProvider.
+    await expect(
+      page.locator('[data-slot="mobile-tabs-trigger"]:focus, [data-component="composer-editor"]:focus'),
+    ).toHaveCount(1)
     await trigger.click()
     await drawer.getByRole("button", { name: "Home", exact: true }).click()
     await expect(page).toHaveURL("/")
