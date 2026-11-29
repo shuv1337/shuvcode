@@ -1,13 +1,22 @@
 ;(function () {
-  var key = "opencode-theme-id"
-  var themeId = localStorage.getItem(key) || "s2-dark"
+  // Storage access throws where localStorage is blocked; treat that as nothing stored.
+  var read = function (key) {
+    try {
+      return localStorage.getItem(key)
+    } catch (e) {
+      return null
+    }
+  }
 
-  var scheme = localStorage.getItem("opencode-color-scheme") || "system"
+  var themeId = read("opencode-theme-id") || "s2-dark"
+
+  var scheme = read("opencode-color-scheme") || "system"
   var isDark = scheme === "dark" || (scheme === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
   var mode = isDark ? "dark" : "light"
 
   // S2Code Dark is the default theme; its deep background is checked against the theme file in theme-preload.test.ts.
-  var background = themeId === "oc-2" ? (isDark ? "#080808" : "#fafafa") : isDark ? "#121923" : "#eff2f9"
+  var s2 = themeId === "s2-dark"
+  var background = s2 ? (isDark ? "#121923" : "#eff2f9") : isDark ? "#080808" : "#fafafa"
 
   document.documentElement.dataset.theme = themeId
   document.documentElement.dataset.colorScheme = mode
@@ -19,7 +28,9 @@
 
   if (themeId === "oc-2") return
 
-  var css = localStorage.getItem("opencode-theme-css-" + mode)
+  var css = read("opencode-theme-css-" + mode)
+  // A first start has no cached colors yet: paint S2Code Dark's deep background until the theme applies.
+  if (!css && s2) css = "--v2-background-bg-deep:" + background + ";"
   if (css) {
     var style = document.createElement("style")
     style.id = "oc-theme-preload"

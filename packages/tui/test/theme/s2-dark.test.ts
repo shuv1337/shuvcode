@@ -2,17 +2,9 @@ import { expect, test } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { resolveThemeDocument, rgbToOklch, themeModes } from "@opencode/theme/tui"
 import { allThemes, DEFAULT_THEME_NAME, getDefaultTheme, getS2DarkTheme } from "../../src/theme"
+import { contrastRatio } from "../../src/theme/color"
 
 const modes = ["dark", "light"] as const
-
-function contrast(first: RGBA, second: RGBA) {
-  const luminance = (color: RGBA) =>
-    [color.r, color.g, color.b]
-      .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
-      .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index]!, 0)
-  const [high, low] = [luminance(first), luminance(second)].sort((a, b) => b - a)
-  return (high! + 0.05) / (low! + 0.05)
-}
 
 function colors(value: unknown, path: string): [string, RGBA][] {
   if (value instanceof RGBA) return [[path, value]]
@@ -29,7 +21,7 @@ test("s2-dark is the registered default theme", () => {
   expect(themeModes(getDefaultTheme())).toEqual(["light", "dark"])
 })
 
-test.each(modes)("s2-dark %s text, feedback and actions meet WCAG AA", (mode) => {
+test.each(modes)("s2-dark %s text, feedback, actions and diffs meet WCAG AA", (mode) => {
   const theme = resolveThemeDocument(getDefaultTheme(), mode)
   const background = theme.background.base
   const pairs: [string, RGBA, RGBA][] = [
@@ -51,9 +43,16 @@ test.each(modes)("s2-dark %s text, feedback and actions meet WCAG AA", (mode) =>
     ["markdown strong", theme.markdown.strong, background],
     ["markdown heading", theme.markdown.heading, background],
     ["markdown link", theme.markdown.link, background],
+    ["diff added", theme.diff.text.added, theme.diff.background.added],
+    ["diff removed", theme.diff.text.removed, theme.diff.background.removed],
+    ["diff context", theme.diff.text.context, theme.diff.background.context],
+    ["diff added gutter", theme.diff.lineNumber.text, theme.diff.lineNumber.background.added],
+    ["diff removed gutter", theme.diff.lineNumber.text, theme.diff.lineNumber.background.removed],
+    ["diff added sign", theme.diff.highlight.added, theme.diff.lineNumber.background.added],
+    ["diff removed sign", theme.diff.highlight.removed, theme.diff.lineNumber.background.removed],
   ]
   const failures = pairs.flatMap(([name, foreground, back]) => {
-    const ratio = contrast(foreground, back)
+    const ratio = contrastRatio(foreground, back)
     return ratio >= 4.5 ? [] : [`${name}: ${ratio.toFixed(2)}`]
   })
   expect(failures).toEqual([])

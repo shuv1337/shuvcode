@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_THEME_NAME,
   allThemes,
+  getDefaultTheme,
   hasTheme,
   parseTheme,
   setCustomThemes,
@@ -320,10 +321,12 @@ const themeContext = createSimpleContext({
       try {
         return loadTheme(sources[name], name, store.mode, newDesigns())
       } catch (error) {
-        if (name === DEFAULT_THEME_NAME) throw error
+        // A custom file may shadow the default theme's name; only the built-in default is unrecoverable.
+        const fallback = getDefaultTheme()
+        if (sources[name] === fallback) throw error
         themeErrors.emit(name, error)
         setStore("active", DEFAULT_THEME_NAME)
-        return loadTheme(sources[DEFAULT_THEME_NAME], DEFAULT_THEME_NAME, store.mode, newDesigns())
+        return loadTheme(fallback, DEFAULT_THEME_NAME, store.mode, newDesigns())
       }
     })
     const modes = () => selected().modes

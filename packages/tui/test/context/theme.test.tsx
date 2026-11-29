@@ -4,8 +4,14 @@ import { testRender } from "@opentui/solid"
 import { expect, test } from "bun:test"
 import { resolveThemeDocument } from "@opencode/theme/tui"
 import { ConfigProvider, useConfig, type Info } from "../../src/config"
-import { ThemeProvider, useTheme, useThemes } from "../../src/context/theme"
-import { DEFAULT_THEME_NAME, getDefaultTheme, getOpenCodeTheme, getOpenCodeClassicTheme } from "../../src/theme"
+import { ThemeProvider, useTheme, useThemes, type ThemeError } from "../../src/context/theme"
+import {
+  DEFAULT_THEME_NAME,
+  getDefaultTheme,
+  getOpenCodeTheme,
+  getOpenCodeClassicTheme,
+  setCustomThemes,
+} from "../../src/theme"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
@@ -178,6 +184,56 @@ test("removing theme or theme.name from config reverts to the default theme", as
     expect(themes.selected).toBe(DEFAULT_THEME_NAME)
     expect(theme.background.base.equals(defaultLight)).toBeTrue()
   } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("an invalid custom file named like the default theme recovers to the built-in default", async () => {
+  let theme!: ReturnType<typeof useTheme>
+  let themes: ReturnType<typeof useThemes> | undefined
+  let failure: ThemeError | undefined
+  let unsubscribe: (() => void) | undefined
+  const discovery = Promise.withResolvers<Record<string, unknown>>()
+  function Probe() {
+    theme = useTheme()
+    themes = useThemes()
+    unsubscribe = themes.onError((error) => (failure = error))
+    return null
+  }
+  const app = await testRender(
+    () => (
+      <ConfigProvider config={createTuiResolvedConfig({ theme: { name: DEFAULT_THEME_NAME } })}>
+        <ThemeProvider mode="dark" source={{ discover: () => discovery.promise }}>
+          <Probe />
+        </ThemeProvider>
+      </ConfigProvider>
+    ),
+    { width: 20, height: 2 },
+  )
+  const deadline = Date.now() + 2000
+  const until = async (done: () => boolean) => {
+    while (!done()) {
+      if (Date.now() > deadline) throw new Error("timed out waiting for the theme")
+      await Bun.sleep(10)
+    }
+  }
+
+  try {
+    discovery.resolve({ [DEFAULT_THEME_NAME]: { base: {}, dark: {} } })
+    await until(() => themes?.ready === true)
+    const builtIn = resolveThemeDocument(getDefaultTheme(), "dark").background.base
+    expect(themes?.selected).toBe(DEFAULT_THEME_NAME)
+    expect(theme.background.base.equals(builtIn)).toBeTrue()
+    expect(failure?.name).toBe(DEFAULT_THEME_NAME)
+    expect(failure?.error).toBeInstanceOf(Error)
+
+    // A valid file with the same name still overrides the built-in default.
+    setCustomThemes({ [DEFAULT_THEME_NAME]: getOpenCodeTheme() })
+    const opencode = resolveThemeDocument(getOpenCodeTheme(), "dark").background.base
+    await until(() => theme.background.base.equals(opencode))
+  } finally {
+    unsubscribe?.()
+    setCustomThemes({})
     app.renderer.destroy()
   }
 })

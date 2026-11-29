@@ -33,6 +33,8 @@ export type CachedTheme =
 
 type ThemeData = {
   readonly committed: ThemeSelection
+  /** What the window shows for a theme that failed or will not arrive; always present in `themes`. */
+  readonly fallbackId: string
   readonly systemMode: ResolvedMode
   /** `settled` once every theme source has registered what it will: a missing registered theme is not coming. */
   readonly registration: "pending" | "settled"
@@ -110,14 +112,24 @@ export function createThemeState(input: {
   readonly systemMode: ResolvedMode
   readonly defaultTheme: DesktopTheme
   readonly bundled: ReadonlySet<string>
+  /** Themes available without an import, such as a product default that must paint on the first frame. */
+  readonly initialThemes?: Readonly<Record<string, DesktopTheme>>
+  /** Shown instead of a theme that failed or will not arrive; must be one of the available themes. */
+  readonly fallbackId?: string
 }): ThemeTransition {
+  const themes: Readonly<Record<string, DesktopTheme>> = {
+    ...input.initialThemes,
+    [DEFAULT_THEME_ID]: input.defaultTheme,
+  }
+
   return reconcile(
     {
       status: "committed",
       committed: { themeId: input.themeId, scheme: input.scheme },
+      fallbackId: input.fallbackId && themes[input.fallbackId] ? input.fallbackId : DEFAULT_THEME_ID,
       systemMode: input.systemMode,
       registration: "pending",
-      themes: { [DEFAULT_THEME_ID]: input.defaultTheme },
+      themes,
       loads: {},
       failed: {},
       issued: 0,
@@ -231,7 +243,11 @@ export function transitionTheme(
 
     case "theme.unregistered": {
       // A theme registered again under the same id replaced this one; leave it.
-      if (event.theme.id === DEFAULT_THEME_ID || state.themes[event.theme.id] !== event.theme)
+      if (
+        event.theme.id === DEFAULT_THEME_ID ||
+        event.theme.id === state.fallbackId ||
+        state.themes[event.theme.id] !== event.theme
+      )
         return { state, effects: NO_EFFECTS }
 
       return reconcile({ ...state, themes: omit(state.themes, [event.theme.id]) }, bundled, NO_EFFECTS)
@@ -331,9 +347,9 @@ export function selectCommittedThemeId(state: ThemeMachineState, bundled: Readon
 
   if (id === DEFAULT_THEME_ID || state.themes[id]) return id
 
-  if (bundled.has(id)) return state.failed[id] ? DEFAULT_THEME_ID : id
+  if (bundled.has(id)) return state.failed[id] ? state.fallbackId : id
 
-  return state.registration === "pending" ? id : DEFAULT_THEME_ID
+  return state.registration === "pending" ? id : state.fallbackId
 }
 
 export function selectThemeId(state: ThemeMachineState, bundled: ReadonlySet<string>) {

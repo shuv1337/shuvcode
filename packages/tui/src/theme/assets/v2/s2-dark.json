@@ -272,7 +272,7 @@
       "text": {
         "added": "#047857",
         "removed": "#b91c1c",
-        "context": "#64748b",
+        "context": "#56637a",
         "hunkHeader": "#475569"
       },
       "background": {
@@ -281,11 +281,11 @@
         "context": "$hue.neutral.700"
       },
       "highlight": {
-        "added": "#059669",
-        "removed": "#dc2626"
+        "added": "#065f46",
+        "removed": "#991b1b"
       },
       "lineNumber": {
-        "text": "#64748b",
+        "text": "#475569",
         "background": {
           "added": "#d1f0df",
           "removed": "#f9d6d6"

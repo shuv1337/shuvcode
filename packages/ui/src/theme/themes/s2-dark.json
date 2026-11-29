@@ -20,19 +20,19 @@
       "text-stronger": "#0f172aff",
       "text-strong": "#0f172aff",
       "text-base": "#475569ff",
-      "text-weak": "#64748bff",
+      "text-weak": "#56637aff",
       "surface-raised-stronger-non-alpha": "#ffffffff",
       "surface-raised-base-hover": "#f1f5f9ff",
       "icon-base": "#64748bff",
       "icon-weak-base": "#cbd5e1ff",
       "icon-warning-base": "#d97706ff",
       "icon-interactive-base": "#2563ebff",
-      "syntax-comment": "#64748bff",
+      "syntax-comment": "#56637aff",
       "syntax-string": "#047857ff",
       "syntax-keyword": "#0369a1ff",
       "syntax-primitive": "#1d4ed8ff",
       "syntax-property": "#c2410cff",
-      "syntax-type": "#a16207ff",
+      "syntax-type": "#854d0eff",
       "syntax-constant": "#0f766eff",
       "syntax-punctuation": "#475569ff",
       "syntax-operator": "#475569ff",
@@ -49,7 +49,8 @@
     },
     "v2Overrides": {
       "v2-avatar-bg-purple": "#475569ff",
-      "v2-avatar-border-purple": "#334155ff"
+      "v2-avatar-border-purple": "#334155ff",
+      "v2-text-text-faint": "#5b677cff"
     }
   },
   "dark": {

@@ -1,7 +1,9 @@
 import { RGBA, TextAttributes, type BoxRenderable } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { createMemo, createSignal, Show } from "solid-js"
+import type { ResolvedTheme } from "@opencode/theme/tui"
 import { useTheme } from "../../context/theme"
+import { contrastRatio } from "../../theme/color"
 import { Locale } from "../../util/locale"
 import { stringWidth } from "../../util/string-width"
 
@@ -91,7 +93,7 @@ export function PromptMetadataRow(props: {
                   </text>
                   <text
                     flexShrink={0}
-                    fg={fade(theme.text.formfield.selected, props.variantAlpha)}
+                    fg={fade(promptVariantColor(theme), props.variantAlpha)}
                     attributes={TextAttributes.BOLD}
                   >
                     {variant()}
@@ -128,6 +130,12 @@ export function PromptMetadataRow(props: {
       </Show>
     </box>
   )
+}
+
+/** The selected variant reads as a form selection, unless the theme's selection color is unreadable on the prompt. */
+export function promptVariantColor(theme: ResolvedTheme) {
+  const selected = theme.text.formfield.selected
+  return contrastRatio(selected, theme.decrease(theme.background.raised.base)) >= 4.5 ? selected : theme.text.base
 }
 
 function fade(color: RGBA, alpha: number) {

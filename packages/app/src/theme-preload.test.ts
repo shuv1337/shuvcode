@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test"
+import { beforeEach, describe, expect, spyOn, test } from "bun:test"
 import type { DesktopTheme } from "@opencode/ui/theme/types"
 import { resolveThemeVariantV2 } from "@opencode/ui/theme/v2/resolve"
 
@@ -41,6 +41,55 @@ describe("theme preload", () => {
       expect(document.documentElement.style.backgroundColor).toBe(deepBackground(scheme))
     },
   )
+
+  test.each(["light", "dark"] as const)("paints S2Code Dark's deep background on a first %s start", (scheme) => {
+    localStorage.setItem("opencode-color-scheme", scheme)
+    run()
+
+    const style = document.getElementById("oc-theme-preload")?.textContent
+    expect(style).toContain(`color-scheme:${scheme}`)
+    expect(style).toContain(`--v2-background-bg-deep:${deepBackground(scheme)};`)
+  })
+
+  test("prefers the cached S2Code Dark css over the first-start background", () => {
+    localStorage.setItem("opencode-color-scheme", "dark")
+    localStorage.setItem("opencode-theme-css-dark", "--background-base:#010203;")
+    run()
+
+    const style = document.getElementById("oc-theme-preload")?.textContent
+    expect(style).toContain("--background-base:#010203;")
+    expect(style).not.toContain("--v2-background-bg-deep")
+  })
+
+  test("treats blocked storage as nothing stored", () => {
+    setSystemDark(true)
+    const getItem = spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError")
+    })
+    try {
+      run()
+    } finally {
+      getItem.mockRestore()
+    }
+
+    expect(document.documentElement.dataset.theme).toBe("s2-dark")
+    expect(document.documentElement.dataset.colorScheme).toBe("dark")
+    expect(document.documentElement.style.backgroundColor).toBe(deepBackground("dark"))
+    expect(document.getElementById("oc-theme-preload")?.textContent).toContain("--v2-background-bg-deep")
+  })
+
+  test.each([
+    { scheme: "light", background: "#fafafa" },
+    { scheme: "dark", background: "#080808" },
+  ])("keeps the neutral $scheme background for another stored theme", ({ scheme, background }) => {
+    localStorage.setItem("opencode-theme-id", "nightowl")
+    localStorage.setItem("opencode-color-scheme", scheme)
+    run()
+
+    expect(document.documentElement.dataset.theme).toBe("nightowl")
+    expect(document.documentElement.style.backgroundColor).toBe(background)
+    expect(document.getElementById("oc-theme-preload")).toBeNull()
+  })
 
   test.each([
     { scheme: "light", background: "#fafafa" },
