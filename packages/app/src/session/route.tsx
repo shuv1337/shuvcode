@@ -32,7 +32,6 @@ import { sessionDocumentTitle, sessionModelDirectory, sessionRouteView, viewedSe
 import { createSessionResolution } from "./session-resolution"
 import { SessionScreenView } from "./screen"
 import { PreparingComposer } from "./preparing-composer"
-import { ComposerFocusProvider } from "./composer/focus"
 import { INITIAL_SESSION_VIEWED_STATE, transitionSessionViewed, type SessionViewedState } from "./viewed-machine"
 
 export function TargetSessionRouteContent() {
@@ -90,51 +89,49 @@ export function TargetSessionRouteContent() {
       <ModelsProvider directory={modelDirectory()}>
         <TargetSessionSettingsCommand />
         <SessionRouteErrorBoundary sessionID={params.id} serverKey={requireServerKey(params.serverKey)}>
-          <ComposerFocusProvider sessionID={params.id}>
-            <Switch>
-              <Match when={view().type === "incompatible"}>
+          <Switch>
+            <Match when={view().type === "incompatible"}>
+              <SessionStatePanel>
+                <ServerUnavailablePanel reason="incompatible" onClose={closeTab} />
+              </SessionStatePanel>
+            </Match>
+            <Match when={preparing()} keyed>
+              {(value) => <PreparingSession sessionID={value.sessionID} pending={value.pending} />}
+            </Match>
+            {/* Not keyed: the session providers stay mounted while tabs switch between resolved sessions. */}
+            <Match when={view().type === "ready"}>
+              <LocationProvider directory={directory()}>
+                <SessionUIProvider directory={directory()} server={server.key}>
+                  <TargetSessionPage />
+                </SessionUIProvider>
+              </LocationProvider>
+            </Match>
+            <Match when={view().type === "not-found"}>
+              <SessionStatePanel>
+                <SessionNotFoundPanel sessionID={params.id} serverKey={server.key} />
+              </SessionStatePanel>
+            </Match>
+            <Match when={failure()} keyed>
+              {(value) => (
                 <SessionStatePanel>
-                  <ServerUnavailablePanel reason="incompatible" onClose={closeTab} />
+                  <ErrorPage error={value.error} />
                 </SessionStatePanel>
-              </Match>
-              <Match when={preparing()} keyed>
-                {(value) => <PreparingSession sessionID={value.sessionID} pending={value.pending} />}
-              </Match>
-              {/* Not keyed: the session providers stay mounted while tabs switch between resolved sessions. */}
-              <Match when={view().type === "ready"}>
-                <LocationProvider directory={directory()}>
-                  <SessionUIProvider directory={directory()} server={server.key}>
-                    <TargetSessionPage />
-                  </SessionUIProvider>
-                </LocationProvider>
-              </Match>
-              <Match when={view().type === "not-found"}>
-                <SessionStatePanel>
-                  <SessionNotFoundPanel sessionID={params.id} serverKey={server.key} />
-                </SessionStatePanel>
-              </Match>
-              <Match when={failure()} keyed>
-                {(value) => (
-                  <SessionStatePanel>
-                    <ErrorPage error={value.error} />
-                  </SessionStatePanel>
-                )}
-              </Match>
-              <Match when={view().type === "signed-out"}>
-                <SessionStatePanel>
-                  <ServerSignedOutPanel conn={server.conn} />
-                </SessionStatePanel>
-              </Match>
-              <Match when={view().type === "unreachable"}>
-                <SessionStatePanel>
-                  <ServerUnavailablePanel reason="unreachable" onClose={closeTab} />
-                </SessionStatePanel>
-              </Match>
-              <Match when={view().type === "resolving"}>
-                <PendingSessionState sessionID={params.id} />
-              </Match>
-            </Switch>
-          </ComposerFocusProvider>
+              )}
+            </Match>
+            <Match when={view().type === "signed-out"}>
+              <SessionStatePanel>
+                <ServerSignedOutPanel conn={server.conn} />
+              </SessionStatePanel>
+            </Match>
+            <Match when={view().type === "unreachable"}>
+              <SessionStatePanel>
+                <ServerUnavailablePanel reason="unreachable" onClose={closeTab} />
+              </SessionStatePanel>
+            </Match>
+            <Match when={view().type === "resolving"}>
+              <PendingSessionState sessionID={params.id} />
+            </Match>
+          </Switch>
         </SessionRouteErrorBoundary>
       </ModelsProvider>
     </>
