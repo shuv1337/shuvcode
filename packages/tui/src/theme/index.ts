@@ -6,11 +6,13 @@ import {
   type ModeDefinition,
 } from "@opencode/theme/tui"
 import { resolveThemeColors } from "./resolve"
-import { DEFAULT_THEME_NAME, DEFAULT_THEMES, type Theme, type ThemeV1Json } from "./v1"
+import { DEFAULT_THEMES, type Theme, type ThemeV1Json } from "./v1"
+import { DEFAULT_THEME_NAME, getS2DarkTheme } from "./default"
 import opencodeClassic from "./assets/v2/opencode-classic.json" with { type: "json" }
 import opencode from "./assets/v2/opencode.json" with { type: "json" }
 
-export { DEFAULT_THEME_NAME, DEFAULT_THEMES, type Theme, type ThemeV1Json } from "./v1"
+export { DEFAULT_THEMES, type Theme, type ThemeV1Json } from "./v1"
+export { DEFAULT_THEME_NAME, getDefaultTheme, getS2DarkTheme } from "./default"
 
 export type ThemeDocumentSource = Record<string, unknown>
 
@@ -43,6 +45,7 @@ function listThemes(): Record<string, ThemeDocumentSource> {
     ...DEFAULT_THEMES,
     opencode: getOpenCodeTheme(),
     "opencode-classic": getOpenCodeClassicTheme(),
+    "s2-dark": getS2DarkTheme(),
     ...customThemes,
   }
   return {

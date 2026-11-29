@@ -34,8 +34,6 @@ import zenburn from "./assets/zenburn.json" with { type: "json" }
 
 export type { ColorValue, Theme, ThemeColor, ThemeV1Json } from "@opencode/theme/tui/v1"
 
-export const DEFAULT_THEME_NAME = "nightowl"
-
 export const DEFAULT_THEMES: Record<string, ThemeV1Json> = {
   aura,
   ayu,

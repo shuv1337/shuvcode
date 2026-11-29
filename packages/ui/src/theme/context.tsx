@@ -102,6 +102,7 @@ const names = new Map(
     palenight: "Palenight",
     poimandres: "Poimandres",
     rosepine: "Rose Pine",
+    "s2-dark": "S2Code Dark",
     sakura: "Sakura",
     shadesofpurple: "Shades of Purple",
     solarized: "Solarized",

@@ -10,7 +10,7 @@ import {
   resolveRunTheme,
   type RunTheme,
 } from "../../src/mini/theme"
-import { DEFAULT_THEME_NAME, DEFAULT_THEMES, getOpenCodeTheme, parseTheme } from "../../src/theme"
+import { DEFAULT_THEMES, getDefaultTheme, getOpenCodeTheme, parseTheme } from "../../src/theme"
 import { generateSystem } from "../../src/theme/system"
 import { tmpdir } from "../fixture/fixture"
 
@@ -156,7 +156,7 @@ test.each(["light", "dark"] as const)("uses shared %s defaults and named built-i
     const theme = await resolveRunTheme(renderer({ colors }), { name, mode })
     const expected = resolveThemeDocument(
       name === undefined
-        ? parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME])
+        ? parseTheme(getDefaultTheme())
         : name === "opencode"
           ? getOpenCodeTheme()
           : parseTheme(DEFAULT_THEMES[name]),
@@ -260,7 +260,7 @@ test.each(["light", "dark"] as const)(
 test.each(["light", "dark"] as const)(
   "falls back to shared %s defaults for unknown or invalid themes",
   async (mode) => {
-    const expected = resolveThemeDocument(parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME]), mode)
+    const expected = resolveThemeDocument(parseTheme(getDefaultTheme()), mode)
     for (const source of [
       { [mode]: { categorical: [] } },
       { [mode]: { text: { base: "$missing" } } },
@@ -289,7 +289,7 @@ test.each(["light", "dark"] as const)("resolves dark-only Aura on an automatic %
   try {
     expectFooter(
       theme,
-      resolveThemeDocument(parseTheme(DEFAULT_THEMES[mode === "light" ? DEFAULT_THEME_NAME : "aura"]), mode),
+      resolveThemeDocument(parseTheme(mode === "light" ? getDefaultTheme() : DEFAULT_THEMES.aura!), mode),
     )
     expect(rgba(theme.background).toInts()).toEqual(RGBA.fromHex(colors.defaultBackground!).toInts())
   } finally {
@@ -313,7 +313,7 @@ test.each(["light", "dark"] as const)(
       try {
         expectFooter(
           theme,
-          resolveThemeDocument(parseTheme(requested === mode ? source : DEFAULT_THEMES[DEFAULT_THEME_NAME]), requested),
+          resolveThemeDocument(parseTheme(requested === mode ? source : getDefaultTheme()), requested),
         )
       } finally {
         theme.block.syntax?.destroy()
@@ -323,7 +323,7 @@ test.each(["light", "dark"] as const)(
 )
 
 test.each(["light", "dark"] as const)("handles unavailable palettes in %s mode", async (mode) => {
-  const fallbackExpected = resolveThemeDocument(parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME]), mode)
+  const fallbackExpected = resolveThemeDocument(parseTheme(getDefaultTheme()), mode)
   const opencode = resolveThemeDocument(getOpenCodeTheme(), mode)
   for (const input of [
     { fail: true },
@@ -360,7 +360,7 @@ test("uses refreshed background brightness rather than stale mode or ANSI slot z
 })
 
 test.each(["light", "dark"] as const)("follows physical %s mode over opposite configuration", async (mode) => {
-  const expected = resolveThemeDocument(parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME]), mode)
+  const expected = resolveThemeDocument(parseTheme(getDefaultTheme()), mode)
   for (const fail of [false, true]) {
     const theme = await resolveRunTheme(renderer({ colors: terminalColors({}, mode), themeMode: mode, fail }), {
       mode: mode === "light" ? "dark" : "light",

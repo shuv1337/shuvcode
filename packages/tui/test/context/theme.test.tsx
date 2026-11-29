@@ -5,13 +5,7 @@ import { expect, test } from "bun:test"
 import { resolveThemeDocument } from "@opencode/theme/tui"
 import { ConfigProvider, useConfig, type Info } from "../../src/config"
 import { ThemeProvider, useTheme, useThemes } from "../../src/context/theme"
-import {
-  DEFAULT_THEME_NAME,
-  DEFAULT_THEMES,
-  getOpenCodeTheme,
-  getOpenCodeClassicTheme,
-  parseTheme,
-} from "../../src/theme"
+import { DEFAULT_THEME_NAME, getDefaultTheme, getOpenCodeTheme, getOpenCodeClassicTheme } from "../../src/theme"
 import { emptyThemeSource, tmpdir } from "../fixture/fixture"
 import { TestTuiContexts } from "../fixture/tui-environment"
 import { createTuiResolvedConfig } from "../fixture/tui-runtime"
@@ -155,36 +149,34 @@ test("removing theme or theme.name from config reverts to the default theme", as
 
   try {
     await app.renderOnce()
-    const defaultDark = resolveThemeDocument(parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME]), "dark").background.base
+    const defaultLight = resolveThemeDocument(getDefaultTheme(), "light").background.base
     expect(themes.selected).toBe("gruvbox")
     expect(themes.mode()).toBe("light")
-    expect(theme.background.base.equals(defaultDark)).toBeFalse()
+    expect(theme.background.base.equals(defaultLight)).toBeFalse()
 
-    // The default theme is dark-only, even with a light preference.
+    // Removing theme.name reverts to the default theme while preserving pinned mode.
     await config.update((draft) => {
       delete draft.theme?.name
     })
     await app.renderOnce()
     expect(themes.selected).toBe(DEFAULT_THEME_NAME)
-    expect(themes.mode()).toBe("dark")
-    expect(theme.background.base.equals(defaultDark)).toBeTrue()
+    expect(themes.mode()).toBe("light")
+    expect(theme.background.base.equals(defaultLight)).toBeTrue()
 
-    // Re-applying a theme and removing the entire theme block also reverts to the default.
+    // Re-applying a theme and removing the entire theme block also reverts to the default theme.
     await config.update((draft) => {
       draft.theme = { name: "gruvbox", mode: "light" }
     })
     await app.renderOnce()
     expect(themes.selected).toBe("gruvbox")
-    expect(themes.mode()).toBe("light")
-    expect(theme.background.base.equals(defaultDark)).toBeFalse()
+    expect(theme.background.base.equals(defaultLight)).toBeFalse()
 
     await config.update((draft) => {
       delete draft.theme
     })
     await app.renderOnce()
     expect(themes.selected).toBe(DEFAULT_THEME_NAME)
-    expect(themes.mode()).toBe("dark")
-    expect(theme.background.base.equals(defaultDark)).toBeTrue()
+    expect(theme.background.base.equals(defaultLight)).toBeTrue()
   } finally {
     app.renderer.destroy()
   }
