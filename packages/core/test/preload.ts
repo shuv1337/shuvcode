@@ -23,6 +23,8 @@ process.env.OPENCODE_TEST_HOME = home
 process.env.OPENCODE_CONFIG_DIR = path.join(home, ".config", "shuvcode")
 process.env.OPENCODE_DB = ":memory:"
 process.env.NPM_CONFIG_AUDIT = "false"
+// Git Bash exports SHELL=/usr/bin/bash. Windows tests expect the platform default shell, PowerShell.
+if (process.platform === "win32") delete process.env.SHELL
 
 const temporary = path.join(home, "tmp")
 fs.mkdirSync(temporary)
