@@ -4,6 +4,7 @@ import { createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createSimpleContext } from "../context/helper"
 import oc2ThemeJson from "./themes/oc-2.json"
+import s2DarkThemeJson from "./themes/s2-dark.json"
 import { resolveThemeVariant, themeToCss } from "./resolve"
 import { resolveThemeVariantV2, themeV2ToCss } from "./v2/resolve"
 import type { DesktopTheme } from "./types"
@@ -102,6 +103,7 @@ const names = new Map(
     palenight: "Palenight",
     poimandres: "Poimandres",
     rosepine: "Rose Pine",
+    "s2-dark": "S2Code Dark",
     sakura: "Sakura",
     shadesofpurple: "Shades of Purple",
     solarized: "Solarized",
@@ -118,6 +120,10 @@ const names = new Map(
 // SAFETY: oc-2.json follows desktop-theme.schema.json; JSON modules only widen its colors to `string`, and
 // v2/resolve.test.ts resolves the same file as a DesktopTheme.
 const oc2Theme = oc2ThemeJson as DesktopTheme
+
+// SAFETY: s2-dark.json follows desktop-theme.schema.json; s2-dark.test.ts resolves the same file as a DesktopTheme.
+// Shuvcode's default theme ships in the entry bundle so a fresh window paints it without waiting for an import.
+const eagerThemes: Readonly<Record<string, DesktopTheme>> = { "s2-dark": s2DarkThemeJson as DesktopTheme }
 
 // Storage access throws where localStorage is missing or blocked; every caller treats that as no stored value.
 function read(key: string) {
@@ -219,12 +225,14 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
     onThemeApplied?: (mode: "light" | "dark", scheme: ColorScheme) => void
   }) => {
     // An id no theme has yet stays selected until `settle`: a registered theme can arrive after startup.
+    const fallback = props.defaultTheme ? eagerThemes[props.defaultTheme] : undefined
     const initial = createThemeState({
       themeId: read(STORAGE_KEYS.THEME_ID) || props.defaultTheme || DEFAULT_THEME_ID,
       scheme: parseColorScheme(read(STORAGE_KEYS.COLOR_SCHEME)),
       systemMode: getSystemMode(),
       defaultTheme: oc2Theme,
       bundled: knownThemes(),
+      ...(fallback ? { fallbackId: fallback.id, initialThemes: { [fallback.id]: fallback } } : {}),
     })
 
     const [state, setState] = createSignal(initial.state)

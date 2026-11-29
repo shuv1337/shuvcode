@@ -46,3 +46,13 @@ export function tint(base: RGBA, overlay: RGBA, alpha: number): RGBA {
   const b = base.b + (overlay.b - base.b) * alpha
   return RGBA.fromInts(Math.round(r * 255), Math.round(g * 255), Math.round(b * 255))
 }
+
+/** WCAG 2 contrast ratio between two opaque colors. */
+export function contrastRatio(first: RGBA, second: RGBA) {
+  const luminance = (color: RGBA) =>
+    [color.r, color.g, color.b]
+      .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index]!, 0)
+  const [lighter, darker] = [luminance(first), luminance(second)].sort((a, b) => b - a)
+  return (lighter! + 0.05) / (darker! + 0.05)
+}

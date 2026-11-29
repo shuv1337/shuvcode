@@ -1296,8 +1296,7 @@ test.each([
 test.each([80, 160])("file titles stick to the viewport and hand off while scrolling at %i columns", async (width) => {
   const viewer = await renderDiffViewer(
     Array.from({ length: 4 }, (_, index) => ({ ...hunkDiff[0], file: `src/file${index}.txt` })),
-    // The fork default (nightowl) paints raised surfaces and diff context alike; use a theme that separates them.
-    { width, height: 18, theme: "opencode" },
+    { width, height: 18 },
   )
   try {
     await viewer.app.waitForFrame((frame) => frame.includes("const first"))
@@ -1545,8 +1544,6 @@ test.each([
     height: 40,
     kittyKeyboard: true,
     mode: input.mode,
-    // The fork default (nightowl) paints the menu and the source tab alike; use a theme that separates them.
-    theme: "opencode",
   })
   try {
     await viewer.app.waitForFrame((frame) => frame.includes("const first"))
@@ -1959,7 +1956,6 @@ async function renderDiffViewer(
     initialRoute?: Route
     fail?: boolean
     mode?: "dark" | "light"
-    theme?: string
     single?: boolean
     readImage?: (file: string, signal: AbortSignal) => Promise<Uint8Array>
     onSessionTab?: () => void
@@ -1987,11 +1983,7 @@ async function renderDiffViewer(
   let imageReadInput: unknown
   let shortcut: (command: string) => string | undefined = () => undefined
   const stored: { info: Info } = {
-    info: {
-      keybinds: options.keybinds,
-      diffs: { source: options.source, single: options.single },
-      ...(options.theme ? { theme: { name: options.theme } } : {}),
-    },
+    info: { keybinds: options.keybinds, diffs: { source: options.source, single: options.single } },
   }
   const writes: Info[] = []
   const baseRequests: URL[] = []
@@ -2340,30 +2332,25 @@ test("highlights virtual chunks with whole-file syntax context", async () => {
     ],
     { width: 120, height: 40 },
   )
-  const attributes = (text: string) =>
+  const color = (text: string) =>
     viewer.app
       .captureSpans()
       .lines.flatMap((line) => line.spans)
-      .find((span) => span.text.includes(text))?.attributes
+      .find((span) => span.text.includes(text))?.fg
   try {
     findScrollBox(viewer.app.renderer.root)!.scrollTo(360)
     await viewer.app.flush()
     // The comment starts in the first chunk and ends in the second; wait until it is highlighted.
-    // Nightowl can share foregrounds for comments and identifiers; syntax italics still distinguish them.
-    for (let attempt = 0; attempt < 100 && `${attributes("comment 375")}` === `${attributes("value365")}`; attempt++) {
+    for (let attempt = 0; attempt < 100 && `${color("comment 375")}` === `${color("value365")}`; attempt++) {
       await Bun.sleep(20)
       await viewer.app.flush()
     }
-    expect(`${attributes("comment 375")}`).not.toBe(`${attributes("value365")}`)
-    for (
-      let attempt = 0;
-      attempt < 100 && `${attributes("comment 390")}` !== `${attributes("comment 375")}`;
-      attempt++
-    ) {
+    expect(`${color("comment 375")}`).not.toBe(`${color("value365")}`)
+    for (let attempt = 0; attempt < 100 && `${color("comment 390")}` !== `${color("comment 375")}`; attempt++) {
       await Bun.sleep(20)
       await viewer.app.flush()
     }
-    expect(`${attributes("comment 390")}`).toBe(`${attributes("comment 375")}`)
+    expect(`${color("comment 390")}`).toBe(`${color("comment 375")}`)
   } finally {
     viewer.app.renderer.destroy()
   }

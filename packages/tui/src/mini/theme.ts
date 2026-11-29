@@ -3,7 +3,7 @@ import { generateSyntax, resolveThemeDocument, themeModes, type ResolvedTheme } 
 import {
   allThemes,
   DEFAULT_THEME_NAME,
-  DEFAULT_THEMES,
+  getDefaultTheme,
   isThemeSource,
   parseTheme,
   type ThemeDocumentSource,
@@ -203,11 +203,11 @@ function map(
 }
 
 export const RUN_THEME_FALLBACK = map(
-  resolveThemeDocument(parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME]), "dark"),
+  resolveThemeDocument(parseTheme(getDefaultTheme()), "dark"),
   ansiPalette,
 )
 export const RUN_THEME_FALLBACK_LIGHT = map(
-  resolveThemeDocument(parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME]), "light"),
+  resolveThemeDocument(parseTheme(getDefaultTheme()), "light"),
   ansiPalette,
 )
 
@@ -305,7 +305,7 @@ export async function resolveRunTheme(
       if (themeModes(document).includes(mode)) return resolveThemeDocument(document, mode)
     })
     .catch(() => undefined)
-  const theme = resolved ?? resolveThemeDocument(parseTheme(DEFAULT_THEMES[DEFAULT_THEME_NAME]), mode)
+  const theme = resolved ?? resolveThemeDocument(parseTheme(getDefaultTheme()), mode)
   const indexed = colors
     ? ansiPalette.map((color, index) => (colors.palette[index] ? RGBA.fromIndex(index, colors.palette[index]!) : color))
     : ansiPalette
@@ -330,6 +330,6 @@ async function themeSource(
   const custom = await discoverThemes(
     configDirectories(process.env.OPENCODE_CONFIG_DIR ?? Global.Path.config, process.cwd()),
   )
-  const source = custom[name] ?? allThemes()[name] ?? DEFAULT_THEMES[DEFAULT_THEME_NAME]
-  return isThemeSource(source) ? source : DEFAULT_THEMES[DEFAULT_THEME_NAME]
+  const source = custom[name] ?? allThemes()[name] ?? getDefaultTheme()
+  return isThemeSource(source) ? source : getDefaultTheme()
 }
