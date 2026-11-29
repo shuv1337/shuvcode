@@ -255,9 +255,9 @@ const program = Effect.gen(function* () {
         }
         if (boundary === "settled" || boundary === "result") {
           yield* inbox.promote(childID, "input")
-          yield* SessionRunner.Service.use((runner) => runner.drain({ sessionID: childID, force: true })).pipe(
-            Effect.provide(location),
-          )
+          yield* SessionRunner.Service.use((runner) =>
+            runner.drain({ sessionID: childID, at: { _tag: "Fresh", forced: true } }),
+          ).pipe(Effect.provide(location))
           yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID: childID })
           if (boundary === "result")
             yield* bus.publish(SessionEvent.Tool.Success, {

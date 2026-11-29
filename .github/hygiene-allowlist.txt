@@ -5,6 +5,7 @@
 pii:*.test.*
 pii:*.spec.*
 pii:*.stories.*
+pii:*.lab.*
 pii:*/test/*
 pii:*/e2e/*
 pii:*fixture*
@@ -73,3 +74,6 @@ text:100.64.0.0
 # Upstream packages/cli-rs scripts: a sourced completion snippet (no shebang) and a parity test stub.
 shellcheck:packages/cli-rs/crates/cli/src/completions/bash.sh
 shellcheck:packages/cli-rs/parity/scenarios/E.5/fake-editor.sh
+# Upstream v2.4.3 workerd machine-link harness scripts using synthetic /home/worker paths.
+pii:packages/server/script/workerd-machine-link.ts
+pii:packages/server/script/workerd-machine-link.worker.ts

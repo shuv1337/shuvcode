@@ -38,8 +38,10 @@ import { CallID, Error } from "@opencode/schema/tool"
 import { eq } from "drizzle-orm"
 import { Document, Info } from "@opencode/schema/config"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
+import { trackSleeps } from "./lib/clock"
 import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
+import { noToolCalls } from "./lib/tool"
 import { Permission } from "@opencode/core/permission"
 
 // Per-workspace experimental.location_idle_timeout, read by each location's Config.
@@ -324,6 +326,65 @@ describe("LocationActivity eviction", () => {
       expect(yield* map.keys).toEqual([])
     }),
   )
+
+  testEffect(Layer.empty).effect("does not keep sleeping while no locations are cached", () =>
+    Effect.gen(function* () {
+      const sleeps = yield* trackSleeps
+      const layer = AppNodeBuilder.build(
+        LayerNode.group([
+          Database.node,
+          Bus.node,
+          Job.node,
+          SessionStore.node,
+          LocationServiceMap.node,
+          SessionExecution.node,
+          ToolActivity.node,
+          LocationActivity.node,
+        ]),
+        [
+          LocationServiceMap.node.replace(
+            makeGlobalNode({
+              service: LocationServiceMap.Service,
+              layer: locations,
+              deps: [Bus.node, ToolActivity.node],
+            }),
+          ),
+        ],
+      )
+      yield* Effect.gen(function* () {
+        const map = yield* LocationServiceMap.Service
+        yield* Effect.yieldNow
+        expect(sleeps.pending()).toBe(0)
+        expect(sleeps.total()).toBe(0)
+
+        yield* TestClock.adjust("5 minutes")
+        expect(sleeps.pending()).toBe(0)
+        expect(sleeps.total()).toBe(0)
+
+        const ref = LocationServiceMap.canonical({ directory: AbsolutePath.make("/idle-check") })
+        yield* Location.Service.pipe(Effect.provide(map.get(ref)), Effect.scoped)
+        yield* Effect.yieldNow
+        expect(sleeps.pending()).toBe(1)
+
+        yield* TestClock.adjust("61 minutes")
+        expect(yield* map.keys).toEqual([])
+        expect(sleeps.pending()).toBe(0)
+
+        const before = sleeps.total()
+        yield* TestClock.adjust("5 minutes")
+        expect(sleeps.pending()).toBe(0)
+        expect(sleeps.total()).toBe(before)
+
+        // Booting a new location wakes the sweeper again and evicts it once idle.
+        yield* Location.Service.pipe(Effect.provide(map.get(ref)), Effect.scoped)
+        yield* Effect.yieldNow
+        expect(sleeps.pending()).toBe(1)
+        yield* TestClock.adjust("61 minutes")
+        expect(yield* map.keys).toEqual([])
+        expect(sleeps.pending()).toBe(0)
+      }).pipe(Effect.provide(layer), Effect.provideService(Clock.Clock, sleeps.clock))
+    }),
+  )
 })
 
 type ToolGate = {
@@ -478,7 +539,9 @@ const toolLocations = Layer.effect(
                       const result = yield* activity
                         .lease(sessionID)
                         .pipe(
-                          Effect.andThen(execute(tool, {}, { sessionID, ...context }).pipe(Effect.orDie)),
+                          Effect.andThen(
+                            execute(tool, {}, { sessionID, ...context, tool: noToolCalls }).pipe(Effect.orDie),
+                          ),
                           Effect.scoped,
                         )
                       const item = result.content[0]
@@ -652,7 +715,7 @@ describe("LocationActivity tool leases", () => {
       const running = yield* execution.resume(sessionID).pipe(Effect.exit, Effect.forkScoped)
       yield* Deferred.await(gate.started)
 
-      yield* TestClock.adjust("5 seconds")
+      yield* TestClock.adjust("4 seconds")
       expect(yield* map.keys).toEqual([ref])
       expect(interrupted).toEqual([])
       yield* TestClock.adjust("2 seconds")

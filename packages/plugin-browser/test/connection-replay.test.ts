@@ -64,6 +64,7 @@ const toolContext: Tool.Context = {
   messageID: SessionMessage.ID.make("msg_browser_preflight"),
   id: Tool.CallID.make("call_browser_preflight"),
   progress: () => Effect.void,
+  tool: { call: (name) => Effect.die(new Error(`unexpected tool.call("${name}")`)) },
 }
 
 type AssertCall = { readonly action: string; readonly resources: readonly string[] }
