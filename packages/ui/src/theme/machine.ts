@@ -35,6 +35,8 @@ type ThemeData = {
   readonly committed: ThemeSelection
   /** What the window shows for a theme that failed or will not arrive; always present in `themes`. */
   readonly fallbackId: string
+  /** The fallback's own theme, restored when a theme registered under its id is withdrawn. */
+  readonly fallbackTheme: DesktopTheme
   readonly systemMode: ResolvedMode
   /** `settled` once every theme source has registered what it will: a missing registered theme is not coming. */
   readonly registration: "pending" | "settled"
@@ -122,11 +124,14 @@ export function createThemeState(input: {
     [DEFAULT_THEME_ID]: input.defaultTheme,
   }
 
+  const fallbackId = input.fallbackId && themes[input.fallbackId] ? input.fallbackId : DEFAULT_THEME_ID
+
   return reconcile(
     {
       status: "committed",
       committed: { themeId: input.themeId, scheme: input.scheme },
-      fallbackId: input.fallbackId && themes[input.fallbackId] ? input.fallbackId : DEFAULT_THEME_ID,
+      fallbackId,
+      fallbackTheme: themes[fallbackId],
       systemMode: input.systemMode,
       registration: "pending",
       themes,
@@ -243,12 +248,19 @@ export function transitionTheme(
 
     case "theme.unregistered": {
       // A theme registered again under the same id replaced this one; leave it.
-      if (
-        event.theme.id === DEFAULT_THEME_ID ||
-        event.theme.id === state.fallbackId ||
-        state.themes[event.theme.id] !== event.theme
-      )
+      if (event.theme.id === DEFAULT_THEME_ID || state.themes[event.theme.id] !== event.theme)
         return { state, effects: NO_EFFECTS }
+
+      // The fallback is never withdrawn: a replacement registered under its id gives way to the original.
+      if (event.theme.id === state.fallbackId) {
+        if (event.theme === state.fallbackTheme) return { state, effects: NO_EFFECTS }
+
+        return reconcile(
+          { ...state, themes: { ...state.themes, [state.fallbackId]: state.fallbackTheme } },
+          bundled,
+          NO_EFFECTS,
+        )
+      }
 
       return reconcile({ ...state, themes: omit(state.themes, [event.theme.id]) }, bundled, NO_EFFECTS)
     }

@@ -117,6 +117,23 @@ describe("s2-dark", () => {
     expect(initial.effects.some((effect) => effect.type === "cache-theme")).toBeFalse()
   })
 
+  test("withdrawing a theme registered over S2Code Dark restores the built-in one", () => {
+    const replacement: DesktopTheme = { ...theme, name: "Plugin S2" }
+    const initial = start({ themeId: "s2-dark" })
+    const registered = transitionTheme(initial.state, { type: "theme.registered", theme: replacement }, bundled)
+    expect(registered.state.themes["s2-dark"]).toBe(replacement)
+    expect(registered.effects).toContainEqual(expect.objectContaining({ type: "apply-theme", theme: replacement }))
+
+    const withdrawn = transitionTheme(registered.state, { type: "theme.unregistered", theme: replacement }, bundled)
+    expect(withdrawn.state.themes["s2-dark"]).toBe(theme)
+    expect(selectThemeId(withdrawn.state, bundled)).toBe("s2-dark")
+    expect(withdrawn.effects).toContainEqual(expect.objectContaining({ type: "apply-theme", id: "s2-dark", theme }))
+
+    const builtIn = transitionTheme(initial.state, { type: "theme.unregistered", theme }, bundled)
+    expect(builtIn.state).toBe(initial.state)
+    expect(builtIn.effects).toEqual([])
+  })
+
   test("without a fallback the machine keeps OpenCode's oc-2 behavior", () => {
     const missing = transitionTheme(
       start({ themeId: "plugin-theme", fallback: false }).state,

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
-import { resolveThemeDocument, themeModes } from "@opencode/theme/tui"
+import { parseThemeDocument, resolveThemeDocument, themeModes } from "@opencode/theme/tui"
 import { promptVariantColor } from "../../src/component/prompt/metadata"
-import { allThemes, DEFAULT_THEME_NAME, parseTheme } from "../../src/theme"
+import { allThemes, DEFAULT_THEME_NAME, getOpenCodeTheme, parseTheme } from "../../src/theme"
 import { contrastRatio } from "../../src/theme/color"
 
 test("the prompt variant label is readable on the composer in every built-in theme", () => {
@@ -36,4 +36,25 @@ test.each(["dark", "light"] as const)("s2-dark %s keeps the form selection color
   expect(contrastRatio(theme.text.formfield.selected, theme.decrease(theme.background.raised.base))).toBeGreaterThan(
     4.5,
   )
+})
+
+test.each([
+  ["#00000066", "light"],
+  ["transparent", "light"],
+  ["transparent", "dark"],
+] as const)("a %s selection color in a %s custom theme falls back to body text", (selected, mode) => {
+  const source = getOpenCodeTheme()
+  const document = parseThemeDocument(
+    {
+      ...source,
+      base: {
+        ...source.base,
+        text: { ...source.base.text, formfield: { ...source.base.text.formfield, $selected: selected } },
+      },
+    },
+    "translucent",
+  )
+  const theme = resolveThemeDocument(document, mode)
+  expect(theme.text.formfield.selected.a).toBeLessThan(1)
+  expect(promptVariantColor(theme)).toBe(theme.text.base)
 })
