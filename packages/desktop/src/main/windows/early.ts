@@ -7,7 +7,7 @@ import { resolveExternalURL } from "../files/external-url"
 import { windowArguments } from "./bootstrap"
 import { WINDOW_IDS_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
-import { platformFrame, storedBackgroundColor, storedZoomLevel, tone } from "./defaults"
+import { platformFrame, restoreNativeTheme, storedBackgroundColor, storedZoomLevel, tone } from "./defaults"
 import {
   initialEarlyWindowState,
   isEarlyWindowClosed,
@@ -78,6 +78,8 @@ const displays = {
 // colour stands in for the theme until the renderer applies it, so the window is on screen while the
 // bundle, the layers and the renderer boot. restoreWindows() adopts it through restoreEarlyWindow().
 export function createEarlyWindow() {
+  restoreNativeTheme()
+
   const id = persistedWindowIDs(getStore().get(WINDOW_IDS_KEY))[0] ?? randomUUID()
   const root = path.dirname(fileURLToPath(import.meta.url))
   const file = path.join(app.getPath("userData"), windowStateFile(id))

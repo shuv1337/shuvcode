@@ -77,7 +77,11 @@ export function AppBaseProviders(
     <MetaProvider>
       <Title>{PRODUCT_NAME}</Title>
       <Font />
-      <ThemeProvider defaultTheme="s2-dark" onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}>
+      <ThemeProvider
+        defaultTheme="s2-dark"
+        defaultColorScheme="dark"
+        onThemeApplied={(mode, scheme) => props.onThemeApplied?.(mode, scheme)}
+      >
         <LanguageProvider locale={props.locale} onNativeTranslations={props.onNativeTranslations}>
           <UiI18nBridge>
             <ErrorBoundary

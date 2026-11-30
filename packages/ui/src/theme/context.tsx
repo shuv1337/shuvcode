@@ -123,7 +123,7 @@ const oc2Theme = oc2ThemeJson as DesktopTheme
 
 // SAFETY: s2-dark.json follows desktop-theme.schema.json; s2-dark.test.ts resolves the same file as a DesktopTheme.
 // Shuvcode's default theme ships in the entry bundle so a fresh window paints it without waiting for an import.
-const eagerThemes: Readonly<Record<string, DesktopTheme>> = { "s2-dark": s2DarkThemeJson as DesktopTheme }
+const eagerThemes = new Map<string, DesktopTheme>([["s2-dark", s2DarkThemeJson as DesktopTheme]])
 
 // Storage access throws where localStorage is missing or blocked; every caller treats that as no stored value.
 function read(key: string) {
@@ -221,18 +221,21 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
   name: "Theme",
   init: (props: {
     defaultTheme?: string
+    defaultColorScheme?: ColorScheme
     /** The window shows the theme: its colors, or until a registered theme arrives, those cached from the last run. */
     onThemeApplied?: (mode: "light" | "dark", scheme: ColorScheme) => void
   }) => {
     // An id no theme has yet stays selected until `settle`: a registered theme can arrive after startup.
-    const fallback = props.defaultTheme ? eagerThemes[props.defaultTheme] : undefined
+    const fallback = props.defaultTheme ? eagerThemes.get(props.defaultTheme) : undefined
+
     const initial = createThemeState({
       themeId: read(STORAGE_KEYS.THEME_ID) || props.defaultTheme || DEFAULT_THEME_ID,
-      scheme: parseColorScheme(read(STORAGE_KEYS.COLOR_SCHEME)),
+      scheme: parseColorScheme(read(STORAGE_KEYS.COLOR_SCHEME) || props.defaultColorScheme),
       systemMode: getSystemMode(),
       defaultTheme: oc2Theme,
       bundled: knownThemes(),
-      ...(fallback ? { fallbackId: fallback.id, initialThemes: { [fallback.id]: fallback } } : {}),
+      fallbackId: fallback?.id,
+      initialThemes: fallback ? { [fallback.id]: fallback } : undefined,
     })
 
     const [state, setState] = createSignal(initial.state)

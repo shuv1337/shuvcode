@@ -11,7 +11,7 @@ import {
 import { emitIpcEvent } from "../ipc-events"
 import { PRODUCT_NAME } from "../identity"
 import type { DesktopPaths } from "../paths"
-import { BACKGROUND_COLOR_KEY, PINCH_ZOOM_ENABLED_KEY, ZOOM_LEVEL_KEY } from "../storage/keys"
+import { BACKGROUND_COLOR_KEY, COLOR_SCHEME_KEY, PINCH_ZOOM_ENABLED_KEY, ZOOM_LEVEL_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
 import { platformFrame, savedBackgroundColor, storedBackgroundColor, storedZoomLevel, titlebarOverlay, tone } from "./defaults"
 
@@ -66,9 +66,9 @@ export function getBackgroundColor() {
 export function setTitlebar(win: BrowserWindow, theme: Partial<TitlebarTheme> = {}) {
   titlebarThemes.set(win, theme)
 
-  // Native window controls follow nativeTheme, not the renderer theme.
-  if (process.platform === "darwin" || process.platform === "win32") {
-    nativeTheme.themeSource = theme.scheme ?? theme.mode ?? "system"
+  if (theme.scheme) {
+    if (getStore().get(COLOR_SCHEME_KEY) !== theme.scheme) getStore().set(COLOR_SCHEME_KEY, theme.scheme)
+    nativeTheme.themeSource = theme.scheme
   }
 
   updateTitlebar(win)

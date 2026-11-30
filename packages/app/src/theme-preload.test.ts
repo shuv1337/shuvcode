@@ -3,13 +3,14 @@ import type { DesktopTheme } from "@opencode/ui/theme/types"
 import { resolveThemeVariantV2 } from "@opencode/ui/theme/v2/resolve"
 
 const src = await Bun.file(new URL("../public/oc-theme-preload.js", import.meta.url)).text()
+
 const s2Dark: DesktopTheme = await Bun.file(new URL("../../ui/src/theme/themes/s2-dark.json", import.meta.url)).json()
 
 const run = () => Function(src)()
 
 const setSystemDark = (matches: boolean) =>
   Object.defineProperty(window, "matchMedia", {
-    value: () => ({ matches }) as MediaQueryList,
+    value: () => ({ matches }),
     configurable: true,
   })
 
@@ -24,10 +25,11 @@ beforeEach(() => {
 
 describe("theme preload", () => {
   test.each([
-    { stored: undefined, systemDark: false, scheme: "light" },
+    { stored: undefined, systemDark: false, scheme: "dark" },
     { stored: "dark", systemDark: false, scheme: "dark" },
     { stored: "light", systemDark: true, scheme: "light" },
     { stored: "system", systemDark: true, scheme: "dark" },
+    { stored: "system", systemDark: false, scheme: "light" },
   ] as const)(
     "paints the default S2Code Dark theme in $scheme for stored scheme $stored (system dark: $systemDark)",
     ({ stored, systemDark, scheme }) => {
@@ -62,10 +64,10 @@ describe("theme preload", () => {
   })
 
   test("treats blocked storage as nothing stored", () => {
-    setSystemDark(true)
     const getItem = spyOn(localStorage, "getItem").mockImplementation(() => {
       throw new DOMException("denied", "SecurityError")
     })
+
     try {
       run()
     } finally {
@@ -106,8 +108,8 @@ describe("theme preload", () => {
   })
 
   test.each([
-    { scheme: undefined, key: "opencode-theme-css-light", css: "--background-base:#fff;", expected: "light" },
-    { scheme: "dark", key: "opencode-theme-css-dark", css: "--background-base:#010203;", expected: "dark" },
+    { scheme: undefined, key: "opencode-theme-css-dark", css: "--background-base:#010203;", expected: "dark" },
+    { scheme: "light", key: "opencode-theme-css-light", css: "--background-base:#fff;", expected: "light" },
   ])("restores the cached $expected css of a custom theme", ({ scheme, key, css, expected }) => {
     localStorage.setItem("opencode-theme-id", "nightowl")
 
@@ -124,7 +126,9 @@ describe("theme preload", () => {
 // The S2Code Dark root background the theme context paints once it loads.
 function deepBackground(mode: "light" | "dark") {
   const tokens = resolveThemeVariantV2(s2Dark[mode], mode === "dark")
+
   const resolve = (value: string): string =>
     value.startsWith("var(--") ? resolve(tokens[value.slice(6, -1)]!) : value.slice(0, 7)
+
   return resolve(tokens["v2-background-bg-deep"]!)
 }
