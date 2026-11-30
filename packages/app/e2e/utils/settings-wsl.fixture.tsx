@@ -4,6 +4,7 @@ import { createStore, unwrap } from "solid-js/store"
 import { render } from "solid-js/web"
 import type { Bridge, BridgeMessage } from "@opencode/plugin/gui/host"
 import type { SshItem, SshState } from "../../../gui-plugins/src/ssh/contract"
+import { shuvcodeDesktopUpdates } from "../../../gui-plugins/src/updater/desktop-policy"
 import type { WslServerRuntime, WslServersState } from "../../../gui-plugins/src/wsl/contract"
 import { AppBaseProviders, AppInterface } from "../../src/app"
 import { PlatformProvider, type Platform } from "../../src/runtime/platform/platform"
@@ -33,12 +34,16 @@ export function mount(input: {
   distros?: string | null
   /** Holds the distribution refresh job while inspecting disabled dialog controls. */
   busy?: string | null
-  /** Enables the updater Ipc; check and install reject with this message, which may be empty. */
+  /** Opts this test window into desktop updates. Its mock updater rejects with this message, which may be empty. */
   updater?: string | null
 }) {
   const root = document.getElementById("root")
 
   if (!root) throw new Error("Missing fixture root")
+
+  // The mocked IPC represents a build with updates enabled. Set the renderer policy before plugins mount.
+  if (input.updater != null) shuvcodeDesktopUpdates.enabled = true
+
   const history = createMemoryHistory()
   history.set({ value: input.path ?? "/settings", replace: true, scroll: false })
   const endpoint = { url: input.wsl ?? input.server }
