@@ -602,7 +602,7 @@ export const dict = {
   "desktop.menu.installCli": "Set CLI upp...",
   "desktop.cli.installed.title": "CLI er sett upp",
   "desktop.cli.installed.message":
-    "CLI varð sett upp í {{path}}\n\nEndurbyrja terminalin fyri at brúka 'opencode2'-stýriboðið.",
+    "CLI varð sett upp í {{path}}\n\nEndurbyrja terminalin fyri at brúka 'shuvcode'-stýriboðið.",
   "desktop.cli.failed.title": "Uppsetingin miseydnaðist",
   "desktop.cli.failed.message": "Tað eydnaðist ikki at seta CLI upp: {{error}}",
   "command.project.copyID": "Avrita verkætlanar-ID",
@@ -671,7 +671,7 @@ export const dict = {
   "settings.about.otherContributor.other": "{{count}} onnur",
   "settings.about.firstPublished": "Fyrst útgivið í Missouri í USA",
   "settings.about.firstIllustrated": "Fyrst myndprýdd í London í Onglandi",
-  "settings.about.website": "www.opna koda.ai",
+  "settings.about.website": "github.com/shuv1337/shuvcode",
   "settings.about.typeset": "Skriftsett í Inter og OpenMono",
   "settings.about.tagline": "AI kann ikki byggja góða ritbúnað, uttan teg",
   "settings.about.copyright": "© Anomaly nýskapanir, Inc.",

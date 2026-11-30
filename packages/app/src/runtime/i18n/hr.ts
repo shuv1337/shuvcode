@@ -46,7 +46,7 @@ export const dict = {
   "desktop.menu.ariaLabel": "Izbornik Shuvcode",
   "desktop.cli.installed.title": "CLI je instaliran",
   "desktop.cli.installed.message":
-    "CLI je instaliran u {{path}}\n\nPonovno pokrenite terminal kako biste mogli koristiti naredbu 'opencode2'.",
+    "CLI je instaliran u {{path}}\n\nPonovno pokrenite terminal kako biste mogli koristiti naredbu 'shuvcode'.",
   "desktop.cli.failed.title": "Instalacija nije uspjela",
   "desktop.cli.failed.message": "Instalacija CLI-ja nije uspjela: {{error}}",
   "desktop.recovery.action.relaunch": "Ponovno pokreni aplikaciju",

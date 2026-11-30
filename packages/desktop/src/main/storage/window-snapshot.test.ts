@@ -22,7 +22,11 @@ test.each(["missing", "unreadable"])("a $s database distinguishes default enable
   )
 })
 
-test.each([false, true])("the early snapshot keeps explicit rows even with legacy files: %s", async (legacy) => {
+test.each([
+  { profile: "a default profile without legacy files", legacy: false, override: false, needsImport: false },
+  { profile: "a default profile with legacy files", legacy: true, override: false, needsImport: true },
+  { profile: "an override profile with legacy files", legacy: true, override: true, needsImport: false },
+])("the early snapshot keeps explicit plugin rows in $profile", async ({ legacy, override, needsImport }) => {
   const root = await mkdtemp(path.join(tmpdir(), "opencode-window-snapshot-"))
   roots.push(root)
   const db = new DatabaseSync(path.join(root, "drafts.sqlite"))
@@ -34,8 +38,8 @@ test.each([false, true])("the early snapshot keeps explicit rows even with legac
 
   if (legacy) await Bun.write(path.join(root, "default.dat"), "{}")
 
-  expect(readWindowSnapshot(root, ["shell"])).toEqual({
-    storage: legacy ? {} : { shell: { items: { theme: "dark" }, revision: 0 } },
+  expect(readWindowSnapshot(root, ["shell"], override ? path.join(root, "default-profile") : root)).toEqual({
+    storage: needsImport ? {} : { shell: { items: { theme: "dark" }, revision: 0 } },
     plugins: [{ id: "previous", enabled: false }, { id: "current", enabled: true }],
   })
 })

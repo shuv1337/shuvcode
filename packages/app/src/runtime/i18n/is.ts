@@ -46,7 +46,7 @@ export const dict = {
   "desktop.menu.ariaLabel": "Shuvcode-valmynd",
   "desktop.cli.installed.title": "CLI uppsett",
   "desktop.cli.installed.message":
-    "CLI var sett upp í {{path}}\n\nEndurræstu skjáherminn til að nota 'opencode2' skipunina.",
+    "CLI var sett upp í {{path}}\n\nEndurræstu skjáherminn til að nota 'shuvcode' skipunina.",
   "desktop.cli.failed.title": "Uppsetning mistókst",
   "desktop.cli.failed.message": "Ekki tókst að setja upp CLI: {{error}}",
   "desktop.recovery.action.relaunch": "Endurræsa forrit",

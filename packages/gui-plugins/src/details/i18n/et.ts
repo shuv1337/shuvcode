@@ -35,15 +35,15 @@ export default {
   "move.recovery.remove": "Kustuta tööpuu",
   "mcp.manage": "Halda MCP-servereid",
   timedOut: "Server ei vastanud piisavalt kiiresti",
-  "setup.mcp": "Lisa server OpenCode'iga",
+  "setup.mcp": "Lisa server Shuvcode'iga",
   "setup.mcp.prompt":
-    "Aita mul lisada MCP-server minu globaalsesse OpenCode'i konfiguratsiooni. Küsi, millist teenust tahan ühendada, seejärel seadista see ja kontrolli, et ühendus töötab.",
-  "setup.plugins": "Lisa plugin OpenCode'iga",
+    "Aita mul lisada MCP-server minu globaalsesse Shuvcode'i konfiguratsiooni. Küsi, millist teenust tahan ühendada, seejärel seadista see ja kontrolli, et ühendus töötab.",
+  "setup.plugins": "Lisa plugin Shuvcode'iga",
   "setup.plugins.prompt":
-    "Aita mul lisada plugin minu globaalsesse OpenCode'i konfiguratsiooni. Küsi, mida see peaks tegema, soovita pluginat ja lisa see.",
-  "setup.skills": "Uus oskus OpenCode'iga",
+    "Aita mul lisada plugin minu globaalsesse Shuvcode'i konfiguratsiooni. Küsi, mida see peaks tegema, soovita pluginat ja lisa see.",
+  "setup.skills": "Uus oskus Shuvcode'iga",
   "setup.skills.prompt":
-    "Aita mul kirjutada uus OpenCode'i oskus minu globaalsesse konfiguratsiooni. Küsi, mida see peaks sulle õpetama, ja kirjuta selle SKILL.md.",
+    "Aita mul kirjutada uus Shuvcode'i oskus minu globaalsesse konfiguratsiooni. Küsi, mida see peaks sulle õpetama, ja kirjuta selle SKILL.md.",
   changesFailed: "Muudatusi ei õnnestunud laadida",
   changesOffline: "Serverini ei pääse",
   "mcp.signIn": "Logi sisse",
@@ -55,7 +55,7 @@ export default {
   "mcp.error.actionLabel": "Serveri {{name}} üksikasjad",
   "mcp.signIn.open": "Logi sisse: {{name}}",
   "mcp.signIn.description":
-    "Avaneb brauser, et saaksid teenusesse {{name}} sisse logida. Kui see ei pääse OpenCode'i käitavasse masinasse, kleebi allpool URL, kuhu sind suunati.",
+    "Avaneb brauser, et saaksid teenusesse {{name}} sisse logida. Kui see ei pääse Shuvcode'i käitavasse masinasse, kleebi allpool URL, kuhu sind suunati.",
   "mcp.signIn.waiting": "Autoriseerimise ootamine…",
   "mcp.signIn.failed": "Autoriseerimine ebaõnnestus: {{error}}",
   "mcp.signIn.expired": "Autoriseerimine aegus",

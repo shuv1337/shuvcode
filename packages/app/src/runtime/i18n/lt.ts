@@ -46,7 +46,7 @@ export const dict = {
   "desktop.menu.ariaLabel": "Shuvcode meniu",
   "desktop.cli.installed.title": "CLI įdiegtas",
   "desktop.cli.installed.message":
-    "CLI įdiegtas į {{path}}\n\nPaleiskite terminalą iš naujo, kad galėtumėte naudoti komandą 'opencode2'.",
+    "CLI įdiegtas į {{path}}\n\nPaleiskite terminalą iš naujo, kad galėtumėte naudoti komandą 'shuvcode'.",
   "desktop.cli.failed.title": "Įdiegti nepavyko",
   "desktop.cli.failed.message": "Nepavyko įdiegti CLI: {{error}}",
   "desktop.recovery.action.relaunch": "Paleisti iš naujo",

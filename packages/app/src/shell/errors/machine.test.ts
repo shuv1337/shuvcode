@@ -99,7 +99,6 @@ describe("error page actions", () => {
 
   test("a busy or missing updater does not start an action", () => {
     const idle = replay([presented]).state
-    expect(selectCheckUpdatesDisabled(idle, { status: "disabled" })).toBe(true)
     expect(transitionErrorPage(idle, { type: "check.clicked", available: true, busy: true }).state).toBe(idle)
     expect(transitionErrorPage(idle, { type: "install.clicked", available: false, busy: false }).state).toBe(idle)
     expect(transitionErrorPage(idle, { type: "export.clicked", available: false }).state).toBe(idle)

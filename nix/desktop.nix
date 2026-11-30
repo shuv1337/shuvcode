@@ -51,7 +51,7 @@ stdenv.mkDerivation (finalAttrs: {
   ];
 
   desktopItems = lib.optional stdenv.hostPlatform.isLinux (makeDesktopItem {
-    name = "dev.shuv.shuvcode.desktop.desktop";
+    name = "dev.shuv.shuvcode.desktop";
     desktopName = "Shuvcode";
     exec = "dev.shuv.shuvcode %U";
     icon = "dev.shuv.shuvcode.desktop";

@@ -1395,7 +1395,7 @@ test.describe("pages open before slow data", () => {
       await expect(settings.getByRole("link", { name: "935 others", exact: true })).toBeVisible()
       await expect(settings.getByRole("button", { name: "Back to app" })).toBeVisible()
 
-      const website = settings.getByRole("link", { name: "www.opencode.ai", exact: true })
+      const website = settings.getByRole("link", { name: "github.com/shuv1337/shuvcode", exact: true })
       await website.focus()
 
       const settled = fails
@@ -1838,6 +1838,73 @@ const consoleIntegrations = [
   },
   { id: "opencode-go", name: "OpenCode Go", methods: [{ type: "key" }], connections: [] },
 ]
+
+test.describe("fresh profile", () => {
+  test.use({ storageState: { cookies: [], origins: [] }, colorScheme: "light" })
+
+  test("appearance defaults to Dark and S2Code Dark on a light system", async ({ page }) => {
+    const { settings } = await open(page)
+    await settings.getByRole("tab", { name: "Appearance", exact: true }).click()
+
+    await expect(settings.locator('[data-action="settings-color-scheme"]')).toHaveText("Dark")
+    await expect(settings.locator('[data-action="settings-theme"]')).toHaveText("S2Code Dark")
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark")
+  })
+})
+
+test("providers: desktop Console sign-in keeps the server's URL and completes by polling", async ({ page }) => {
+  const url = "https://auth.example.test/device?user_code=ABCD-EFGH"
+  const polled = Promise.withResolvers<void>()
+  const state = { authorized: false }
+
+  await mockWorkspace(page, {
+    name: "WindowsConsoleSignIn",
+    sessions: [],
+    provider: () =>
+      state.authorized
+        ? {
+            all: [{ id: "opencode", integrationID: "opencode", name: "Test workspace / OpenCode", models: {} }],
+            connected: ["opencode"],
+            default: {},
+          }
+        : NO_PROVIDER,
+    integrations: () =>
+      consoleIntegrations.map((integration) =>
+        integration.id === "opencode" && state.authorized
+          ? {
+              ...integration,
+              connections: [{ type: "credential", id: "cred_console", label: "Test workspace", method: "oauth" }],
+            }
+          : integration,
+      ),
+    onIntegrationOAuth: () => ({ url }),
+    onIntegrationOAuthStatus: () => {
+      polled.resolve()
+
+      return state.authorized ? "complete" : "pending"
+    },
+  })
+  await page.goto(`/e2e/utils/windows-menu.html?${new URLSearchParams({ server: SERVER })}`)
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.getByTestId("settings-screen")
+
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  await settings
+    .locator(".settings-provider-row")
+    .filter({ has: page.locator(".settings-provider-name", { hasText: /^OpenCode$/ }) })
+    .getByRole("button", { name: "Connect", exact: true })
+    .click()
+  await connectDialog(page).getByRole("button", { name: "OpenCode account", exact: true }).click()
+
+  await expect(page.locator('output[aria-label="Opened external URL"]')).toHaveText(url)
+  await polled.promise
+  await expect(connectDialog(page).getByRole("button", { name: "Waiting for confirmation" })).toBeVisible()
+  state.authorized = true
+
+  await expect(
+    page.getByRole("region", { name: /^Notifications/ }).getByText("OpenCode connected", { exact: true }),
+  ).toBeVisible()
+})
 
 test("providers: OpenCode Console signs in from its method list", async ({ page, context }) => {
   const url = "https://auth.example.test/device?user_code=ABCD-EFGH"

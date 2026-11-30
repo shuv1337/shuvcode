@@ -1,24 +1,18 @@
-import { resolveThemeVariant } from "@opencode/ui/theme/resolve"
-import type { DesktopTheme } from "@opencode/ui/theme/types"
 import { desktopZoomLevels } from "@opencode/app/desktop-menu"
 import { nativeTheme, systemPreferences, type BrowserWindowConstructorOptions } from "electron"
 import { Predicate } from "effect"
-import s2ThemeJson from "../../../../ui/src/theme/themes/s2-dark.json"
 import { BACKGROUND_COLOR_KEY, COLOR_SCHEME_KEY, ZOOM_LEVEL_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
+import { captionSymbolColor, firstPaintBackground, nativeThemeSource } from "./first-paint"
 
 // Frame defaults shared by the early window (created on ready, before the renderer exists) and the
 // full window setup in appearance.ts, so both draw the same frame.
-
-// SAFETY: s2-dark.json is the bundled Shuvcode theme, which the UI package loads as a DesktopTheme too.
-const s2Theme = s2ThemeJson as DesktopTheme
 
 // Match the renderer's 36px titlebar plus its former 8px content inset.
 export const titlebarHeight = 44
 
 export function restoreNativeTheme() {
-  const stored = getStore().get(COLOR_SCHEME_KEY)
-  nativeTheme.themeSource = stored === "light" || stored === "system" ? stored : "dark"
+  nativeTheme.themeSource = nativeThemeSource(getStore().get(COLOR_SCHEME_KEY))
 }
 
 export function tone() {
@@ -32,9 +26,8 @@ export function storedBackgroundColor() {
   const saved = savedBackgroundColor()
 
   if (saved !== undefined) return saved
-  const mode = tone()
 
-  return resolveThemeVariant(s2Theme[mode], mode === "dark")["background-base"]
+  return firstPaintBackground(tone())
 }
 
 // The colour the renderer reported on its last run, if it ever did.
@@ -52,20 +45,17 @@ export function storedZoomLevel() {
 }
 
 export function titlebarOverlay(mode: "light" | "dark" = tone(), zoom = 1) {
+  // A Windows contrast theme repaints the page in system colours; caption buttons need its window text colour too.
+  const contrast =
+    process.platform === "win32" && nativeTheme.shouldUseHighContrastColors
+      ? systemPreferences.getColor("window-text")
+      : undefined
+
   return {
     color: "#00000000",
-    symbolColor: captionSymbolColor(mode),
+    symbolColor: captionSymbolColor(mode, contrast),
     height: Math.max(titlebarHeight, Math.round(titlebarHeight * zoom)),
   }
-}
-
-// A Windows contrast theme repaints the page in system colours (`forced-colors`), whatever theme the app picked, so the
-// caption buttons draw in the theme's window text colour too.
-function captionSymbolColor(mode: "light" | "dark") {
-  if (process.platform === "win32" && nativeTheme.shouldUseHighContrastColors)
-    return systemPreferences.getColor("window-text")
-
-  return s2ThemeJson[mode].overrides["icon-base"].slice(0, 7)
 }
 
 // macOS and Windows hide the titlebar; Windows draws its window controls in an overlay sized to the zoom.

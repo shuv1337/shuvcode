@@ -1,6 +1,12 @@
 import type { Platform } from "@opencode/app/desktop"
-import notificationIcon from "../../../resources/icons/icon.png?url"
+import prodIcon from "../../../icons/prod/icon.png?url"
+import betaIcon from "../../../icons/beta/icon.png?url"
+import devIcon from "../../../icons/dev/icon.png?url"
 import type { ElectronAPI } from "../api-types"
+
+const channel = import.meta.env.VITE_OPENCODE_CHANNEL
+
+const notificationIcon = channel === "beta" ? betaIcon : channel === "dev" || channel === "local" ? devIcon : prodIcon
 
 type DesktopNotifyAPI = Pick<
   ElectronAPI,

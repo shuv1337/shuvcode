@@ -24,15 +24,6 @@ test.each([
   expect(result.exitCode).toBe(0)
   const config = JSON.parse(result.stdout.toString())
   expect(config.use.baseURL).toBe("http://127.0.0.1:4321")
-  expect(config.use.storageState.origins).toEqual([
-    {
-      origin: config.use.baseURL,
-      localStorage: [
-        { name: "opencode-theme-id", value: "oc-2" },
-        { name: "opencode-color-scheme", value: "system" },
-      ],
-    },
-  ])
   expect(config.webServer.url).toBe(config.use.baseURL)
   expect(config.webServer.command).toBe(
     built

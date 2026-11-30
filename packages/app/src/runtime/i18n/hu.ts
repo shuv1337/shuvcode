@@ -46,7 +46,7 @@ export const dict = {
   "desktop.menu.ariaLabel": "Shuvcode menü",
   "desktop.cli.installed.title": "CLI telepítve",
   "desktop.cli.installed.message":
-    "A CLI telepítve ide: {{path}}\n\nIndítsa újra a terminált az 'opencode2' parancs használatához.",
+    "A CLI telepítve ide: {{path}}\n\nIndítsa újra a terminált az 'shuvcode' parancs használatához.",
   "desktop.cli.failed.title": "A telepítés nem sikerült",
   "desktop.cli.failed.message": "Nem sikerült telepíteni a CLI-t: {{error}}",
   "desktop.recovery.action.relaunch": "Újraindítás",

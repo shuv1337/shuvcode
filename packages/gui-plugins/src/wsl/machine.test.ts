@@ -17,7 +17,7 @@ const readyProbe = { name: "Debian", canExecute: true, hasBash: true, hasCurl: t
 function check(distro: string, version: string): WslOpencodeCheck {
   return {
     distro,
-    resolvedPath: "/usr/bin/opencode",
+    resolvedPath: "/usr/bin/shuvcode",
     version,
     expectedVersion: "2",
     matchesDesktop: version === "2",
@@ -37,7 +37,7 @@ function play(state: WslMachineState, ...events: WslMachineEvent[]) {
   )
 }
 
-// Ubuntu is added with its server up as start `s0`, reporting an older OpenCode than the desktop.
+// Ubuntu is added with its server up as start `s0`, reporting an older Shuvcode than the desktop.
 function readyUbuntu() {
   return play(
     createWslMachineState([ubuntu]),

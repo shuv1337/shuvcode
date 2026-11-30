@@ -7,13 +7,16 @@ import { readEnableState } from "../plugin/enable-state"
 
 // Before the storage layer exists, nothing has been written in this process and every namespace is at revision 0.
 // Legacy electron-store files can make storage stale, but explicit plugin settings still come from SQLite.
-export function readWindowSnapshot(userData: string, names: readonly string[]): WindowSnapshot {
+export function readWindowSnapshot(userData: string, names: readonly string[], legacySource?: string): WindowSnapshot {
   const file = path.join(userData, "drafts.sqlite")
 
   if (!existsSync(file)) return { storage: {}, plugins: [] }
 
   try {
-    const legacy = readdirSync(userData).some((name) => name === "default.dat" || /^opencode\..+\.dat$/.test(name))
+    const legacy =
+      userData === legacySource &&
+      readdirSync(userData).some((name) => name === "default.dat" || /^opencode\..+\.dat$/.test(name))
+
     const db = new DatabaseSync(file)
 
     try {

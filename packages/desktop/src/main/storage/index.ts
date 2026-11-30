@@ -29,6 +29,7 @@ export const layer = Layer.effect(
     if (storage.moved)
       yield* Effect.logWarning("drafts.sqlite was the CLI database; moved it aside", { to: storage.moved })
 
+    // The importer removes migrated files. An override can point at another app's profile.
     if (userData === path.join(app.getPath("appData"), APP_ID))
       yield* importLegacyStores(storage.db, userData).pipe(
         Effect.tap((result) =>

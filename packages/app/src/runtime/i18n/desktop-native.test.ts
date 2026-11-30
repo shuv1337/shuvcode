@@ -27,6 +27,7 @@ describe("desktop native translations", () => {
       expect(bundle.messages["desktop.menu.installCli"]).toBe(install)
       expect(bundle.messages["desktop.menu.supportForum"]).toBe(support)
       expect(bundle.messages["desktop.cli.installed.title"]).toBe(installed)
+      expect(bundle.messages["desktop.cli.installed.message"]).toContain("shuvcode")
       expect(bundle.messages["desktop.onboarding.defaultProject"]).toBe(project)
       expect(bundle.messages["desktop.picker.error.sizeLimit"]).toContain("{{limit}}")
       expect(parseDesktopNativeBundle(bundle)).toEqual(bundle)

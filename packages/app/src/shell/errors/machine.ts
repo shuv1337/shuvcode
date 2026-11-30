@@ -152,7 +152,7 @@ export function selectCheckingUpdates(state: ErrorPageState, updater: UpdaterSta
 }
 
 export function selectCheckUpdatesDisabled(state: ErrorPageState, updater: UpdaterState | undefined) {
-  return state.status === "disposed" || isBusy(state) || updater?.status === "disabled" || isUpdaterBusy(updater)
+  return state.status === "disposed" || isBusy(state) || isUpdaterBusy(updater)
 }
 
 export function selectInstallUpdateDisabled(state: ErrorPageState, updater: UpdaterState | undefined) {
