@@ -6,11 +6,10 @@ import { copyBuiltCliToResources, downloadCliToResources, getCurrentCli, resolve
 import { verifyBundles } from "./verify-bundles"
 
 // Prepares resources/ (icons, metainfo, the bundled CLI) for OPENCODE_CHANNEL and builds the app into out/.
-// The CLI comes from ../cli/dist when it holds the target; otherwise dev downloads the published dev CLI,
-// beta the beta CLI, and prod fails.
+// Dev and beta fall back to the latest published Shuvcode CLI when no local build exists.
 const dir = path.resolve(import.meta.dir, "..")
 
-const cli = path.resolve(dir, "../cli/dist")
+const cli = path.resolve(process.env.OPENCODE_CLI_DIST ?? path.join(dir, "../cli/dist"))
 
 const channel = resolveChannel()
 
@@ -20,14 +19,14 @@ await $`bun ./script/copy-icons.ts ${channel}`
 
 await $`bun ./script/copy-metainfo.ts ${channel}`
 
-const built = await exists(path.join(cli, getCurrentCli().package.replace("@opencode/", "")))
+const built = await exists(path.join(cli, getCurrentCli().package))
 
 if (channel === "prod" && !built)
   throw new Error(`Production desktop builds bundle the CLI from ${cli}; build it first`)
 
 if (built) await copyBuiltCliToResources(cli)
 
-if (!built) await downloadCliToResources(channel === "beta" ? "beta" : undefined)
+if (!built) await downloadCliToResources()
 
 await $`bunx electron-vite build`
 

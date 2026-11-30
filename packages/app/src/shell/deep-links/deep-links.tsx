@@ -17,7 +17,7 @@ import {
 } from "./machine"
 import { promptPreview } from "./prompt-preview"
 
-/** Opens the `opencode://` links the desktop app receives, for as long as the shell lives. */
+/** Opens the `shuvcode://` links the desktop app receives, for as long as the shell lives. */
 export function useDeepLinks() {
   const platform = usePlatform()
   const servers = useServers()

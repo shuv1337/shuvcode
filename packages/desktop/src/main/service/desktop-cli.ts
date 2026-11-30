@@ -6,6 +6,7 @@ import { promisify } from "node:util"
 import { app } from "electron"
 import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import installer from "../../../../../install?raw"
+import { CLI_NAME, cliResource, cliVersionPath } from "../identity"
 import { DesktopPaths } from "../paths"
 import { BUNDLED_CLI_VERSION_KEY } from "../storage/keys"
 import { getStore } from "../storage/store"
@@ -48,7 +49,7 @@ export const layer = Layer.effect(
       const home = app.getPath("home")
       yield* runInstaller(cli.binary, home)
 
-      return path.join(home, ".opencode", "bin", "opencode")
+      return path.join(home, `.${CLI_NAME}`, "bin", CLI_NAME)
     })
 
     return Service.of({ resolve, install })
@@ -84,8 +85,8 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
   const paths = yield* DesktopPaths.resolve
 
   const bundled = app.isPackaged
-    ? path.join(process.resourcesPath, executableName())
-    : path.join(paths.developmentResourcesRoot, isolated ? developmentExecutableName() : executableName())
+    ? path.join(process.resourcesPath, cliResource(process.platform))
+    : path.join(paths.developmentResourcesRoot, cliResource(process.platform, isolated ? "-dev" : ""))
 
   yield* Effect.logInfo("v2 CLI executable resolved", { bundled, packaged: app.isPackaged })
   const version = yield* bundledVersion(bundled)
@@ -100,13 +101,12 @@ const resolveBundledCli = Effect.fn("DesktopCli.resolveBundled")(function* (isol
 // covers executables that arrived without that file.
 const bundledVersion = Effect.fn("DesktopCli.bundledVersion")(function* (bundled: string) {
   const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
 
   // Synchronous on purpose: this sits on the path to the first window's IPC port, and a queued
   // async read waits behind everything else the main thread is doing at that moment.
   const shipped = yield* Effect.sync(() => {
     try {
-      return readFileSync(path.join(path.dirname(bundled), "opencode-cli.version"), "utf8").trim()
+      return readFileSync(cliVersionPath(bundled), "utf8").trim()
     } catch {
       return ""
     }
@@ -147,7 +147,7 @@ const installCli = Effect.fn("DesktopCli.install")(function* (source: string, ve
   // x64 and ARM64 installers share userData on Windows ARM64, so a same-version switch must not reuse the other copy.
   const stage = stageName(version)
   const directory = path.join(app.getPath("userData"), "cli", stage)
-  const destination = path.join(directory, executableName())
+  const destination = path.join(directory, cliResource(process.platform))
 
   if (existsSync(destination)) {
     yield* Effect.logInfo("v2 CLI staged executable reused", { path: destination, version })
@@ -193,12 +193,11 @@ const run = Effect.fn("DesktopCli.run")(function* (binary: string, args: string[
   return stdout
 })
 
-// The installer runs `opencode --version`, which can take several seconds on first run while Gatekeeper scans it.
 const INSTALL_TIMEOUT_MS = 60_000
 
 const runInstaller = Effect.fn("DesktopCli.installForUser")(function* (binary: string, home: string) {
   yield* Effect.callback<void, Error>((resume) => {
-    const child = spawn("/bin/bash", ["-s", "--", "--binary", binary], {
+    const child = spawn("/bin/bash", ["-s", "--", "--shuvcode", "--binary", binary], {
       env: { ...process.env, HOME: home },
       stdio: ["pipe", "ignore", "pipe"],
     })
@@ -214,7 +213,7 @@ const runInstaller = Effect.fn("DesktopCli.installForUser")(function* (binary: s
     child.stdin.on("error", () => {})
     child.stdin.end(installer)
 
-    // A timeout or the app quitting leaves no installer writing into ~/.opencode behind.
+    // A timeout or the app quitting leaves no installer writing into ~/.shuvcode behind.
     return Effect.sync(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
     })
@@ -225,11 +224,3 @@ const runInstaller = Effect.fn("DesktopCli.installForUser")(function* (binary: s
     }),
   )
 })
-
-function executableName() {
-  return process.platform === "win32" ? "opencode-cli.exe" : "opencode-cli"
-}
-
-function developmentExecutableName() {
-  return process.platform === "win32" ? "opencode-cli-dev.exe" : "opencode-cli-dev"
-}

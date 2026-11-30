@@ -2,6 +2,7 @@ export * as DesktopStorage from "./index"
 
 import { app, BrowserWindow } from "electron"
 import { Context, Effect, Layer, Path } from "effect"
+import { APP_ID } from "../constants"
 import { marks } from "../lifecycle/marks"
 import { openDatabase } from "./database"
 import { setStorageSnapshotProvider } from "./snapshot"
@@ -26,16 +27,17 @@ export const layer = Layer.effect(
     )
 
     if (storage.moved)
-      yield* Effect.logWarning("drafts.sqlite was the OpenCode CLI database; moved it aside", { to: storage.moved })
+      yield* Effect.logWarning("drafts.sqlite was the CLI database; moved it aside", { to: storage.moved })
 
-    yield* importLegacyStores(storage.db, userData).pipe(
-      Effect.tap((result) =>
-        result.removed.length === 0
-          ? Effect.void
-          : Effect.logInfo("imported legacy store files", { imported: result.imported, files: result.removed }),
-      ),
-      Effect.catch((error) => Effect.logWarning("failed to import legacy store files", { error })),
-    )
+    if (userData === path.join(app.getPath("appData"), APP_ID))
+      yield* importLegacyStores(storage.db, userData).pipe(
+        Effect.tap((result) =>
+          result.removed.length === 0
+            ? Effect.void
+            : Effect.logInfo("imported legacy store files", { imported: result.imported, files: result.removed }),
+        ),
+        Effect.catch((error) => Effect.logWarning("failed to import legacy store files", { error })),
+      )
     const wire = (_event: Electron.Event | undefined, win: BrowserWindow) => win.on("session-end", storage.flush)
     app.on("before-quit", storage.flush)
     app.on("browser-window-created", wire)
