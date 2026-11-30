@@ -9,6 +9,7 @@ import { Keybind } from "@opencode/ui/keybind"
 import { Tooltip } from "@opencode/ui/tooltip"
 
 import { useLayout } from "@/shell/state/layout"
+import { PROJECT_ISSUES_URL } from "@/runtime/platform/branding"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useCommand } from "@/shell/commands/command"
 import { useLanguage } from "@/runtime/i18n/language"
@@ -947,7 +948,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         class="flex h-7 shrink-0 items-center gap-2 rounded-[6px] px-2 text-[13px] leading-4 text-v2-text-text-faint hover:bg-v2-background-bg-layer-02 focus-visible:-outline-offset-2"
                                         onClick={() => {
                                           closeMobileTabs()
-                                          platform.openExternal("https://opencode.ai/desktop-feedback")
+                                          platform.openExternal(PROJECT_ISSUES_URL)
                                         }}
                                       >
                                         <Icon name="help" />

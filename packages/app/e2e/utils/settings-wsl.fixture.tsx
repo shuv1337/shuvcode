@@ -4,6 +4,7 @@ import { createStore, unwrap } from "solid-js/store"
 import { render } from "solid-js/web"
 import type { Bridge, BridgeMessage } from "@opencode/plugin/gui/host"
 import type { SshItem, SshState } from "../../../gui-plugins/src/ssh/contract"
+import { shuvcodeDesktopUpdates } from "../../../gui-plugins/src/updater/desktop-policy"
 import type { WslServerRuntime, WslServersState } from "../../../gui-plugins/src/wsl/contract"
 import { AppBaseProviders, AppInterface } from "../../src/app"
 import { PlatformProvider, type Platform } from "../../src/runtime/platform/platform"
@@ -16,7 +17,7 @@ type FixtureInput = { id?: string; name?: string; target?: string; prompt?: stri
 /** A main-side method: SSH `start` answers with the state revision, the others with nothing. */
 type FixtureMethod = (input: FixtureInput) => number | void
 
-// A desktop window. `wsl` is the Ubuntu server's endpoint (default `server`); updating OpenCode restarts it on `restart`
+// A desktop window. `wsl` is the Ubuntu server's endpoint (default `server`); updating Shuvcode restarts it on `restart`
 // (default `wsl`). `ssh` adds a saved SSH server `box`, ready on that endpoint with password `ssh-1`; each connect
 // brings up a new remote server with the next password (`ssh-2`, ...). `storage=async` stores in localStorage behind
 // asynchronous reads like the desktop app's; reads of keys matching the pattern `hold` wait for "Load held storage".
@@ -33,12 +34,16 @@ export function mount(input: {
   distros?: string | null
   /** Holds the distribution refresh job while inspecting disabled dialog controls. */
   busy?: string | null
-  /** Enables the updater Ipc; check and install reject with this message, which may be empty. */
+  /** Opts this test window into desktop updates. Its mock updater rejects with this message, which may be empty. */
   updater?: string | null
 }) {
   const root = document.getElementById("root")
 
   if (!root) throw new Error("Missing fixture root")
+
+  // The mocked IPC represents a build with updates enabled. Set the renderer policy before plugins mount.
+  if (input.updater != null) shuvcodeDesktopUpdates.enabled = true
+
   const history = createMemoryHistory()
   history.set({ value: input.path ?? "/settings", replace: true, scroll: false })
   const endpoint = { url: input.wsl ?? input.server }
@@ -160,7 +165,7 @@ export function mount(input: {
       }))
 
     const wsl = {
-      // Like main: stops the distro's server, updates OpenCode, then starts the server again on a new endpoint.
+      // Like main: stops the distro's server, updates Shuvcode, then starts the server again on a new endpoint.
       installOpencode(value) {
         const name = value.name ?? ""
         const id = store.state.servers.find((server) => server.config.distro === name)?.config.id

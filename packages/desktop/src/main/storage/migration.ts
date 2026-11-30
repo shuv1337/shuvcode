@@ -4,7 +4,7 @@ import { migrations } from "./migration.gen"
 /** The desktop journal, usable by the early preload read without loading Drizzle or Effect. */
 export function migrateDatabase(db: DatabaseSync) {
   // Check before writing anything: desktop tables written into the CLI database break the CLI's own migrations.
-  if (isCliDatabase(db)) throw new Error("drafts.sqlite is the OpenCode CLI database")
+  if (isCliDatabase(db)) throw new Error("drafts.sqlite is the CLI database")
 
   db.exec("CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER NOT NULL)")
 

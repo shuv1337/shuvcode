@@ -143,11 +143,9 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
       <AppBaseProviders
         locale={selectStartupLocale(startup.state())}
         onNativeTranslations={(bundle) => void props.api.setNativeTranslations(bundle).catch(() => undefined)}
-        onThemeApplied={(mode, scheme) => {
-          void props.api.setTitlebar({ mode, scheme })
-          startup.dispatch({ type: "theme.applied" })
-        }}
+        onThemeApplied={() => startup.dispatch({ type: "theme.applied" })}
       >
+        <DesktopThemeSync api={props.api} />
         <DesktopShell />
         <Show when={selectOverlayMounted(startup.state())}>
           <div
@@ -274,12 +272,10 @@ function DesktopStartupReady(props: { dispatch: (event: StartupEvent) => void })
   return null
 }
 
-function DesktopEffects(props: { api: ElectronAPI; os: "macos" | "windows" | "linux" | undefined }) {
-  const command = useCommand()
-  onCleanup(bindDesktopMenu((id) => command.trigger(id)))
+function DesktopThemeSync(props: { api: ElectronAPI }) {
   const theme = useTheme()
-  const language = useLanguage()
-  const activity = useWindowTabActivity()
+
+  createEffect(() => void props.api.setTitlebar({ mode: theme.mode(), scheme: theme.colorScheme() }))
 
   createEffect(() => {
     theme.themeId()
@@ -288,6 +284,15 @@ function DesktopEffects(props: { api: ElectronAPI; os: "macos" | "windows" | "li
 
     if (background) void props.api.setBackgroundColor(background)
   })
+
+  return null
+}
+
+function DesktopEffects(props: { api: ElectronAPI; os: "macos" | "windows" | "linux" | undefined }) {
+  const command = useCommand()
+  onCleanup(bindDesktopMenu((id) => command.trigger(id)))
+  const language = useLanguage()
+  const activity = useWindowTabActivity()
 
   createEffect(() => {
     if (props.os !== "windows") return

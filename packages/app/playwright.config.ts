@@ -63,11 +63,19 @@ export default defineConfig({
     video: process.env.CI ? "on-first-retry" : "retain-on-failure",
     // The PWA worker precaches the whole build in every test; e2e/service-worker covers it.
     serviceWorkers: "block",
-    // Shuvcode defaults to S2Code Dark; the suite's colour assertions are written against OpenCode's oc-2 theme.
+    // Keep the suite's oc-2 palette and follow the browser tone each colour assertion sets.
     // `seed(page, { theme })` still overrides this per test.
     storageState: {
       cookies: [],
-      origins: [{ origin: url.origin, localStorage: [{ name: "opencode-theme-id", value: "oc-2" }] }],
+      origins: [
+        {
+          origin: url.origin,
+          localStorage: [
+            { name: "opencode-theme-id", value: "oc-2" },
+            { name: "opencode-color-scheme", value: "system" },
+          ],
+        },
+      ],
     },
   },
   // The touch-scroll project exists only for scheduling: in the chromium project, mobile-timeline-scroll

@@ -267,16 +267,16 @@ test("inactive session attention dots share the close control without marking th
 test("the browser title names the open session and resets after leaving it", async ({ page }) => {
   await mockWorkspace(page, { name: "Tabs", sessions: [a, b] })
   await page.goto(sessionHref(a.id))
-  await expect(page).toHaveTitle(`${a.title} · OpenCode`)
+  await expect(page).toHaveTitle(`${a.title} · Shuvcode`)
 
   const tabB = page.locator(`[data-titlebar-tab-slot]:has(a[href="${sessionHref(b.id)}"])`)
   await tabB.locator("[data-titlebar-tab-link]").click()
   await expectPath(page, sessionHref(b.id))
-  await expect(page).toHaveTitle(`${b.title} · OpenCode`)
+  await expect(page).toHaveTitle(`${b.title} · Shuvcode`)
 
   await page.getByRole("button", { name: "Home", exact: true }).click()
   await expectPath(page, "/")
-  await expect(page).toHaveTitle("OpenCode")
+  await expect(page).toHaveTitle("Shuvcode")
 })
 
 for (const [tabLayout, direction, label] of [
@@ -2036,7 +2036,7 @@ test("⌘W in the side panel closes its last New tab with the panel, and only th
 test("the Windows titlebar menu pastes through the desktop edit action", async ({ page }) => {
   await mockWorkspace(page, { name: "WindowsMenu", sessions: [] })
   await page.goto(`/e2e/utils/windows-menu.html?${new URLSearchParams({ server: SERVER })}`)
-  await page.getByRole("button", { name: "OpenCode menu", exact: true }).click()
+  await page.getByRole("button", { name: "Shuvcode menu", exact: true }).click()
   await page.getByRole("menuitem", { name: "Edit", exact: true }).click()
   const paste = page.getByRole("menuitem", { name: /^Paste/ })
   await expect(paste).toHaveText("PasteCtrl+V")
@@ -2052,7 +2052,7 @@ test("the Windows titlebar menu swaps one submenu for the next as the pointer mo
   await page.clock.install()
   await mockWorkspace(page, { name: "WindowsMenu", sessions: [] })
   await page.goto(`/e2e/utils/windows-menu.html?${new URLSearchParams({ server: SERVER })}`)
-  await page.getByRole("button", { name: "OpenCode menu", exact: true }).click()
+  await page.getByRole("button", { name: "Shuvcode menu", exact: true }).click()
   const parents = ["File", "Edit", "View"].map((name) => page.getByRole("menuitem", { name, exact: true }))
   const submenus = page.locator('[role="menu"].desktop-app-menu-sub')
 
@@ -2081,7 +2081,7 @@ test("the Windows titlebar menu keeps a submenu open while the pointer crosses o
   await page.clock.install()
   await mockWorkspace(page, { name: "WindowsMenu", sessions: [] })
   await page.goto(`/e2e/utils/windows-menu.html?${new URLSearchParams({ server: SERVER })}`)
-  await page.getByRole("button", { name: "OpenCode menu", exact: true }).click()
+  await page.getByRole("button", { name: "Shuvcode menu", exact: true }).click()
   const file = page.getByRole("menuitem", { name: "File", exact: true })
   const fileBox = (await file.boundingBox())!
   const from = { x: fileBox.x + fileBox.width / 2, y: fileBox.y + fileBox.height / 2 }
@@ -2110,7 +2110,7 @@ test("the Windows titlebar menu highlights each parent item the pointer drifts d
   await page.clock.install()
   await mockWorkspace(page, { name: "WindowsMenu", sessions: [] })
   await page.goto(`/e2e/utils/windows-menu.html?${new URLSearchParams({ server: SERVER })}`)
-  await page.getByRole("button", { name: "OpenCode menu", exact: true }).click()
+  await page.getByRole("button", { name: "Shuvcode menu", exact: true }).click()
   const view = page.getByRole("menuitem", { name: "View", exact: true })
   const box = (await view.boundingBox())!
   const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
@@ -2137,7 +2137,7 @@ test("the Windows menu shares the vertical sidebar's icon lane", async ({ page }
   })
   await page.goto(`/e2e/utils/windows-menu.html?${new URLSearchParams({ server: SERVER })}`)
 
-  const menu = page.getByRole("button", { name: "OpenCode menu", exact: true }).locator("svg")
+  const menu = page.getByRole("button", { name: "Shuvcode menu", exact: true }).locator("svg")
 
   const home = page.locator('[data-action="vertical-tabs-home"] svg')
   await expect(home).toBeVisible()
@@ -2155,7 +2155,7 @@ test("the Linux app menu renders in the vertical sidebar header without duplicat
 
   const button = page
     .locator('[data-slot="sidebar-header"]')
-    .getByRole("button", { name: "OpenCode menu", exact: true })
+    .getByRole("button", { name: "Shuvcode menu", exact: true })
 
   const home = page.locator('[data-action="vertical-tabs-home"] svg')
   await expect(home).toBeVisible()

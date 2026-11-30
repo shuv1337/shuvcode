@@ -1,5 +1,5 @@
 import { createBrowserDraftStore } from "@/runtime/persistence/drafts"
-import { basePath } from "./base-path"
+import { basePath, withBasePath } from "./base-path"
 import type { Platform } from "./platform"
 
 export function createWebPlatform(version: string) {
@@ -29,7 +29,7 @@ export function createWebPlatform(version: string) {
 
       const notification = new Notification(title, {
         body: description ?? "",
-        icon: "https://opencode.ai/favicon-96x96-v3.png",
+        icon: withBasePath("/web-app-manifest-192x192.png"),
       })
 
       notification.onclick = () => {

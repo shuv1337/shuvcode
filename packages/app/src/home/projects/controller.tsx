@@ -2,6 +2,7 @@ import { useDirectoryPicker } from "@/workspaces/selection/picker"
 import { useServerActionsController } from "@/servers/registry/controller"
 import { useSettingsCommand } from "@/settings/command"
 import { useLanguage } from "@/runtime/i18n/language"
+import { PROJECT_ISSUES_URL } from "@/runtime/platform/branding"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ServerConnection } from "@/runtime/server/registry"
 import { isServerFailed } from "@/runtime/server/health-machine"
@@ -53,7 +54,7 @@ export function createHomeProjectsController(home: HomeController, options?: { a
 
   const utility: HomeProjectsUtility = {
     settings: openSettings,
-    help: () => platform.openExternal("https://opencode.ai/desktop-feedback"),
+    help: () => platform.openExternal(PROJECT_ISSUES_URL),
   }
 
   if (options?.automations) utility.automations = options.automations

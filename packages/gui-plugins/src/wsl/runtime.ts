@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { MainContext } from "@opencode/plugin/gui/main"
 import type { WslDistroProbe, WslInstalledDistro, WslOnlineDistro, WslRuntimeCheck } from "./contract"
-import { discoverScript, installScript, parseVersion, versionScript } from "./remote-cli"
+import { discoverScript, installScript, parseVersion, versionScript } from "../remote-cli"
 
 export type WslCommandLine = {
   stream: "stdout" | "stderr"
@@ -50,7 +50,9 @@ export function wslArgs(args: string[], distro?: string | null, user?: string | 
 export function wslCliInstallCommand(cli: WslCliBuild) {
   return installScript({
     version: cli.version,
-    binary: cli.binary ? `"$(wslpath -a ${shellEscape(cli.binary)})"` : undefined,
+    source: cli.binary
+      ? { type: "binary", command: `"$(wslpath -a ${shellEscape(cli.binary)})"` }
+      : { type: "registry" },
   })
 }
 

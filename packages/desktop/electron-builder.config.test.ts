@@ -14,9 +14,27 @@ import { verifyPreviewBinding } from "./script/preview-binding"
 const { FileMatcher } = createRequire(import.meta.resolve("electron-builder"))("app-builder-lib/out/fileMatcher")
 
 const channels = [
-  { channel: "dev", appId: "ai.opencode.desktop.dev", feed: "dev" },
-  { channel: "beta", appId: "ai.opencode.desktop.beta", feed: "beta" },
-  { channel: "prod", appId: "ai.opencode.desktop", feed: "latest" },
+  {
+    channel: "dev",
+    appId: "dev.shuv.shuvcode.desktop.dev",
+    executable: "dev.shuv.shuvcode.desktop.dev",
+    name: "Shuvcode Dev",
+    packageName: "shuvcode-dev",
+  },
+  {
+    channel: "beta",
+    appId: "dev.shuv.shuvcode.desktop.beta",
+    executable: "dev.shuv.shuvcode.desktop.beta",
+    name: "Shuvcode Beta",
+    packageName: "shuvcode-beta",
+  },
+  {
+    channel: "prod",
+    appId: "dev.shuv.shuvcode.desktop",
+    executable: "dev.shuv.shuvcode",
+    name: "Shuvcode",
+    packageName: "shuvcode",
+  },
 ] as const
 
 function load(channel: string, target?: string): Configuration {
@@ -48,32 +66,26 @@ function trimFilter(dir: string, config: Configuration) {
   ]).createFilter()
 }
 
-test.each(channels)("channel identity for $channel", ({ channel, appId, feed }) => {
+test.each(channels)("channel identity for $channel", ({ channel, appId, executable, name, packageName }) => {
   const config = load(channel)
   expect(config.appId).toBe(appId)
-  // Every published channel updates from its own feed on the update service.
-  expect(config.publish).toEqual({
-    provider: "generic",
-    url: `https://opencode.ai/update/api/${feed}/desktop/opencode/`,
-    channel: "latest",
-  })
+  expect(config.productName).toBe(name)
+  expect(config.publish).toBeNull()
+  expect(config.protocols).toEqual({ name, schemes: ["shuvcode"] })
+  expect(config.deb?.packageName).toBe(packageName)
+  expect(config.rpm?.packageName).toBe(packageName)
   expect(config.extraMetadata?.desktopName).toBe(`${appId}.desktop`)
   // The executable must never end in `.desktop`: libappimage resolves the
   // AppImage's desktop entry by globbing `*.desktop`, and an ELF matching
   // that glob breaks integration (anomalyco/opencode#51867).
-  expect(config.linux?.executableName).toBe(appId.replace(/\.desktop$/, ""))
-  expect(config.linux?.executableName).not.toMatch(/\.desktop$/)
+  expect(config.linux?.executableName).toBe(executable)
   // The installed `.desktop` filename still derives from `desktopName` so
   // window association (StartupWMClass/desktop file basename) is unchanged.
   expect(config.linux?.syncDesktopName).toBe(true)
   expect(config.linux?.desktop?.entry?.StartupWMClass).toBe(appId)
 
-  for (const fpm of [config.deb?.fpm, config.rpm?.fpm]) {
+  for (const fpm of [config.deb?.fpm, config.rpm?.fpm])
     expect(fpm).toContainEqual(expect.stringContaining(`/usr/share/metainfo/${appId}.metainfo.xml`))
-    expect(
-      fpm?.some((entry) => entry.endsWith("opencode-desktop.desktop=/usr/share/applications/opencode-desktop.desktop")),
-    ).toBe(channel === "prod")
-  }
 
   // Shared Electron binaries must not ship /usr/lib/.build-id links that collide with other Electron RPMs.
   // fpm rejects flags after the first src=dest mapping, so the flag must come first.
@@ -93,14 +105,6 @@ test.each([
     enableNodeCliInspectArguments: inspect,
     resetAdHocDarwinSignature: true,
   })
-})
-
-test("legacy Linux launcher stays hidden", async () => {
-  const desktop = await Bun.file(path.join(import.meta.dirname, "resources/linux/opencode-desktop.desktop")).text()
-  expect(desktop).toContain("Exec=/opt/OpenCode/ai.opencode %U")
-  expect(desktop).toContain("Icon=ai.opencode")
-  expect(desktop).toContain("StartupWMClass=ai.opencode.desktop")
-  expect(desktop).toContain("NoDisplay=true")
 })
 
 test.each(channels)("macOS bundle for $channel", ({ channel }) => {
@@ -130,7 +134,7 @@ test("the production Icon Composer package references its bundled artwork", asyn
 })
 
 test("shared packaging defaults", async () => {
-  const config = load("dev")
+  const config = load("dev", "linux-x64")
   // Packaging runs in secretless build jobs; the release workflow signs and notarizes afterwards.
   expect(config.mac?.sign).toBeUndefined()
   expect(config.mac?.notarize).toBeUndefined()
@@ -140,10 +144,17 @@ test("shared packaging defaults", async () => {
   const include = path.join(import.meta.dirname, "resources/windows/installer.nsh")
   expect(config.nsis?.include).toBe(include)
   expect(await Bun.file(include).exists()).toBe(true)
-  expect(config.files).toContain("!resources/opencode-cli*")
+  expect(config.artifactName).toBe("shuvcode-desktop-${os}-${arch}.${ext}")
+  expect(config.files).toContain("!resources/shuvcode-cli*")
   expect(config.extraResources).toEqual([
-    { from: "resources/", to: "", filter: ["opencode-cli", "opencode-cli.exe", "opencode-cli.version"] },
+    { from: "resources/", to: "", filter: ["shuvcode-cli", "shuvcode-cli.version"] },
+    { from: "resources/icons", to: "icons", filter: ["icon.png", "icon.ico", "dock.png"] },
   ])
+  expect(load("dev", "windows-x64").extraResources).toContainEqual({
+    from: "resources/",
+    to: "",
+    filter: ["shuvcode-cli.exe", "shuvcode-cli.version"],
+  })
 })
 
 test("trims external dependencies without excluding runtime files", () => {

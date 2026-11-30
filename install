@@ -18,6 +18,7 @@ Options:
     -h, --help              Display this help message
     -v, --version <version> Install a specific version (e.g., 0.0.0-beta-17236)
     -b, --binary <path>     Install from a local binary instead of downloading
+        --shuvcode          Install a local Shuvcode binary under ~/.shuvcode/bin
         --no-modify-path    Don't modify shell config files (.zshrc, .bashrc, etc.)
 
 Examples:
@@ -29,6 +30,7 @@ EOF
 
 requested_version=${VERSION:-}
 no_modify_path=false
+shuvcode=false
 binary_path=""
 
 while [[ $# -gt 0 ]]; do
@@ -59,6 +61,10 @@ while [[ $# -gt 0 ]]; do
             no_modify_path=true
             shift
             ;;
+        --shuvcode)
+            shuvcode=true
+            shift
+            ;;
         *)
             echo -e "${ORANGE}Warning: Unknown option '$1'${NC}" >&2
             shift
@@ -66,7 +72,19 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-INSTALL_DIR=$HOME/.opencode/bin
+if [[ "$shuvcode" == "true" ]]; then
+    if [[ -z "$binary_path" ]]; then
+        echo -e "${RED}Error: --shuvcode requires --binary${NC}" >&2
+        exit 1
+    fi
+    APP=shuvcode
+fi
+
+INSTALL_DIR=$HOME/.$APP/bin
+path_entry="$INSTALL_DIR"
+if [[ "$shuvcode" == "true" ]]; then
+    path_entry='"$HOME/.shuvcode/bin"'
+fi
 mkdir -p "$INSTALL_DIR"
 
 # If --binary is provided, skip all download/detection logic
@@ -400,7 +418,9 @@ else
     check_version
     download_and_install
 fi
-install_legacy_shim
+if [[ "$shuvcode" != "true" ]]; then
+    install_legacy_shim
+fi
 
 
 path_added=false
@@ -411,10 +431,10 @@ add_to_path() {
     if grep -Fxq "$command" "$config_file"; then
         print_message info "Command already exists in $config_file, skipping write."
     elif [[ -w $config_file ]]; then
-        echo -e "\n# opencode" >> "$config_file"
+        echo -e "\n# $APP" >> "$config_file"
         echo "$command" >> "$config_file"
         path_added=true
-        print_message info "${MUTED}Successfully added ${NC}opencode ${MUTED}to \$PATH in ${NC}$config_file"
+        print_message info "${MUTED}Successfully added ${NC}$APP ${MUTED}to \$PATH in ${NC}$config_file"
     else
         print_message warning "Manually add the directory to $config_file (or similar):"
         print_message info "  $command"
@@ -473,19 +493,19 @@ if [[ "$no_modify_path" != "true" ]]; then
     elif [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
         case $current_shell in
             fish)
-                add_to_path "$config_file" "fish_add_path $INSTALL_DIR"
+                add_to_path "$config_file" "fish_add_path $path_entry"
             ;;
             zsh)
-                add_to_path "$config_file" "export PATH=$INSTALL_DIR:\$PATH"
+                add_to_path "$config_file" "export PATH=$path_entry:\$PATH"
             ;;
             bash)
-                add_to_path "$config_file" "export PATH=$INSTALL_DIR:\$PATH"
+                add_to_path "$config_file" "export PATH=$path_entry:\$PATH"
             ;;
             ash)
-                add_to_path "$config_file" "export PATH=$INSTALL_DIR:\$PATH"
+                add_to_path "$config_file" "export PATH=$path_entry:\$PATH"
             ;;
             sh)
-                add_to_path "$config_file" "export PATH=$INSTALL_DIR:\$PATH"
+                add_to_path "$config_file" "export PATH=$path_entry:\$PATH"
             ;;
             *)
                 export PATH=$INSTALL_DIR:$PATH
@@ -499,6 +519,10 @@ fi
 if [ -n "${GITHUB_ACTIONS-}" ] && [ "${GITHUB_ACTIONS}" == "true" ]; then
     echo "$INSTALL_DIR" >> $GITHUB_PATH
     print_message info "Added $INSTALL_DIR to \$GITHUB_PATH"
+fi
+
+if [[ "$shuvcode" == "true" ]]; then
+    exit 0
 fi
 
 echo -e ""

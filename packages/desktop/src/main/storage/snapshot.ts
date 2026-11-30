@@ -1,5 +1,7 @@
 import { app, ipcMain, type WebContents } from "electron"
+import path from "node:path"
 import { WindowSnapshotChannel, type WindowSnapshot } from "../../shared/ipc-transport"
+import { APP_ID } from "../constants"
 import { isRendererUrl } from "../windows/scheme"
 import { readWindowSnapshot } from "./window-snapshot"
 
@@ -8,7 +10,8 @@ import { readWindowSnapshot } from "./window-snapshot"
 // the answer comes from the database file; the layer takes over so later windows see queued writes.
 type Provider = (names: ReadonlyArray<string>) => WindowSnapshot
 
-let provider: Provider = (names) => readWindowSnapshot(app.getPath("userData"), names)
+let provider: Provider = (names) =>
+  readWindowSnapshot(app.getPath("userData"), names, path.join(app.getPath("appData"), APP_ID))
 
 export function setStorageSnapshotProvider(next: Provider) {
   provider = next

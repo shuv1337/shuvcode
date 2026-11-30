@@ -35,15 +35,15 @@ export default {
   "move.recovery.remove": "İş ağacını sil",
   "mcp.manage": "MCP serverlərini idarə et",
   timedOut: "Server çox gec cavab verdi",
-  "setup.mcp": "OpenCode ilə server əlavə et",
+  "setup.mcp": "Shuvcode ilə server əlavə et",
   "setup.mcp.prompt":
-    "Qlobal OpenCode konfiqurasiyama MCP server əlavə etməyimə kömək et. Hansı xidməti qoşmaq istədiyimi soruş, sonra onu quraşdır və qoşulduğunu yoxla.",
-  "setup.plugins": "OpenCode ilə plagin əlavə et",
+    "Qlobal Shuvcode konfiqurasiyama MCP server əlavə etməyimə kömək et. Hansı xidməti qoşmaq istədiyimi soruş, sonra onu quraşdır və qoşulduğunu yoxla.",
+  "setup.plugins": "Shuvcode ilə plagin əlavə et",
   "setup.plugins.prompt":
-    "Qlobal OpenCode konfiqurasiyama plagin əlavə etməyimə kömək et. Nə etməsini istədiyimi soruş, plagin təklif et, sonra onu əlavə et.",
-  "setup.skills": "OpenCode ilə yeni bacarıq",
+    "Qlobal Shuvcode konfiqurasiyama plagin əlavə etməyimə kömək et. Nə etməsini istədiyimi soruş, plagin təklif et, sonra onu əlavə et.",
+  "setup.skills": "Shuvcode ilə yeni bacarıq",
   "setup.skills.prompt":
-    "Qlobal konfiqurasiyamda yeni OpenCode bacarığı yazmağıma kömək et. Sənə nəyi öyrətməli olduğunu soruş, sonra onun SKILL.md faylını yaz.",
+    "Qlobal konfiqurasiyamda yeni Shuvcode bacarığı yazmağıma kömək et. Sənə nəyi öyrətməli olduğunu soruş, sonra onun SKILL.md faylını yaz.",
   changesFailed: "Dəyişiklikləri yükləmək mümkün olmadı",
   changesOffline: "Bu serverə çatmaq mümkün deyil",
   "mcp.signIn": "Daxil ol",
@@ -55,7 +55,7 @@ export default {
   "mcp.error.actionLabel": "{{name}} üçün təfərrüatlar",
   "mcp.signIn.open": "{{name}} hesabına daxil ol",
   "mcp.signIn.description":
-    "{{name}} hesabınıza daxil olmaq üçün brauzeriniz açılır. Brauzer OpenCode işləyən maşına çata bilmirsə, yönləndirildiyi URL-i aşağıya yapışdırın.",
+    "{{name}} hesabınıza daxil olmaq üçün brauzeriniz açılır. Brauzer Shuvcode işləyən maşına çata bilmirsə, yönləndirildiyi URL-i aşağıya yapışdırın.",
   "mcp.signIn.waiting": "Avtorizasiya gözlənilir…",
   "mcp.signIn.failed": "Avtorizasiya uğursuz oldu: {{error}}",
   "mcp.signIn.expired": "Avtorizasiyanın vaxtı bitdi",

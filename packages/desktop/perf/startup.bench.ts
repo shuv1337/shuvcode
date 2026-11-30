@@ -1,5 +1,6 @@
 import { app, bench, command, type LaunchContext, type Milestone } from "@hona/strobe"
 import { Service } from "@opencode/client/service"
+import { CLI_NAME, cliResource, resolveIdentity } from "../src/main/identity"
 import { spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -53,13 +54,13 @@ const dev = {
 export default bench({
   targets: {
     // The installed app by its strobe.json profile. Compare two packaged builds with
-    // `--base exe:<path> --head exe:<path>`, or channels with `--base app:opencode-beta`.
+    // `--base exe:<path> --head exe:<path>`, or channels with `--base app:shuvcode-beta`.
     // Launches keep the GPU shader caches earlier launches of the same build compiled (strobe's `gpuCache: "warm"`),
     // as a returning user's machine has them.
-    desktop: app("opencode"),
+    desktop: app(CLI_NAME),
     // Right after an install the driver and Chromium have compiled none of the app's shaders: every launch starts
     // with empty GPU shader caches.
-    install: app("opencode", { gpuCache: "cold" }),
+    install: app(CLI_NAME, { gpuCache: "cold" }),
     // A contributor's `bun dev:desktop` in each variant's checkout, isolated under the launch's home.
     dev: command("bun dev:desktop", {
       unset: ["OPENCODE_*", "OTEL_*", "SENTRY_*"],
@@ -141,7 +142,7 @@ export default bench({
   // that holds its registration.
   async teardown() {
     if (!devHome) return
-    await Service.stop({ file: join(devHome, "desktop", "opencode", "service-local.json") })
+    await Service.stop({ file: join(devHome, "desktop", CLI_NAME, "service-local.json") })
     devHome = undefined
   },
 })
@@ -152,11 +153,7 @@ let devHome: string | undefined
 function skipOnboarding(ctx: LaunchContext<unknown>) {
   const name = basename(ctx.exe!, ".exe")
 
-  const id = /beta/i.test(name)
-    ? "ai.opencode.desktop.beta"
-    : /dev/i.test(name)
-      ? "ai.opencode.desktop.dev"
-      : "ai.opencode.desktop"
+  const id = resolveIdentity(/beta/i.test(name) ? "beta" : /dev/i.test(name) ? "dev" : "prod", true).appID
 
   const file = join(ctx.home!, "AppData", "Roaming", id, "opencode.settings")
   const settings = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}
@@ -172,14 +169,14 @@ function skipOnboarding(ctx: LaunchContext<unknown>) {
 const services = new Map<string, number>()
 
 async function warmService(ctx: LaunchContext<unknown>) {
-  const registration = join(ctx.home!, ".local", "state", "opencode", "service.json")
+  const registration = join(ctx.home!, ".local", "state", CLI_NAME, "service.json")
 
   if (await answers(registration)) return
 
   const resources =
     process.platform === "darwin" ? join(dirname(ctx.exe!), "..", "Resources") : join(dirname(ctx.exe!), "resources")
 
-  const cli = join(resources, process.platform === "win32" ? "opencode-cli.exe" : "opencode-cli")
+  const cli = join(resources, cliResource(process.platform))
   const child = spawn(cli, ["serve", "--service"], { env: ctx.env!, detached: true, stdio: "ignore" })
   child.unref()
 

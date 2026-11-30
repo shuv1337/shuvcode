@@ -1,9 +1,10 @@
 import { chmod, copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { Option, Schema } from "effect"
+import { CLI_NAME, CLI_RESOURCE, cliResource, cliVersionPath } from "../src/main/identity"
 
-const CLI_VERSION = "dev"
+const CLI_VERSION = "latest"
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.NonEmptyString }))
 
@@ -22,37 +23,37 @@ export function resolveChannel(): Channel {
 export const CLI_BINARIES: Array<{ target: string; package: string; os: string; cpu: string }> = [
   {
     target: "darwin-arm64",
-    package: "@opencode/cli-darwin-arm64",
+    package: "shuvcode-darwin-arm64",
     os: "darwin",
     cpu: "arm64",
   },
   {
     target: "darwin-x64",
-    package: "@opencode/cli-darwin-x64-baseline",
+    package: "shuvcode-darwin-x64-baseline",
     os: "darwin",
     cpu: "x64",
   },
   {
     target: "windows-arm64",
-    package: "@opencode/cli-windows-arm64",
+    package: "shuvcode-windows-arm64",
     os: "win32",
     cpu: "arm64",
   },
   {
     target: "windows-x64",
-    package: "@opencode/cli-windows-x64-baseline",
+    package: "shuvcode-windows-x64-baseline",
     os: "win32",
     cpu: "x64",
   },
   {
     target: "linux-x64",
-    package: "@opencode/cli-linux-x64-baseline",
+    package: "shuvcode-linux-x64-baseline",
     os: "linux",
     cpu: "x64",
   },
   {
     target: "linux-arm64",
-    package: "@opencode/cli-linux-arm64",
+    package: "shuvcode-linux-arm64",
     os: "linux",
     cpu: "arm64",
   },
@@ -83,10 +84,10 @@ export function nodePtyPackage(target?: string) {
   return `@lydell/node-pty-${cli.os}-${cli.cpu}`
 }
 
-export async function downloadCliToResources(version = CLI_VERSION, dest = windowsify("resources/opencode-cli")) {
+export async function downloadCliToResources(version = CLI_VERSION, dest = join("resources", cliResource(getCurrentCli().os))) {
   const { $ } = await import("bun")
   const cli = getCurrentCli()
-  const directory = await mkdtemp(join(tmpdir(), "opencode-cli-"))
+  const directory = await mkdtemp(join(tmpdir(), `${CLI_RESOURCE}-`))
 
   try {
     await $`bun install --no-save --cwd ${directory} ${`${cli.package}@${version}`} ${`--os=${cli.os}`} ${`--cpu=${cli.cpu}`}`
@@ -98,10 +99,9 @@ export async function downloadCliToResources(version = CLI_VERSION, dest = windo
   console.log(`Copied ${cli.package}@${version} to ${dest}`)
 }
 
-export async function copyBuiltCliToResources(root: string, dest = windowsify("resources/opencode-cli")) {
+export async function copyBuiltCliToResources(root: string) {
   const cli = getCurrentCli()
-  const directory = cli.package.replace("@opencode/", "")
-  await copyCliToResources(join(root, directory), dest)
+  await copyCliToResources(join(root, cli.package), join("resources", cliResource(cli.os)))
 }
 
 // The package directory is an npm package: its package.json version is the string the executable
@@ -109,7 +109,7 @@ export async function copyBuiltCliToResources(root: string, dest = windowsify("r
 // 200 MB binary on first launch.
 async function copyCliToResources(pkg: string, dest: string) {
   const cli = getCurrentCli()
-  await copyFile(join(pkg, "bin", cli.os === "win32" ? "opencode.exe" : "opencode"), dest)
+  await copyFile(join(pkg, "bin", cli.os === "win32" ? `${CLI_NAME}.exe` : CLI_NAME), dest)
   await prepareCli(dest)
 
   const manifest = Option.getOrUndefined(
@@ -117,11 +117,7 @@ async function copyCliToResources(pkg: string, dest: string) {
   )
 
   if (!manifest) throw new Error(`Bundled CLI package has no version: ${pkg}`)
-  await Bun.write(versionFile(dest), manifest.version)
-}
-
-export function versionFile(cli: string) {
-  return join(dirname(cli), "opencode-cli.version")
+  await Bun.write(cliVersionPath(dest), manifest.version)
 }
 
 async function prepareCli(dest: string) {
@@ -130,10 +126,4 @@ async function prepareCli(dest: string) {
   if (process.platform !== "win32") await chmod(dest, 0o755)
 
   if (process.platform === "darwin") await $`codesign --force --sign - ${dest}`
-}
-
-export function windowsify(path: string) {
-  if (path.endsWith(".exe")) return path
-
-  return `${path}${process.platform === "win32" ? ".exe" : ""}`
 }

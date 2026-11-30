@@ -10,7 +10,7 @@
 
   var themeId = read("opencode-theme-id") || "s2-dark"
 
-  var scheme = read("opencode-color-scheme") || "system"
+  var scheme = read("opencode-color-scheme") || "dark"
   var isDark = scheme === "dark" || (scheme === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
   var mode = isDark ? "dark" : "light"
 

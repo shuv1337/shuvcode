@@ -2,12 +2,13 @@
   "name": "@opencode/desktop",
   "private": true,
   "version": "2.4.3",
+  "description": "Shuvcode, a fork of OpenCode, the open source coding agent",
   "type": "module",
   "license": "MIT",
-  "homepage": "https://opencode.ai",
+  "homepage": "https://github.com/shuv1337/shuvcode",
   "author": {
-    "name": "OpenCode",
-    "email": "hello@opencode.ai"
+    "name": "shuv1337",
+    "email": "523952+shuv1337@users.noreply.github.com"
   },
   "scripts": {
     "typecheck": "bun check --no-script -b",

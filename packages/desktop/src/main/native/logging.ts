@@ -19,6 +19,7 @@ import {
 } from "effect"
 import { homedir } from "node:os"
 import { VERSION } from "../constants"
+import { CLI_NAME } from "../identity"
 import { marks } from "../lifecycle/marks"
 import {
   EXPORT_ARCHIVE_TIMEOUT_MS,
@@ -266,7 +267,7 @@ function initCrashReporter(fs: FileSystem.FileSystem, path: Path.Path) {
 
 function writeDebugArchive(fs: FileSystem.FileSystem, path: Path.Path, netLogPath: string | undefined) {
   return Effect.gen(function* () {
-    const output = path.join(app.getPath("downloads"), `opencode-debug-${stamp()}.zip`)
+    const output = path.join(app.getPath("downloads"), `${CLI_NAME}-debug-${stamp()}.zip`)
     yield* Effect.logInfo("exporting debug logs", { output })
 
     const files = [
@@ -350,7 +351,7 @@ function manifest(path: Path.Path, netLogPath: string | undefined) {
 function serverLogRoots(path: Path.Path) {
   const xdgData = process.env.XDG_DATA_HOME || path.join(homedir(), ".local", "share")
 
-  return [...new Set([path.join(xdgData, "opencode", "log"), path.join(app.getPath("userData"), "opencode", "log")])]
+  return [...new Set([path.join(xdgData, CLI_NAME, "log"), path.join(app.getPath("userData"), CLI_NAME, "log")])]
 }
 
 type Entry = { name: string; path: string; offset: number } | { name: string; data: Uint8Array }

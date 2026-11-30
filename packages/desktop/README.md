@@ -1,6 +1,6 @@
-# OpenCode Desktop
+# Shuvcode Desktop
 
-The OpenCode Desktop app, built with Electron.
+The Shuvcode Desktop app, built with Electron.
 
 ## Development
 
@@ -13,7 +13,7 @@ bun dev
 
 `bun run build` prepares `resources/` (icons, metainfo and the bundled CLI) and builds the app into `out/`.
 `bun run pack` then packages it, unsigned, into `dist/desktop/` at the repository root: a `.app` tarball on macOS,
-the unpacked app on Windows, and AppImage/deb/rpm on Linux. The release workflow signs and notarizes afterwards.
+the unpacked app on Windows, and AppImage/deb/rpm on Linux.
 
 ```bash
 bun run build && bun run pack
@@ -28,18 +28,16 @@ Both read the same environment as every other release package:
 | `OPENCODE_TARGET`  | `darwin-arm64`, `darwin-x64`, `windows-arm64`, `windows-x64`, `linux-x64`, `linux-arm64`. Defaults to the host. |
 
 The CLI is placed outside `app.asar` in the application's resources directory, and packaging fails if it is missing.
-`bun run build` uses `packages/cli/dist` when that holds the target's CLI. Otherwise `dev` (and `local`, unset or unrecognized)
-downloads the published dev CLI, `beta` downloads the beta CLI, and `prod`/`latest` fail.
+`bun run build` uses `packages/cli/dist` (or `OPENCODE_CLI_DIST`) when that holds the target's Shuvcode CLI.
+Otherwise `dev` and `beta` download the latest published Shuvcode CLI from npm. `prod` and `latest` require a local CLI build.
 
 `bun dev` is separate from packaging: it uses local renderer/server mode, the dev app identity, and the CLI source by
 default. `bun dev --download-server <version>` instead downloads that CLI version for local development.
 
-## Beta channel
+## Desktop updates
 
-Every push to the `beta` branch publishes OpenCode Beta (`ai.opencode.desktop.beta`) as version `0.0.0-beta-<run>` to
-the `beta` update channel. Beta publishes only the desktop app; the CLI and SDK packages ship
-from `dev`. Install it from `https://opencode.ai/update/api/beta/desktop/opencode/<asset>`, for example
-`opencode-desktop-mac-arm64.dmg` or `opencode-desktop-win-x64.exe`. Installed builds update in place on every platform.
+Shuvcode desktop builds have separate production, beta and dev identities. Desktop auto-updates are disabled
+until Shuvcode has a desktop release channel.
 
 ## Startup benchmark
 
@@ -59,11 +57,11 @@ and `SENTRY_*` environment removed), so it never touches the developer's app, pr
 ```bash
 # A returning user's launches of two packaged builds (pack each with OPENCODE_CHANNEL=beta or prod), or two installed
 # channels.
-strobe bench perf/startup.bench.ts --target desktop --base exe:<old>/OpenCode.exe --head exe:<new>/OpenCode.exe
-strobe bench perf/startup.bench.ts --target desktop --base app:opencode --head app:opencode-beta
+strobe bench perf/startup.bench.ts --target desktop --base exe:<old>/Shuvcode.exe --head exe:<new>/Shuvcode.exe
+strobe bench perf/startup.bench.ts --target desktop --base app:shuvcode --head app:shuvcode-beta
 
 # The first launch after an install.
-strobe bench perf/startup.bench.ts --target install --base app:opencode --head app:opencode-beta
+strobe bench perf/startup.bench.ts --target install --base app:shuvcode --head app:shuvcode-beta
 
 # The dev loop's cold start, dev against this checkout.
 strobe bench perf/startup.bench.ts --target dev --base origin/dev --head .
@@ -82,6 +80,5 @@ returning-user cases keep the GPU shader caches their build compiled in earlier 
 them; `first launch` starts each launch without them. `--why always` adds a profiled
 launch per build: the main process and the renderer, both from their first statement.
 
-A packaged beta or prod build registers itself as the `opencode://` handler when it starts, even from the bench; the
-installed app takes the registration back on its next launch. Those channels run with `HTTPS_PROXY` pointed at a
-closed port (`--offline` forces it for dev) so the updater's first check fails fast instead of reaching GitHub.
+A packaged beta or prod build registers itself as the `shuvcode://` handler when it starts, even from the bench; the
+installed app takes the registration back on its next launch.

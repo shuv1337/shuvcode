@@ -25,6 +25,7 @@ export function mount(input: {
     const [store, setStore] = createStore<{
       actions: string[]
       opened: { path: string; app?: string }[]
+      external?: string
       trafficLights?: { x: number; y: number }
     }>({
       actions: [],
@@ -58,7 +59,7 @@ export function mount(input: {
       platform: "desktop",
       os: input.os ?? "windows",
       windowID: "windows-menu-test",
-      openExternal: () => undefined,
+      openExternal: (url) => setStore("external", url),
       openDirectoryPickerDialog: async () => null,
       notify: async () => undefined,
       restart: unused,
@@ -85,6 +86,7 @@ export function mount(input: {
           <output aria-label="Opened paths" class="sr-only">
             {JSON.stringify(store.opened)}
           </output>
+          <output aria-label="Opened external URL" class="sr-only">{store.external}</output>
           <output aria-label="Traffic lights" class="sr-only">
             {JSON.stringify(store.trafficLights ?? null)}
           </output>

@@ -1,10 +1,10 @@
 {
   "groups": [
     {
-      "name": "OpenCode",
+      "name": "Shuvcode",
       "layers": [
         {
-          "name": "OpenCode",
+          "name": "Shuvcode",
           "image-name": "icon.png",
           "glass": false
         }

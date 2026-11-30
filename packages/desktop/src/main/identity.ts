@@ -1,33 +1,54 @@
 import path from "node:path"
+import { PRODUCT_NAME } from "@opencode/app/branding"
+
+export { DESKTOP_LINK_SCHEME, PRODUCT_NAME, PROJECT_URL } from "@opencode/app/branding"
 
 export type Channel = "local" | "dev" | "beta" | "prod"
 
+export const CLI_NAME = "shuvcode"
+
+export const CLI_RESOURCE = `${CLI_NAME}-cli`
+
+export const CLI_VERSION_RESOURCE = `${CLI_RESOURCE}.version`
+
+export const DESKTOP_ARTIFACT = `${CLI_NAME}-desktop`
+
+const APP_ID_BASE = "dev.shuv.shuvcode.desktop"
+
 const appNames: Record<Channel, string> = {
-  local: "OpenCode Dev",
-  dev: "OpenCode Dev",
-  beta: "OpenCode Beta",
-  prod: "OpenCode",
+  local: `${PRODUCT_NAME} Dev`,
+  dev: `${PRODUCT_NAME} Dev`,
+  beta: `${PRODUCT_NAME} Beta`,
+  prod: PRODUCT_NAME,
 }
 
 const appIDs: Record<Channel, string> = {
-  local: "ai.opencode.desktop.dev",
-  dev: "ai.opencode.desktop.dev",
-  beta: "ai.opencode.desktop.beta",
-  prod: "ai.opencode.desktop",
+  local: `${APP_ID_BASE}.dev`,
+  dev: `${APP_ID_BASE}.dev`,
+  beta: `${APP_ID_BASE}.beta`,
+  prod: APP_ID_BASE,
 }
 
 // Unpackaged dev runs keep the dev profile directory (`appID`), but use a separate Windows
 // AppUserModelID: Electron writes a Start Menu `Electron.lnk` with the active AUMID on the first
-// toast, which would otherwise shadow the installed OpenCode Dev shortcut and route its toast
+// toast, which would otherwise shadow the installed Shuvcode Dev shortcut and route its toast
 // clicks to bare `electron.exe`.
-const LOCAL_APP_USER_MODEL_ID = "ai.opencode.desktop.local"
+const LOCAL_APP_USER_MODEL_ID = `${APP_ID_BASE}.local`
 
 export function resolveIdentity(channel: Channel, packaged: boolean) {
   return {
-    appName: packaged ? appNames[channel] : "OpenCode Dev",
-    appID: packaged ? appIDs[channel] : "ai.opencode.desktop.dev",
+    appName: appNames[packaged ? channel : "dev"],
+    appID: appIDs[packaged ? channel : "dev"],
     appUserModelID: packaged ? appIDs[channel] : LOCAL_APP_USER_MODEL_ID,
   }
+}
+
+export function cliResource(platform: string, suffix = "") {
+  return `${CLI_RESOURCE}${suffix}${platform === "win32" ? ".exe" : ""}`
+}
+
+export function cliVersionPath(executable: string) {
+  return `${executable.replace(/\.exe$/, "")}.version`
 }
 
 export function isCollidingDevShortcut(

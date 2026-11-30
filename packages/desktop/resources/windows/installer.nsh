@@ -1,6 +1,6 @@
 ; electron-builder names a one-click per-user install directory after the package name, which every
-; channel shares, so OpenCode, OpenCode Beta and OpenCode Dev all installed into one "@opencodedesktop"
-; directory and each channel's installer and uninstaller replaced or deleted the others' files.
+; channel shares. Putting all builds in one directory lets each channel's installer and uninstaller
+; replace or delete the others' files.
 ; Each channel now installs into a directory named after its app ID, like its data directory.
 ; Only the installer moves, and NSIS rejects a variable that the uninstaller build never sets.
 !ifndef BUILD_UNINSTALLER

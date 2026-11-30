@@ -5,6 +5,7 @@ import { Button } from "@opencode/ui/button"
 import { Component, createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { Predicate } from "effect"
 import { Updater } from "@opencode/plugin/gui/updater"
+import { PROJECT_ISSUES_URL } from "@/runtime/platform/branding"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useLanguage } from "@/runtime/i18n/language"
 import { createIpcClients } from "@/runtime/plugin/ipc"
@@ -497,10 +498,10 @@ export const ErrorPage: Component<ErrorPageProps> = (props) => {
             <button
               type="button"
               class="flex items-center text-text-interactive-base gap-1"
-              onClick={() => platform.openExternal("https://opencode.ai/desktop-feedback")}
+              onClick={() => platform.openExternal(`${PROJECT_ISSUES_URL}/new?template=bug-report.yml`)}
             >
               <div>{language.t("error.page.report.discord")}</div>
-              <Icon name="discord" class="text-text-interactive-base" />
+              <Icon name="arrow-up-right" class="text-text-interactive-base" />
             </button>
           </div>
           <Show when={platform.version}>

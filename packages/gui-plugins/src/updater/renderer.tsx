@@ -4,6 +4,7 @@ import { Command, createKeyed, SettingsPage, TitlebarItem, type SetupContext, ty
 import { onIdle } from "@opencode/plugin/gui/builtin"
 import { Updater } from "@opencode/plugin/gui/updater"
 import { updaterAction } from "./action"
+import { shuvcodeDesktopUpdates } from "./desktop-policy"
 import {
   ACTION_CHUNK_TIMEOUT_MS,
   initialWindowUpdater,
@@ -23,6 +24,7 @@ import {
 import type definition from "./index"
 
 const setup: Plugin.Setup<typeof definition> = (ctx) => {
+  if (ctx.desktop && !shuvcodeDesktopUpdates.enabled) return
   whatsNew(ctx)
 
   if (!ctx.desktop) return webUpdates(ctx)
