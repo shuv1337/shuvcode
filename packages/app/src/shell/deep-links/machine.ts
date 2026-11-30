@@ -4,7 +4,7 @@
 // Each link shows its folder and opens once the user accepts. Links are asked about one at a time, in the order they came.
 // A link accepted before that server can open projects (one that started the app) waits for it.
 
-import { DESKTOP_LINK_SCHEME } from "@/runtime/platform/desktop-link"
+import { DESKTOP_LINK_SCHEME } from "@/runtime/platform/branding"
 
 export type DeepLink =
   | { readonly type: "open-project"; readonly directory: string }

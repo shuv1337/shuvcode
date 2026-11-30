@@ -5,6 +5,7 @@ import { Switch } from "@opencode/ui/switch"
 import { Icon } from "@opencode/ui/icon"
 import { TimelineDetailControl } from "@/settings/timeline-detail"
 import { useLanguage } from "@/runtime/i18n/language"
+import { PROJECT_ISSUES_URL } from "@/runtime/platform/branding"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ExternalLink } from "@/runtime/platform/external-link"
 import { PluginSettingsSections } from "@/runtime/plugin/settings-page-view"
@@ -404,7 +405,7 @@ export const SettingsGeneral: Component = () => {
           <div class="settings-tab-header-actions">
             <ExternalLink
               data-action="settings-help-feedback"
-              href="https://opencode.ai/desktop-feedback"
+              href={PROJECT_ISSUES_URL}
               class="inline-flex items-center gap-1.5 text-13-regular text-v2-text-text-muted no-underline hover:text-v2-text-text-base hover:underline"
             >
               {language.t("settings.helpFeedback")}

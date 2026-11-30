@@ -233,18 +233,18 @@ const normalizeScript = (script?: string) => (script === "Aran" ? "Arab" : scrip
 
 export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.microphoneUsage":
-    "OpenCode uses your microphone for voice calls and lets websites you allow in the browser pane use it.",
-  "desktop.cameraUsage": "OpenCode lets websites you allow in the browser pane use your camera.",
+    "Shuvcode uses your microphone for voice calls and lets websites you allow in the browser pane use it.",
+  "desktop.cameraUsage": "Shuvcode lets websites you allow in the browser pane use your camera.",
   "desktop.documentsFolderUsage":
-    "OpenCode uses files in your Documents folder for projects you open and commands you run there.",
-  "desktop.desktopFolderUsage": "OpenCode uses files on your Desktop for projects you open and commands you run there.",
+    "Shuvcode uses files in your Documents folder for projects you open and commands you run there.",
+  "desktop.desktopFolderUsage": "Shuvcode uses files on your Desktop for projects you open and commands you run there.",
   "desktop.downloadsFolderUsage":
-    "OpenCode uses files in your Downloads folder for projects you open and commands you run there.",
+    "Shuvcode uses files in your Downloads folder for projects you open and commands you run there.",
   "desktop.networkVolumesUsage":
-    "OpenCode uses files on network volumes for projects you open and commands you run there.",
+    "Shuvcode uses files on network volumes for projects you open and commands you run there.",
   "desktop.removableVolumesUsage":
-    "OpenCode uses files on removable volumes for projects you open and commands you run there.",
-  "desktop.menu.app": "OpenCode",
+    "Shuvcode uses files on removable volumes for projects you open and commands you run there.",
+  "desktop.menu.app": "Shuvcode",
   "desktop.menu.file": "File",
   "desktop.menu.edit": "Edit",
   "desktop.menu.view": "View",
@@ -284,11 +284,11 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.menu.nextProject": "Next Project",
   "desktop.menu.minimize": "Minimize",
   "desktop.menu.maximize": "Maximize",
-  "desktop.menu.documentation": "OpenCode Documentation",
+  "desktop.menu.documentation": "Shuvcode Documentation",
   "desktop.menu.supportForum": "Support Forum",
   "desktop.menu.shareFeedback": "Share Feedback",
   "desktop.menu.reportBug": "Report a Bug",
-  "desktop.menu.ariaLabel": "OpenCode menu",
+  "desktop.menu.ariaLabel": "Shuvcode menu",
 
   "desktop.cli.installed.title": "CLI Installed",
   "desktop.cli.installed.message": "CLI installed to {{path}}\n\nRestart your terminal to use the 'opencode' command.",
@@ -299,9 +299,9 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.recovery.action.exportLogs": "Export Logs",
   "desktop.recovery.action.keepWaiting": "Keep Waiting",
   "desktop.recovery.action.quit": "Quit",
-  "desktop.recovery.loadFailed": "OpenCode failed to load",
-  "desktop.recovery.terminated": "OpenCode window terminated unexpectedly",
-  "desktop.recovery.unresponsive": "OpenCode is not responding",
+  "desktop.recovery.loadFailed": "Shuvcode failed to load",
+  "desktop.recovery.terminated": "Shuvcode window terminated unexpectedly",
+  "desktop.recovery.unresponsive": "Shuvcode is not responding",
   "desktop.recovery.unresponsive.detail": "You can relaunch the app, open the logs, or keep waiting.",
   "desktop.recovery.loadFailed.detail": "Window: {{window}}\nURL: {{url}}\nError: {{code}} {{description}}",
   "desktop.recovery.terminated.detail": "Window: {{window}}\nReason: {{reason}}\nCode: {{code}}",
@@ -319,7 +319,7 @@ export const DESKTOP_NATIVE_ENGLISH = {
   "desktop.contextMenu.spellcheck": "Spellcheck",
   "desktop.contextMenu.spellcheckLanguages": "Spellcheck Languages",
 
-  "desktop.backgroundNotice.message": "OpenCode keeps running in the background",
+  "desktop.backgroundNotice.message": "Shuvcode keeps running in the background",
   "desktop.backgroundNotice.detail":
     "Your sessions, terminals and MCP servers keep going after you quit. You can change this anytime in Settings > General.",
   "desktop.backgroundNotice.quit": "Quit",

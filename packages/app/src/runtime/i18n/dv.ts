@@ -1,5 +1,5 @@
 export const dict = {
-  "desktop.menu.app": "OpenCode އެވެ",
+  "desktop.menu.app": "Shuvcode އެވެ",
   "desktop.menu.file": "ފައިލް",
   "desktop.menu.edit": "ބަދަލު ގެނައުން",
   "desktop.menu.view": "މަންޒަރު",
@@ -38,18 +38,18 @@ export const dict = {
   "desktop.menu.nextProject": "ދެން އޮތް މަޝްރޫޢު",
   "desktop.menu.minimize": "އެންމެ ކުޑަކުރުން",
   "desktop.menu.maximize": "މެކްސިމަޒް ކުރުން",
-  "desktop.menu.documentation": "OpenCode ޑޮކިއުމަންޓޭޝަން",
+  "desktop.menu.documentation": "Shuvcode ޑޮކިއުމަންޓޭޝަން",
   "desktop.menu.supportForum": "ސަޕޯޓް ފޯރަމް",
   "desktop.menu.shareFeedback": "ޝެއާ ފީޑްބެކް",
   "desktop.menu.reportBug": "ބަގެއް ރިޕޯޓްކުރުން",
-  "desktop.menu.ariaLabel": "OpenCode މެނޫ",
+  "desktop.menu.ariaLabel": "Shuvcode މެނޫ",
   "desktop.recovery.action.relaunch": "ރީލޯންޗް ކުރުން",
   "desktop.recovery.action.exportLogs": "އެކްސްޕޯޓް ލޮގްސް",
   "desktop.recovery.action.keepWaiting": "އިންތިޒާރު ކުރަމުން ގެންދާށެވެ",
   "desktop.recovery.action.quit": "ދޫކޮށްލުން",
-  "desktop.recovery.loadFailed": "OpenCode ލޯޑް ނުކުރެވިއްޖެއެވެ",
-  "desktop.recovery.terminated": "OpenCode ވިންޑޯ ހީވެސް ނުކުރާ ގޮތަކަށް ނިމުނީއެވެ",
-  "desktop.recovery.unresponsive": "OpenCode އިން ޖަވާބެއް ނުދެއެވެ",
+  "desktop.recovery.loadFailed": "Shuvcode ލޯޑް ނުކުރެވިއްޖެއެވެ",
+  "desktop.recovery.terminated": "Shuvcode ވިންޑޯ ހީވެސް ނުކުރާ ގޮތަކަށް ނިމުނީއެވެ",
+  "desktop.recovery.unresponsive": "Shuvcode އިން ޖަވާބެއް ނުދެއެވެ",
   "desktop.recovery.unresponsive.detail":
     "އެޕް އަލުން ލޯންޗްކޮށް، ލޮގްތައް ހުޅުވައި، ނުވަތަ މަޑުކޮށްގެން ތިބެވޭނެ އެވެ.",
   "desktop.recovery.loadFailed.detail":
@@ -155,7 +155,7 @@ export const dict = {
   "provider.connect.status.waiting": "ހުއްދައަށް އިންތިޒާރު ކުރަމުން",
   "provider.connect.status.failed": "ހުއްދަ ދިނުން ނާކާމިޔާބު: \u2068{{error}}\u2069",
   "provider.connect.apiKey.description":
-    "ތިބާގެ އެކައުންޓް ގުޅުވައި، OpenCode ގައި \u2068{{provider}}\u2069 މޮޑެލްތައް ބޭނުންކުރުމަށް \u2068{{provider}}\u2069 API ކީ ލިޔުއްވާ.",
+    "ތިބާގެ އެކައުންޓް ގުޅުވައި، Shuvcode ގައި \u2068{{provider}}\u2069 މޮޑެލްތައް ބޭނުންކުރުމަށް \u2068{{provider}}\u2069 API ކީ ލިޔުއްވާ.",
   "provider.connect.apiKey.label": "\u2068{{provider}}\u2069 API ކީ އެވެ",
   "provider.connect.apiKey.placeholder": "API ކީ އެވެ",
   "provider.connect.apiKey.required": "API ކީ ބޭނުންވެއެވެ",
@@ -269,8 +269,8 @@ export const dict = {
   "error.page.action.checkUpdates": "އަޕްޑޭޓްތައް ހުރިތޯ ބަލާށެވެ",
   "error.page.action.updateTo": "\u2068{{version}}\u2069 އަށް އަޕްޑޭޓް ކުރާށެވެ",
   "error.page.circular": "[ސާކިއުލާ]",
-  "error.page.report.prefix": "މި އެރަރ OpenCode ޓީމަށް ރިޕޯޓް ކުރައްވާށެވެ",
-  "error.page.report.discord": "Discord ގައި",
+  "error.page.report.prefix": "މި އެރަރ Shuvcode ޓީމަށް ރިޕޯޓް ކުރައްވާށެވެ",
+  "error.page.report.discord": "GitHub ގައި",
   "error.page.version": "ވަރޝަން: \u2068{{version}}\u2069",
   "error.dev.rootNotFound":
     "ރޫޓް އެލިމެންޓް ނުފެނެއެވެ. ތިބާގެ index.html އަށް އެޑް ކުރަން ހަނދާން ނެތުނީ ހެއްޔެވެ؟ ނުވަތަ id އެޓްރިބިއުޓް ގޯސްކޮށް އިމްތިހާނު ވެދާނެ ހެއްޔެވެ؟",
@@ -293,7 +293,7 @@ export const dict = {
   "error.chain.modelNotFound": "މޮޑެލް ނުފެނޭ: \u2068{{provider}}\u2069/\u2068{{model}}\u2069",
   "error.chain.checkConfig": "ތިބާގެ ކޮންފިގް (opencode.json) ޕްރޮވައިޑަރ/މޮޑެލް ނަންތައް ޗެކްކުރުން",
   "error.chain.mcpFailed":
-    'MCP ސަރވަރ "\u2068{{name}}\u2069" ފޭލްވެއްޖެއެވެ. ނޯޓް، OpenCode އިން އަދި MCP އޮތެންޓިކޭޝަން އަށް ސަޕޯޓް ނުކުރެއެވެ.',
+    'MCP ސަރވަރ "\u2068{{name}}\u2069" ފޭލްވެއްޖެއެވެ. ނޯޓް، Shuvcode އިން އަދި MCP އޮތެންޓިކޭޝަން އަށް ސަޕޯޓް ނުކުރެއެވެ.',
   "error.chain.providerAuthFailed":
     "ޕްރޮވައިޑަރ އޮތެންޓިކޭޝަން ފެއިލްވެއްޖެ (\u2068{{provider}}\u2069): \u2068{{message}}\u2069",
   "error.chain.providerInitFailed":
@@ -400,16 +400,16 @@ export const dict = {
   "settings.general.section.notifications": "ސިސްޓަމް ނޮޓިފިކޭޝަންސް",
   "settings.general.section.sounds": "އަޑު އިފެކްޓްސް",
   "settings.general.row.language.title": "ބަސް",
-  "settings.general.row.language.description": "OpenCode އަށް ޑިސްޕްލޭ ލޭންގުއޭޖް ބަދަލުކުރުން",
+  "settings.general.row.language.description": "Shuvcode އަށް ޑިސްޕްލޭ ލޭންގުއޭޖް ބަދަލުކުރުން",
   "settings.general.row.shell.title": "ޓާމިނަލް ޝެލް އެވެ",
   "settings.general.row.shell.description": "ޓާމިނަލް އާއި އޭޖެންޓް ޓޫލްސް އިން ބޭނުންކުރާ ޝެލް",
   "settings.general.row.shell.autoDefault": "އޮޓޯ (ޑިފޯލްޓް)",
   "settings.general.row.shell.terminalOnly": "ޓާމިނަލް އެކަނި",
   "settings.general.row.colorScheme.title": "ކުލަ ސްކީމް",
   "settings.general.row.colorScheme.description":
-    "OpenCode އިން ސިސްޓަމް، ލައިޓް، ނުވަތަ ޑާކް ތީމް އަށް ތަބާވާތޯ ހޮވާށެވެ",
+    "Shuvcode އިން ސިސްޓަމް، ލައިޓް، ނުވަތަ ޑާކް ތީމް އަށް ތަބާވާތޯ ހޮވާށެވެ",
   "settings.general.row.theme.title": "ތީމް",
-  "settings.general.row.theme.description": "OpenCode ތީމް ކުރެވިފައިވާ ގޮތް ކަސްޓަމައިޒް ކުރުން.",
+  "settings.general.row.theme.description": "Shuvcode ތީމް ކުރެވިފައިވާ ގޮތް ކަސްޓަމައިޒް ކުރުން.",
   "settings.general.row.font.title": "ކޯޑް ފޮންޓެވެ",
   "settings.general.row.font.description": "ކޯޑް ބްލޮކްތަކުގައި ބޭނުންކުރާ ފޮންޓް ކަސްޓަމައިޒް ކުރުން",
   "settings.general.row.terminalFont.title": "ޓާމިނަލް ފޮންޓެވެ",
@@ -624,7 +624,7 @@ export const dict = {
   "command.project.copyID": "ޕްރޮޖެކްޓް ID ކޮޕީކުރުން",
   "command.session.copyID": "ސެޝަން ID ކޮޕީކުރުން",
   "server.row.incompatible":
-    "މި ސަރވަރގައި ހިނގަނީ OpenCode \u2068{{version}}\u2069 އެވެ، އެއީ މި އެޕް އާއި އެއްގޮތް ނޫނެވެ. ކުރިއަށް ގެންދިއުމަށް OpenCode V2 އަށް އަޕްގްރޭޑް ކުރާށެވެ.",
+    "މި ސަރވަރގައި ހިނގަނީ OpenCode \u2068{{version}}\u2069 އެވެ، އެއީ މި އެޕް އާއި އެއްގޮތް ނޫނެވެ. ކުރިއަށް ގެންދިއުމަށް Shuvcode އަށް އަޕްގްރޭޑް ކުރާށެވެ.",
   "toast.session.copyID.failed.title": "ސެޝަން ID ކޮޕީ ނުކުރެވުނެވެ",
   "toast.session.copyID.failed.description": "ސެޝަން ID ކޮޕީކުރަމުން ދިޔައިރު ގޯހެއް ދިމާވިއެވެ",
   "toast.project.copyID.failed.title": "ޕްރޮޖެކްޓް ID ކޮޕީ ނުކުރެވުނެވެ",
@@ -634,7 +634,7 @@ export const dict = {
   "error.page.action.reload": "އަލުން ލޯޑްކުރުން",
   "session.error.incompatible": "މި ސަރވަރ ވަރޝަން ސަޕޯޓް ނުކުރެއެވެ",
   "session.error.incompatible.description":
-    "\u2068{{server}}\u2069 ގައި ހިނގަނީ OpenCode \u2068{{version}}\u2069 އެވެ، އެއީ މި އެޕް އާއި އެއްގޮތް ނޫނެވެ. ކުރިއަށް ގެންދިއުމަށް ސަރވަރ OpenCode V2 އަށް އަޕްގްރޭޑް ކުރާށެވެ.",
+    "\u2068{{server}}\u2069 ގައި ހިނގަނީ OpenCode \u2068{{version}}\u2069 އެވެ، އެއީ މި އެޕް އާއި އެއްގޮތް ނޫނެވެ. ކުރިއަށް ގެންދިއުމަށް ސަރވަރ Shuvcode އަށް އަޕްގްރޭޑް ކުރާށެވެ.",
   "session.background.moveInline": "ހިނގަމުންދާ މަސައްކަތް ބެކްގްރައުންޑަށް ލުމަށް \u2068{{keybind}}\u2069 ފިއްތާށެވެ",
   "dialog.server.menu.hide": "ޕްރޮޖެކްޓް ލިސްޓުން ފޮރުވާށެވެ",
   "dialog.server.menu.show": "ޕްރޮޖެކްޓް ލިސްޓުގައި ދައްކާށެވެ",
@@ -688,9 +688,7 @@ export const dict = {
   "settings.about.otherContributor.other": "އެހެން \u2068{{count}}\u2069",
   "settings.about.firstPublished": "ފުރަތަމަ ޗާޕުކުރީ އެމެރިކާގެ މިޒޫރީގައެވެ",
   "settings.about.firstIllustrated": "ފުރަތަމަ ކުރެހީ އިނގިރޭސިވިލާތުގެ ލަންޑަންގައެވެ",
-  "settings.about.website": "www.opencode.ai",
-  "settings.about.description": "OpenCode، އޯޕަން ސޯސް ކޯޑިންގ އޭޖެންޓް",
-  "settings.about.trademark": "OpenCode އަކީ Anomaly Innovations, Inc. ގެ ރަޖިސްޓަރޑް ޓްރޭޑްމާކެވެ.",
+  "settings.about.website": "github.com/shuv1337/shuvcode",
   "settings.about.typeset": "Inter އަދި OpenMono އިން ޓައިޕްސެޓްކޮށްފައި",
   "settings.about.tagline": "ތިބާ ނެތި AI އަށް ރަނގަޅު ސޮފްޓްވެއަރ ނުހެދޭނެ",
   "settings.about.copyright": "© Anomaly Innovations, Inc.",
@@ -746,7 +744,7 @@ export const dict = {
     "ގުޅެވޭ ގޮތެއް ނުވިއެވެ. ސަރވަރ އެޑްރެހާއި ޕާސްވޯޑް ޗެކްކޮށްލުމަށްފަހު އަލުން މަސައްކަތް ކުރާށެވެ.",
   "server.connect.scan": "QR ކޯޑް ސްކޭން ކުރާށެވެ",
   "server.connect.scan.description": "އޮޕަންކޯޑް ޖޯޑުން ދައްކާ QR ކޯޑަށް ކެމެރާ އިޝާރާތް ކުރާށެވެ.",
-  "server.connect.scan.invalid": "މިއީ OpenCode ޖޯޑު ކޯޑެއް ނޫނެވެ. އޮޕަންކޯޑް ޕެއާ އިން ދައްކާ ކޯޑް ސްކޭން ކުރާށެވެ.",
+  "server.connect.scan.invalid": "މިއީ Shuvcode ޖޯޑު ކޯޑެއް ނޫނެވެ. އޮޕަންކޯޑް ޕެއާ އިން ދައްކާ ކޯޑް ސްކޭން ކުރާށެވެ.",
   "server.connect.camera": "ޕެއަރިންގ ކެމެރާ",
   "server.connect.camera.starting": "ކެމެރާ ހުޅުވަނީ...",
   "server.connect.mixedContent":
@@ -788,7 +786,7 @@ export const dict = {
     "ވެބް ސަރޗް ކުރުމަށް އޭޖެންޓުން ބޭނުންކުރާ ސަރޗް ޕްރޮވައިޑަރ ހޮވާށެވެ",
   "settings.projects.search.placeholder": "ޕްރޮޖެކްޓްތައް ހޯދުން",
   "project.settings.name.title": "ޕްރޮޖެކްޓްގެ ނަން",
-  "project.settings.name.description": "މުޅި OpenCode ގައި މި މަޝްރޫޢަށް ދައްކާފައިވާ ނަން.",
+  "project.settings.name.description": "މުޅި Shuvcode ގައި މި މަޝްރޫޢަށް ދައްކާފައިވާ ނަން.",
   "project.settings.icon.description":
     "ލަފާދެނީ: 128×128px. ތަސްވީރެއް އަޕްލޯޑް ކުރުމަށް ކްލިކް ނުވަތަ ޑްރެގް ކުރާށެވެ.",
   "project.settings.color.description": "ކަސްޓަމް އިމޭޖެއް ސެޓް ނުކުރާއިރު ޕްރޮޖެކްޓް އައިކޮންއަށް ބޭނުންކުރެއެވެ",
@@ -796,11 +794,11 @@ export const dict = {
   "project.settings.worktree.startup.hint.base": "ބޭސް ވޯކްޓްރީއަށް $OPENCODE_WORKTREE_BASE ބޭނުން ކުރާށެވެ.",
   "project.settings.worktree.startup.hint.new": "އާ ވޯކްޓްރީއަށް $OPENCODE_WORKTREE_PATH ބޭނުން ކުރާށެވެ.",
   "project.settings.extensions.empty.mcps.title": "އަދި އެމްސީޕީއެއް ނެތެވެ",
-  "project.settings.extensions.empty.mcps.description": "OpenCode އަށް ލިބޭ އެމްސީޕީތައް މިތަނުން ފެންނާނެއެވެ",
+  "project.settings.extensions.empty.mcps.description": "Shuvcode އަށް ލިބޭ އެމްސީޕީތައް މިތަނުން ފެންނާނެއެވެ",
   "project.settings.extensions.empty.plugins.title": "އަދި ޕްލަގިންސްއެއް ނެތެވެ",
-  "project.settings.extensions.empty.plugins.description": "OpenCode އަށް ލިބޭ ޕްލަގިންތައް މިތަނުން ފެންނާނެއެވެ",
+  "project.settings.extensions.empty.plugins.description": "Shuvcode އަށް ލިބޭ ޕްލަގިންތައް މިތަނުން ފެންނާނެއެވެ",
   "project.settings.extensions.empty.skills.title": "އަދި ހުނަރެއް ނެތެވެ",
-  "project.settings.extensions.empty.skills.description": "OpenCode އަށް ލިބިފައިވާ ހުނަރުތައް މިތަނުން ފެންނާނެއެވެ",
+  "project.settings.extensions.empty.skills.description": "Shuvcode އަށް ލިބިފައިވާ ހުނަރުތައް މިތަނުން ފެންނާނެއެވެ",
   "project.settings.extensions.lsp.configured": "ކޮންފިގްރޭޓް ކުރެވިފައިވާ ބަހުގެ ސަރވަރސް",
   "project.settings.extensions.lsp.status.enabled": "ކޮންފިގްގައި އެނެބަލް ކުރެވިފައިވެއެވެ",
   "project.settings.extensions.lsp.status.disabled": "ކޮންފިގްގައި ޑިސެބިލްކޮށްފައިވެއެވެ",
@@ -822,7 +820,7 @@ export const dict = {
   "settings.timeline.collapsed.label": "\u2068{{activity}}\u2069 ވެއްޓިއްޖެއެވެ",
   "session.new.workspace.search.empty": "އެއްގޮތް ވޯކްޓްރީއެއް ނެތެވެ",
   "settings.workspaces.description": "ވޯކްޓްރީތައް ރިވިއުކޮށް ޑިސްކް ބޭނުންކުރުން މެނޭޖްކުރުން",
-  "settings.workspaces.empty.description": "OpenCode ގައި އުފެއްދި ވޯކްޓްރީތައް މިތަނުން ފެންނާނެއެވެ",
+  "settings.workspaces.empty.description": "Shuvcode ގައި އުފެއްދި ވޯކްޓްރީތައް މިތަނުން ފެންނާނެއެވެ",
   "settings.workspaces.sessions.filtered.one": "\u2068{{count}}\u2069 ސެޝަން",
   "settings.workspaces.sessions.filtered.other": "\u2068{{count}}\u2069 ސެޝަންތަކެވެ",
   "settings.workspaces.deleteAll.confirm.one":
@@ -863,22 +861,22 @@ export const dict = {
   "voice.captions.hide": "ކެޕްޝަންތައް ފޮރުވާ",
   "voice.connecting": "ގުޅުވަމުން…",
   "voice.you": "ތިބާ:",
-  "voice.assistant": "OpenCode:",
+  "voice.assistant": "Shuvcode:",
   "voice.failure.unavailable": "އަޑު ކޯލްތަކަށް މި ސަރވަރގައި OpenAI API ކީއެއް ބޭނުންވެއެވެ.",
   "voice.failure.microphone": "ކޯލް ކުރުމަށް މައިކްރޮފޯނަށް އެކްސެސް ބޭނުންވެއެވެ.",
   "voice.failure.dropped": "ކޯލް ކެނޑިއްޖެއެވެ.",
   "voice.failure.connection": "ކޯލް ގުޅުވޭ ގޮތެއް ނުވިއެވެ.",
-  "desktop.microphoneUsage": "OpenCode އިން އަޑު ކޯލްތަކަށް ތިބާގެ މައިކްރޮފޯން ބޭނުންކުރެއެވެ.",
+  "desktop.microphoneUsage": "Shuvcode އިން އަޑު ކޯލްތަކަށް ތިބާގެ މައިކްރޮފޯން ބޭނުންކުރެއެވެ.",
   "desktop.documentsFolderUsage":
-    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް OpenCode އިން Documents ފޯލްޑަރުގެ ފައިލްތައް ބޭނުންކުރެއެވެ.",
+    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް Shuvcode އިން Documents ފޯލްޑަރުގެ ފައިލްތައް ބޭނުންކުރެއެވެ.",
   "desktop.desktopFolderUsage":
-    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް OpenCode އިން Desktop ގައިވާ ފައިލްތައް ބޭނުންކުރެއެވެ.",
+    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް Shuvcode އިން Desktop ގައިވާ ފައިލްތައް ބޭނުންކުރެއެވެ.",
   "desktop.downloadsFolderUsage":
-    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް OpenCode އިން Downloads ފޯލްޑަރުގެ ފައިލްތައް ބޭނުންކުރެއެވެ.",
+    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް Shuvcode އިން Downloads ފޯލްޑަރުގެ ފައިލްތައް ބޭނުންކުރެއެވެ.",
   "desktop.networkVolumesUsage":
-    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް OpenCode އިން ނެޓްވޯކް ވޮލިއުމްތަކުގައިވާ ފައިލްތައް ބޭނުންކުރެއެވެ.",
+    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް Shuvcode އިން ނެޓްވޯކް ވޮލިއުމްތަކުގައިވާ ފައިލްތައް ބޭނުންކުރެއެވެ.",
   "desktop.removableVolumesUsage":
-    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް OpenCode އިން ރިމޫވަބަލް ވޮލިއުމްތަކުގައިވާ ފައިލްތައް ބޭނުންކުރެއެވެ.",
+    "ތިބާ ހުޅުވާ ޕްރޮޖެކްޓްތަކާއި އެތަނުގައި ހިންގާ ކޮމާންޑްތަކަށް Shuvcode އިން ރިމޫވަބަލް ވޮލިއުމްތަކުގައިވާ ފައިލްތައް ބޭނުންކުރެއެވެ.",
   "desktop.contextMenu.spellcheck": "ސްޕެލްޗެކް",
   "desktop.contextMenu.spellcheckLanguages": "ސްޕެލްޗެކް ބަސްތައް",
   "session.location.unavailable": "ސެޝަންގެ ލޮކޭޝަން ނުލިބެއެވެ",
@@ -920,7 +918,7 @@ export const dict = {
   "palette.group.settings": "ސެޓިންގްސް",
   "palette.session.location": "⁨{{project}}⁩ · ⁨{{server}}⁩",
   "dialog.provider.title": "އިންޓަގްރޭޝަންތައް",
-  "dialog.provider.description": "OpenCode އަށް ބޭނުންކުރެވޭނެ ގޮތަށް ސާވިސްތައް ގުޅުވާށެވެ.",
+  "dialog.provider.description": "Shuvcode އަށް ބޭނުންކުރެވޭނެ ގޮތަށް ސާވިސްތައް ގުޅުވާށެވެ.",
   "dialog.provider.group.services": "ސާވިސްތައް",
   "dialog.provider.environmentOnly": "މާޙައުލު އެކަނި",
   "dialog.provider.signInRequired": "ސައިން އިން ވާން ޖެހޭ ←",
@@ -976,7 +974,7 @@ export const dict = {
   "provider.connect.models.available": "ލިބެންހުރި މޮޑެލްތައް",
   "provider.connect.chatgptWelcome.title": "ChatGPT ގުޅިއްޖެ",
   "provider.connect.chatgptWelcome.description":
-    "OpenCode ގައި ޝަރުތު ހަމަވާ ރިކުއެސްޓްތަކަށް ތިބާގެ ChatGPT ޕްލޭން ބޭނުންކުރެވޭނެއެވެ.",
+    "Shuvcode ގައި ޝަރުތު ހަމަވާ ރިކުއެސްޓްތަކަށް ތިބާގެ ChatGPT ޕްލޭން ބޭނުންކުރެވޭނެއެވެ.",
   "provider.connect.chatgptWelcome.usage": "ChatGPT ސެޓިންގްސްގައި ބޭނުންކުރުން މެނޭޖްކުރާ",
   "provider.connect.chatgptWelcome.confirm": "އެނގިއްޖެ",
   "provider.connect.models.list": "⁨{{provider}}⁩ އިން ލިބެންހުރި މޮޑެލްތައް",
@@ -1021,7 +1019,7 @@ export const dict = {
     "ތިބާގެ ބްރައުޒަރ ހުޅުވޭ ގޮތެއް ނުވިއެވެ. އަލުން ޖެއްސުމަށް ބްރައުޒަރ ހުޅުވާ ހޮވާށެވެ.",
   "provider.connect.oauth.paste.toggle": "އެހެން ޑިވައިސްއަކުން ސައިން އިން ވަނީތަ؟",
   "provider.connect.oauth.paste.description":
-    "OpenCode ހިނގާ މެޝިނަށް ތިބާގެ ބްރައުޒަރ ނުގުޅެން ނަމަ، ރީޑައިރެކްޓް ކުރެވުނު URL ޕޭސްޓް ކުރާށެވެ.",
+    "Shuvcode ހިނގާ މެޝިނަށް ތިބާގެ ބްރައުޒަރ ނުގުޅެން ނަމަ، ރީޑައިރެކްޓް ކުރެވުނު URL ޕޭސްޓް ކުރާށެވެ.",
   "provider.connect.oauth.expired": "އޮތޯރިޒޭޝަންގެ މުއްދަތު ހަމަވެއްޖެ",
   "model.details.input.text": "ލިޔުން",
   "model.details.input.image": "ފޮޓޯ",
@@ -1058,7 +1056,7 @@ export const dict = {
   "dialog.mcp.signIn": "ސައިން އިން",
   "dialog.mcp.signIn.open": "⁨{{name}}⁩ އަށް ސައިން އިން ވާ",
   "dialog.mcp.signIn.description":
-    "⁨{{name}}⁩ އަށް ސައިން އިން ވުމަށް ތިބާގެ ބްރައުޒަރ ހުޅުވޭނެއެވެ. OpenCode ހިނގާ މެޝިނަށް އެ ބްރައުޒަރ ނުގުޅެން ނަމަ، ރީޑައިރެކްޓް ކުރެވުނު URL ތިރީގައި ޕޭސްޓް ކުރާށެވެ.",
+    "⁨{{name}}⁩ އަށް ސައިން އިން ވުމަށް ތިބާގެ ބްރައުޒަރ ހުޅުވޭނެއެވެ. Shuvcode ހިނގާ މެޝިނަށް އެ ބްރައުޒަރ ނުގުޅެން ނަމަ، ރީޑައިރެކްޓް ކުރެވުނު URL ތިރީގައި ޕޭސްޓް ކުރާށެވެ.",
   "dialog.mcp.signIn.syncFailed": "ސައިން އިން ވެއްޖެ، ނަމަވެސް ⁨{{name}}⁩ ރިފްރެޝް ނުކުރެވުނެވެ: ⁨{{error}}⁩",
   "dialog.mcp.error.details":
     "MCP ސަރވަރ: ⁨{{name}}⁩\nސްޓޭޓަސް: ނާކާމިޔާބު\nކޮންފިގްރޭޝަން: mcp.servers.⁨{{name}}⁩\nއެރަރ: ⁨{{error}}⁩",
@@ -1087,10 +1085,10 @@ export const dict = {
   "server.connect.link": "ޕެއަރިންގ ލިންކް",
   "server.connect.link.placeholder": "http://192.168.1.2:4096/auth/connect/…",
   "server.connect.link.invalid":
-    "opencode pair އިން، ނުވަތަ ސަރވަރގެ ކޮމްޕިއުޓަރުގައި ސެޓިންގްސް ← Pairing އިން ލިބޭ މުޅި ޕެއަރިންގ ލިންކް ޕޭސްޓް ކުރާށެވެ.",
+    "shuvcode pair އިން، ނުވަތަ ސަރވަރގެ ކޮމްޕިއުޓަރުގައި ސެޓިންގްސް ← Pairing އިން ލިބޭ މުޅި ޕެއަރިންގ ލިންކް ޕޭސްޓް ކުރާށެވެ.",
   "server.connect.password.prompt": "ޕެއަރިންގ ލިންކެއް ނެތްތަ؟",
   "server.connect.password.use": "ޕާސްވޯޑް ބޭނުންކުރާ",
-  "server.connect.password.hint": "އެ ފެނުމަށް، ސަރވަރގެ ކޮމްޕިއުޓަރުގައި opencode service get password ހިންގާށެވެ.",
+  "server.connect.password.hint": "އެ ފެނުމަށް، ސަރވަރގެ ކޮމްޕިއުޓަރުގައި shuvcode service get password ހިންގާށެވެ.",
   "server.connect.link.prompt": "ޕެއަރިންގ ލިންކެއް އެބަ އޮތްތަ؟",
   "server.connect.link.use": "ޕެއަރިންގ ލިންކް ބޭނުންކުރާ",
   "server.connect.pair.link":
@@ -1098,11 +1096,11 @@ export const dict = {
   "server.connect.scan.failed":
     "މި ބްރައުޒަރަށް QR ކޯޑް ކިޔޭ ގޮތެއް ނުވިއެވެ. ކަނެކްޝަންގެ ތަފްޞީލު އަމިއްލައަށް ލިޔެލާށެވެ.",
   "server.connect.link.expired":
-    "މި ޕެއަރިންގ ލިންކްގެ މުއްދަތު ހަމަވެއްޖެ ނުވަތަ މިހާރުވެސް ބޭނުންކޮށްފައިވެއެވެ. އާ ލިންކެއް ހޯދުމަށް opencode pair ހިންގާށެވެ.",
+    "މި ޕެއަރިންގ ލިންކްގެ މުއްދަތު ހަމަވެއްޖެ ނުވަތަ މިހާރުވެސް ބޭނުންކޮށްފައިވެއެވެ. އާ ލިންކެއް ހޯދުމަށް shuvcode pair ހިންގާށެވެ.",
   "server.connect.link.unreachable":
     "⁨{{url}}⁩ އާ ނުގުޅުނެވެ. މި ޑިވައިސްއަށް ސަރވަރާ ގުޅޭކަން ޗެކްކޮށް، އަލުން ޖައްސަވާ.",
   "server.connect.link.legacy":
-    "މި ޕެއަރިންގ ކޯޑަކީ OpenCode ގެ ކުރީގެ ވަރޝަނެއްގެ ކޯޑެކެވެ. ސަރވަރގައި OpenCode އަޕްޑޭޓްކޮށް، ދެން opencode pair އަލުން ހިންގާށެވެ.",
+    "މި ޕެއަރިންގ ކޯޑަކީ Shuvcode ގެ ކުރީގެ ވަރޝަނެއްގެ ކޯޑެކެވެ. ސަރވަރގައި Shuvcode އަޕްޑޭޓްކޮށް، ދެން shuvcode pair އަލުން ހިންގާށެވެ.",
   "server.connect.camera.native":
     "މި ޕޭޖަށް HTTP މެދުވެރިކޮށް ކެމެރާ ބޭނުން ނުކުރެވޭނެއެވެ. މަތީގައި ޕެއަރިންގ ލިންކް ޕޭސްޓް ކުރާށެވެ.",
   "dialog.server.signedOut":
@@ -1125,7 +1123,7 @@ export const dict = {
   "home.sessions.load.timeout": "ސަރވަރުން ޖަވާބުދިނުމަށް ވަރަށް ގިނަ ވަގުތު ނެގިއްޖެ",
   "tips.browse.title": "ތިބާގެ ބްރައުޒަރ ކޮންޓްރޯލް ކުރާ",
   "tips.browse.description":
-    "ތިބާގެ ޓެބްތަކާއި، ލޮގިންތަކާއި، އެކްސްޓެންޝަންތަކާއެކު ބްރައުޒަރުގައި OpenCode އަށް މަސައްކަތްކުރެވޭނެ ގޮތް ހައްދަވާ.",
+    "ތިބާގެ ޓެބްތަކާއި، ލޮގިންތަކާއި، އެކްސްޓެންޝަންތަކާއެކު ބްރައުޒަރުގައި Shuvcode އަށް މަސައްކަތްކުރެވޭނެ ގޮތް ހައްދަވާ.",
   "tips.browse.install": "އިންސްޓޯލް ކުރާ",
   "tips.hex.title": "ތިބާގެ އަޑު ބޭނުންކުރާ",
   "tips.hex.description":
@@ -1314,7 +1312,7 @@ export const dict = {
     'ސްވިޗްތަކުން އޮފް ކުރަނީ ޕްލަގިނެއްގެ ޑެސްކްޓޮޕް UI އެކަންޏެވެ. އޭގެ ސަރވަރ ބައި އޮފް ކުރުމަށް ތިބާގެ ގްލޯބަލް opencode.json ގައި plugins އަށް "-<id>" އިތުރުކުރާށެވެ، ނުވަތަ TUI ބައި އޮފް ކުރުމަށް cli.json ގައި plugins އަށް "-" އާއި އޭގެ TUI ޕްލަގިންގެ ID އިތުރުކުރާށެވެ.',
   "settings.about.copyVersionFailed": "ވަރޝަން ކޮޕީ ނުކުރެވުނެވެ",
   "settings.about.notices.title": "ތިންވަނަ ފަރާތުގެ ނޯޓިސްތައް",
-  "settings.about.notices.description": "OpenCode ގައި ތިރީގައިވާ އޯޕަން ސޯސް ސޮފްޓްވެއަރ ހިމެނެއެވެ.",
+  "settings.about.notices.description": "Shuvcode ގައި ތިރީގައިވާ އޯޕަން ސޯސް ސޮފްޓްވެއަރ ހިމެނެއެވެ.",
   "settings.about.notices.license": "ލައިސަންސްގެ ލިޔުން",
   "settings.about.notices.fonts.title": "Office ޕްރިވިއުތަކުގެ ފޮންޓްތައް",
   "settings.about.notices.fonts.description":

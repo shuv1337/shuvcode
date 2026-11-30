@@ -23,7 +23,7 @@ describe("desktop native translations", () => {
       const { dict } = await import(`./${locale}`)
       const bundle = createDesktopNativeBundle(locale, (key) => dict[key] ?? DESKTOP_NATIVE_ENGLISH[key])
 
-      expect(bundle.messages["desktop.menu.app"]).toBe("OpenCode")
+      expect(bundle.messages["desktop.menu.app"]).toBe("Shuvcode")
       expect(bundle.messages["desktop.menu.installCli"]).toBe(install)
       expect(bundle.messages["desktop.menu.supportForum"]).toBe(support)
       expect(bundle.messages["desktop.cli.installed.title"]).toBe(installed)

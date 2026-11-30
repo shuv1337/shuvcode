@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./desktop": "./src/desktop.ts",
-    "./desktop-link": "./src/runtime/platform/desktop-link.ts",
+    "./branding": "./src/runtime/platform/branding.ts",
     "./desktop-menu": "./src/shell/commands/desktop-menu.ts",
     "./loopback": "./src/runtime/server/loopback.ts",
     "./i18n/desktop-native": "./src/runtime/i18n/desktop-native.ts",

@@ -1,14 +1,18 @@
 import path from "node:path"
-export { DESKTOP_LINK_SCHEME } from "@opencode/app/desktop-link"
+import { PRODUCT_NAME } from "@opencode/app/branding"
+
+export { DESKTOP_LINK_SCHEME, PRODUCT_NAME, PROJECT_URL } from "@opencode/app/branding"
 
 export type Channel = "local" | "dev" | "beta" | "prod"
 
-export const PRODUCT_NAME = "Shuvcode"
 export const CLI_NAME = "shuvcode"
+
 export const CLI_RESOURCE = `${CLI_NAME}-cli`
+
 export const CLI_VERSION_RESOURCE = `${CLI_RESOURCE}.version`
+
 export const DESKTOP_ARTIFACT = `${CLI_NAME}-desktop`
-export const PROJECT_URL = "https://github.com/shuv1337/shuvcode"
+
 const APP_ID_BASE = "dev.shuv.shuvcode.desktop"
 
 const appNames: Record<Channel, string> = {
