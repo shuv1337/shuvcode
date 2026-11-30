@@ -324,15 +324,21 @@ test.describe("touch", () => {
     await expect(help).toBeVisible()
     expect((await settings.boundingBox())?.width).toBeGreaterThan((await help.boundingBox())?.width ?? 0)
 
+    // Hold the lazy session route until the drawer has closed and returned focus to its trigger, as a slow load does.
+    let releaseRoute = () => {}
+    const routeHeld = new Promise<void>((resolve) => (releaseRoute = resolve))
+    await page.route(/\/(session\/route\.tsx|_assets\/route-[^/]+\.js)(\?|$)/, async (route) => {
+      await routeHeld
+      await route.fallback()
+    })
     await drawer.locator('[data-slot="tab-link"]').filter({ hasText: fixture.expected.sourceTitle }).click()
     await expect(page).toHaveURL(new RegExp(`/session/${fixture.sourceID}$`))
     await expect(drawer).toBeHidden()
     await expect(trigger).toContainText(fixture.expected.sourceTitle)
-    // Depending on lazy session-route chunk timing, focus either stays on the closed drawer's
-    // trigger or is handed off from that trigger to the session composer by ComposerFocusProvider.
-    await expect(
-      page.locator('[data-slot="mobile-tabs-trigger"]:focus, [data-component="composer-editor"]:focus'),
-    ).toHaveCount(1)
+    await expect(trigger).toBeFocused()
+    releaseRoute()
+    await expect(page.locator('[data-component="composer-editor"]')).toBeVisible()
+    await expect(trigger).toBeFocused()
     await trigger.click()
     await drawer.getByRole("button", { name: "Home", exact: true }).click()
     await expect(page).toHaveURL("/")

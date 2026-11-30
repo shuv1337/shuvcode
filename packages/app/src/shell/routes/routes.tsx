@@ -1,6 +1,7 @@
 import { Route, useParams } from "@solidjs/router"
 import { createMemo, lazy, Show, Suspense, type ParentProps } from "solid-js"
 import { AutomationSourceProvider } from "@/automations/source"
+import { ComposerFocusProvider } from "@/session/composer/focus"
 import { Home } from "@/home/route"
 import { ServerProvider } from "@/runtime/server/current"
 import { useGlobal } from "@/runtime/server/runtime"
@@ -68,17 +69,19 @@ export function AppRoutes() {
         path="/server/:serverKey/session/:id"
         component={() => (
           <SessionRouteFrame>
-            <Suspense
-              fallback={
-                <div class="flex min-h-0 flex-1 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
-                  <SessionPanelFrame raised />
-                </div>
-              }
-            >
-              <TargetServerRoute>
-                <TargetSessionRouteContent />
-              </TargetServerRoute>
-            </Suspense>
+            <TargetSessionFocus>
+              <Suspense
+                fallback={
+                  <div class="flex min-h-0 flex-1 px-[var(--shell-inline-inset,8px)] pb-[var(--shell-bottom-inset,8px)] pt-[var(--shell-top-inset,8px)]">
+                    <SessionPanelFrame raised />
+                  </div>
+                }
+              >
+                <TargetServerRoute>
+                  <TargetSessionRouteContent />
+                </TargetServerRoute>
+              </Suspense>
+            </TargetSessionFocus>
           </SessionRouteFrame>
         )}
       />
@@ -86,6 +89,14 @@ export function AppRoutes() {
       {Lab && <Route path="/components" component={Lab} />}
     </Route>
   )
+}
+
+// Outside the lazy session route, so the composer focus handoff samples what held focus when the route changed, not
+// what holds it once the route's chunk arrives, such as the mobile tabs trigger the closing drawer returned focus to.
+function TargetSessionFocus(props: ParentProps) {
+  const params = useParams<{ id: string }>()
+
+  return <ComposerFocusProvider sessionID={params.id}>{props.children}</ComposerFocusProvider>
 }
 
 function TargetServerRoute(props: ParentProps) {
