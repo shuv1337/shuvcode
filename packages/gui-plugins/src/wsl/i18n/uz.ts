@@ -40,7 +40,7 @@ export default {
   "error.installDistro": "Distroni oʻrnatib boʻlmadi: {{distro}}",
   "error.installOpencode": "Shuvcode oʻrnatilmadi",
   "error.alreadyAdded": "{{distro}} allaqachon qo'shilgan",
-  "error.opencodeMissing": "Opencode ushbu tarqatishda o'rnatilmagan",
+  "error.opencodeMissing": "shuvcode ushbu tarqatishda o'rnatilmagan",
   "error.opencodeCannotRun": "shuvcode o'rnatilgan, lekin ishga tushirilmadi",
   "error.opencodeNotInstalled": "Shuvcode {{distro}} da o'rnatilmagan",
   "error.updateVersion":

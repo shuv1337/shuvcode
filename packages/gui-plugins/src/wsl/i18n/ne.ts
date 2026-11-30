@@ -40,7 +40,7 @@ export default {
   "error.installDistro": "डिस्ट्रो स्थापना गर्न असफल: {{distro}}",
   "error.installOpencode": "Shuvcode स्थापना असफल भयो",
   "error.alreadyAdded": "{{distro}} पहिले नै थपिएको छ",
-  "error.opencodeMissing": "Opencode यस distro मा स्थापित छैन",
+  "error.opencodeMissing": "shuvcode यस distro मा स्थापित छैन",
   "error.opencodeCannotRun": "shuvcode स्थापित छ तर चलाउन सकिएन",
   "error.opencodeNotInstalled": "Shuvcode {{distro}} मा स्थापित छैन",
   "error.updateVersion":
