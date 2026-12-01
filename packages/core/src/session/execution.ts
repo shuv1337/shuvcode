@@ -194,7 +194,24 @@ export const layer = Layer.effect(
       isActive: coordinator.isActive,
       interrupt: (sessionID, options) =>
         Effect.gen(function* () {
-          const interrupted = yield* coordinator.interrupt(sessionID, options?.reason ?? "user", options)
+          const reason = options?.reason ?? "user"
+          // The user stops pending doorbells along with the current execution. Serialize
+          // their retirement with report acknowledgement; later notices get fresh wakes.
+          const stopped =
+            reason === "user"
+              ? yield* db
+                  .transaction(() =>
+                    Effect.gen(function* () {
+                      const settled = options?.awaitSettlement ? coordinator.settlement(sessionID) : Effect.void
+                      if ((yield* coordinator.isActive(sessionID)) && !coordinator.interruption(sessionID))
+                        yield* SessionInbox.retireWakes(db, sessionID)
+                      return { interrupted: yield* coordinator.interrupt(sessionID, reason), settled }
+                    }),
+                  )
+                  .pipe(Effect.orDie)
+              : { interrupted: yield* coordinator.interrupt(sessionID, reason, options), settled: Effect.void }
+          yield* stopped.settled
+          const interrupted = stopped.interrupted
           if (!options?.resume) return interrupted
           // Resume steering input and between-turn control work from the interrupted
           // intent. Queued next-turn prompts stay parked: a steer-scoped drain never

@@ -27,7 +27,6 @@ export type {
   EvaluationResponseFor,
   EvaluationRoute,
 } from "./experimental/evaluation.js"
-export { SpeechClient } from "./speech-client.js"
 export { SpeechEvent, SpeechModel, SpeechModelSchema, SpeechResponse, SpeechTimestamp, SpeechVoice } from "./speech.js"
 export type {
   SpeechFormat,
@@ -38,7 +37,6 @@ export type {
   SpeechRoute,
 } from "./speech.js"
 export { Speech } from "./speech.js"
-export { TranscriptionClient } from "./transcription-client.js"
 export {
   TranscriptionEvent,
   TranscriptionModel,

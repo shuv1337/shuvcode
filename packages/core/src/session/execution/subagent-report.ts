@@ -1,6 +1,7 @@
 export * as SubagentReport from "./subagent-report.js"
 
 import { Automation } from "@opencode/schema/automation"
+import { CodeModeAgents } from "../../codemode/agents.js"
 import { Effect, Result } from "effect"
 import type { Job } from "../../job.js"
 import { SessionBackground } from "../background.js"
@@ -136,10 +137,15 @@ export const make = (deps: Deps) => {
     periods.delete(sessionID)
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     const initial = yield* deps.store.get(sessionID)
-    // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
-    if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
+    // An automation run's child or a Code Mode agent() child finishes quietly; only a follow-up the parent sent through a Job reports back.
+    if (
+      (!initial?.parentID ||
+        Automation.isRunSession(sessionID) ||
+        CodeModeAgents.sessionMarker(sessionID, initial.metadata) !== undefined) &&
+      jobState.mode === "none"
+    ) {
       return {
-        commit: () => deps.store.release(sessionID),
+        commit: () => deps.store.release(sessionID, period?.startedSeq),
         deliver: Effect.void,
       }
     }
@@ -154,7 +160,7 @@ export const make = (deps: Deps) => {
     const commit = () =>
       Effect.gen(function* () {
         box.postCommit = { type: "none" }
-        yield* deps.store.release(sessionID)
+        yield* deps.store.release(sessionID, period?.startedSeq)
         const child = yield* deps.store.get(sessionID)
         const parent = child?.parentID ? yield* deps.store.get(child.parentID) : undefined
         if (!child?.parentID || !parent) {

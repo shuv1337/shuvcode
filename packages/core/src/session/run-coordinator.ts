@@ -32,6 +32,8 @@ export interface Coordinator<Key, E, Reason = never> {
   ) => Effect.Effect<boolean>
   /** Reason the active execution is stopping. */
   readonly interruption: (key: Key) => Reason | undefined
+  /** Captures the current execution so callers can wait for it after releasing their transaction. */
+  readonly settlement: (key: Key) => Effect.Effect<void>
   /** Resolves once no execution is active for the key. Returns immediately when already idle and never starts work. */
   readonly awaitIdle: (key: Key) => Effect.Effect<void>
 }
@@ -184,6 +186,10 @@ export const make = <Key, E, Reason = never>(options: {
       })
 
     const interruption = (key: Key) => executions.get(key)?.interruptionReason
+    const settlement = (key: Key) => {
+      const execution = executions.get(key)
+      return execution ? Deferred.await(execution.done).pipe(Effect.ignoreCause) : Effect.void
+    }
 
     const draining = Effect.sync(
       () =>
@@ -202,16 +208,11 @@ export const make = <Key, E, Reason = never>(options: {
       wake,
       interrupt: (key, reason, options) =>
         Effect.suspend(() => {
-          const execution = executions.get(key)
-          return interrupt(key, reason).pipe(
-            Effect.tap(() =>
-              options?.awaitSettlement && execution
-                ? Deferred.await(execution.done).pipe(Effect.ignoreCause)
-                : Effect.void,
-            ),
-          )
+          const settled = options?.awaitSettlement ? settlement(key) : Effect.void
+          return interrupt(key, reason).pipe(Effect.tap(() => settled))
         }),
       interruption,
+      settlement,
       awaitIdle,
     }
   })
