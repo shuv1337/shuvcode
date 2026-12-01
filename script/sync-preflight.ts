@@ -458,42 +458,53 @@ const catalogProperty = String.raw`\.(provider|integration|model|providers|integ
 const nonListCalls = new Map([
   [
     "packages/client/src/solid/data.ts",
-    /^api\(\)\.(?:(?:integration|model|provider)\.list\(\{location,?\}\)|websearch\.providers\(input\))$/,
+    /^(?:locationResource\("(?:integration|model|provider)",\(location\)=>api\(\)\.(?:integration|model|provider)\.list\(\{location\}\)(?:,\{alias:true\})?\)|providers=awaitapi\(\)\.websearch\.providers\(input\))$/,
   ],
-  ["packages/app/src/session/requests/model.ts", /^serverSDK\.api\.websearch\.providers\(/],
-  ["packages/app/src/session/requests/websearch.ts", /^input\.providers\(effect\.sessionID\)$/],
-  ["packages/app/src/providers/models/manage.tsx", /^local\.model\.list\(\)$/],
+  [
+    "packages/app/src/session/requests/model.ts",
+    /^result=awaitserverSDK\.api\.websearch\.providers\(\{location:\{directory:session\.location\.directory\},?\}\)$/,
+  ],
+  ["packages/app/src/session/requests/websearch.ts", /^Promise\.try\(\(\)=>input\.providers\(effect\.sessionID\)\)$/],
   [
     "packages/app/src/providers/models/select-dialog.tsx",
     /^data\.location\.integration\.list\(location\(\)\.ref\)\?\.find\(\(integration\)=>integration\.id==="openai"\)$/,
   ],
-  ["packages/app/src/runtime/plugin/mounted-session.ts", /^local\.model\.list\(\)$/],
   [
     "packages/app/src/settings/providers/console-link.tsx",
     /^data\.location\.integration\.list\(location\(\)\)\?\.find\(\(integration\)=>integration\.id==="opencode"\)$/,
   ],
-  ["packages/gui-plugins/src/context/catalog.ts", /^session\.server\.data\.location\.(?:provider|model)\.list\(ref\)$/],
-  ["packages/gui-plugins/src/btw/panel.tsx", /^props\.session\.server\.data\.location\.model\.list\(ref\)$/],
+  [
+    "packages/gui-plugins/src/context/catalog.ts",
+    /^(?:providers=session\.server\.data\.location\.provider|models=session\.server\.data\.location\.model)\.list\(ref\)$/,
+  ],
+  ["packages/gui-plugins/src/btw/panel.tsx", /^models=props\.session\.server\.data\.location\.model\.list\(ref\)$/],
   [
     "packages/tui/src/component/dialog-go-upsell.tsx",
     /^(?:data\.location\.integration\.list\(location\)\?\.find\(\(item\)=>item\.id==="opencode"\)|\(data\.location\.model\.list\(location\)\?\?\[\]\)\.find\(\(item\)=>item\.providerID==="opencode-go"&&item\.status!=="deprecated"\))$/,
   ],
   [
     "packages/tui/src/feature-plugins/sidebar/context.tsx",
-    /^props\.context\.data\.location\.model\.list\(session\(\)\?\.location\)$/,
+    /^contextUsage\(msg\(\),props\.context\.data\.location\.model\.list\(session\(\)\?\.location\),session\(\)\?\.revert\?\.messageID\)$/,
   ],
   [
     "packages/tui/src/feature-plugins/prompt/footer.tsx",
-    /^props\.context\.data\.location\.model\.list\(session\.location\)$/,
+    /^contextUsage\(props\.context\.data\.session\.message\.list\(props\.sessionID\),props\.context\.data\.location\.model\.list\(session\.location\),session\.revert\?\.messageID,?\)$/,
   ],
-  ["packages/tui/src/mini/footer.view.tsx", /^props\.providers\(\)$/],
-  ["packages/tui/src/mini/footer.ts", /^this\.providers\(\)$/],
   [
     "packages/tui/src/component/dialog-integration.tsx",
     /^data\.location\.integration\.list\(location\)\?\.find\(\(item\)=>item\.id===integration\.id\)$/,
   ],
-  ["packages/tui/src/routes/session/index.tsx", /^data\.location\.model\.list\(\)$/],
+  [
+    "packages/tui/src/routes/session/index.tsx",
+    /^subagentModelLabel\(stringValue\(props\.input\.model\),data\.location\.model\.list\(\)\)$/,
+  ],
+])
+const filteredCalls = new Map([
+  ["packages/app/src/providers/models/manage.tsx", /^local\.model\.list\(\)$/],
+  ["packages/app/src/runtime/plugin/mounted-session.ts", /^local\.model\.list\(\)$/],
   // The mini footer receives the filtered runProviders catalog from its production caller.
+  ["packages/tui/src/mini/footer.view.tsx", /^props\.providers\(\)$/],
+  ["packages/tui/src/mini/footer.ts", /^this\.providers\(\)$/],
   ["packages/tui/src/mini/footer.command.tsx", /^props\.providers\(\)$/],
 ])
 const catalogGuards = new Map([
@@ -545,6 +556,12 @@ function predicateCalls(node: Node) {
 
 const commentFree = ts.createPrinter({ removeComments: true })
 
+function normalized(node: Node) {
+  return commentFree
+    .printNode(ts.EmitHint.Unspecified, node, node.getSourceFile())
+    .replace(/("(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)|\s+/g, "$1")
+}
+
 export function invariantViolations(path: string, text: string) {
   const patterns = fileChecks.filter(([file]) => file === path)
   if (!patterns.length) return []
@@ -588,24 +605,34 @@ export function catalogViolations(path: string, text: string) {
     )
       return
 
+    if (filteredCalls.get(path)?.test(normalized(node))) return
     const allowed = nonListCalls.get(path)
     if (allowed) {
-      const normalized = (expression: Node) =>
-        commentFree.printNode(ts.EmitHint.Unspecified, expression, source).replace(/\s+/g, "")
       let input: Node = node
       while (
         ts.isParenthesizedExpression(input.parent) ||
+        ts.isAwaitExpression(input.parent) ||
         (ts.isBinaryExpression(input.parent) &&
           input.parent.left === input &&
           input.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
       )
         input = input.parent
+      if (ts.isArrowFunction(input.parent) && input.parent.body === input) input = input.parent
       const access = input.parent
       const lookup =
-        ts.isPropertyAccessExpression(access) && access.name.text === "find" && ts.isCallExpression(access.parent)
+        ts.isPropertyAccessExpression(access) &&
+        access.name.text === "find" &&
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access
           ? access.parent
           : undefined
-      if (allowed.test(normalized(node)) || (lookup && allowed.test(normalized(lookup)))) return
+      const consumer =
+        lookup ??
+        ((ts.isVariableDeclaration(access) && access.initializer === input) ||
+        (ts.isCallExpression(access) && access.arguments.some((arg) => arg === input))
+          ? access
+          : undefined)
+      if (consumer && allowed.test(normalized(consumer))) return
     }
     const guard = trace(node, new Set())
     if (guard) {

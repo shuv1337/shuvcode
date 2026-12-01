@@ -219,6 +219,47 @@ test.each([
 
 test.each([
   [
+    "packages/tui/src/routes/session/index.tsx",
+    "const model = createMemo(() => subagentModelLabel(stringValue(props.input.model), data.location.model.list()))",
+    "const everyModel = createMemo(() => data.location.model.list().map(m => m.id))",
+  ],
+  [
+    "packages/gui-plugins/src/context/catalog.ts",
+    "const providers = session.server.data.location.provider.list(ref)",
+    "const shown = session.server.data.location.provider.list(ref)?.map(p => p.name)",
+  ],
+  [
+    "packages/gui-plugins/src/btw/panel.tsx",
+    "const models = props.session.server.data.location.model.list(ref)",
+    "const shown = props.session.server.data.location.model.list(ref)?.map(m => m.id)",
+  ],
+  [
+    "packages/tui/src/feature-plugins/sidebar/context.tsx",
+    "const usage = contextUsage(msg(), props.context.data.location.model.list(session()?.location), session()?.revert?.messageID)",
+    "const shown = props.context.data.location.model.list(session()?.location)?.map(m => m.id)",
+  ],
+])("scopes non-list exemptions to the approved consumer in %s", (path, approved, added) => {
+  expect(catalogViolations(path, approved)).toEqual([])
+  expect(catalogViolations(path, `${approved}\n${added}`)).toEqual([expect.stringContaining("2:")])
+})
+
+test("a prompt usage exemption does not also cover another argument in the same call", () => {
+  const path = "packages/tui/src/feature-plugins/prompt/footer.tsx"
+  const models = "props.context.data.location.model.list(session.location)"
+  const approved = `contextUsage(props.context.data.session.message.list(props.sessionID), ${models}, session.revert?.messageID)`
+  expect(catalogViolations(path, approved)).toEqual([])
+  expect(catalogViolations(path, approved.replace("session.revert?.messageID", models))).toHaveLength(2)
+})
+
+test("lookup exemptions preserve spaces in provider IDs", () => {
+  const path = "packages/app/src/providers/models/select-dialog.tsx"
+  const lookup = 'data.location.integration.list(location().ref)?.find((integration) => integration.id === "openai")'
+  expect(catalogViolations(path, lookup)).toEqual([])
+  expect(catalogViolations(path, lookup.replace("openai", "open ai"))).toHaveLength(1)
+})
+
+test.each([
+  [
     "packages/cli/src/services/service-config.ts",
     'if (channel === "local") return 0x1338',
     'if (channel === "local") return 4096 // if (channel === "local") return 0x1338',
@@ -278,10 +319,8 @@ test.each(["UD", "DU"])("--apply restores the fork's .github after a %s conflict
     git("commit", "-m", "shared")
     git("switch", "-c", "upstream")
     if (conflict === "UD") git("rm", workflow)
-    if (conflict === "DU") {
-      await Bun.write(join(cwd, workflow), "name: upstream\n")
-      await Bun.write(join(cwd, incoming), "name: incoming\n")
-    }
+    if (conflict === "DU") await Bun.write(join(cwd, workflow), "name: upstream\n")
+    await Bun.write(join(cwd, incoming), "name: incoming\n")
     git("add", ".github")
     git("commit", "-m", "upstream changes")
     git("switch", "fork")
@@ -295,6 +334,7 @@ test.each(["UD", "DU"])("--apply restores the fork's .github after a %s conflict
     expect(merge.stdout.toString()).toContain("CONFLICT (modify/delete)")
     expect(merge.exitCode).toBe(1)
     expect(git("status", "--porcelain")).toContain(`${conflict} ${workflow}`)
+    expect(await Bun.file(join(cwd, incoming)).exists()).toBe(true)
     if (conflict === "UD") expect(git("diff", "--name-only", "HEAD")).not.toContain(workflow)
     const applyScript = join(cwd, "script", "sync-preflight.ts")
     await Bun.write(applyScript, Bun.file(new URL("./sync-preflight.ts", import.meta.url)))
