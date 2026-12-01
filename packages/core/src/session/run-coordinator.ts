@@ -188,6 +188,7 @@ export const make = <Key, E, Reason = never>(options: {
     const interruption = (key: Key) => executions.get(key)?.interruptionReason
     const settlement = (key: Key) => {
       const execution = executions.get(key)
+      if (execution?.owner) return Fiber.await(execution.owner).pipe(Effect.asVoid)
       return execution ? Deferred.await(execution.done).pipe(Effect.ignoreCause) : Effect.void
     }
 
