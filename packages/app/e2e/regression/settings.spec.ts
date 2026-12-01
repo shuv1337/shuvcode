@@ -1894,11 +1894,12 @@ test("providers: desktop Console sign-in keeps the server's URL and completes by
     .filter({ has: page.locator(".settings-provider-name", { hasText: /^OpenCode$/ }) })
     .getByRole("button", { name: "Connect", exact: true })
     .click()
-  await connectDialog(page).getByRole("button", { name: "OpenCode account", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Connect OpenCode", exact: true })
+  await dialog.getByRole("button", { name: "Sign in with OpenCode", exact: true }).click()
 
   await expect(page.locator('output[aria-label="Opened external URL"]')).toHaveText(url)
   await polled.promise
-  await expect(connectDialog(page).getByRole("button", { name: "Waiting for confirmation" })).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Waiting for confirmation", exact: true })).toBeVisible()
   state.authorized = true
 
   await expect(
