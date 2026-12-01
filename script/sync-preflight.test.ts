@@ -103,6 +103,15 @@ describe("sync preflight", () => {
     expect(brandViolations("packages/core/src/plugin/skill/demo/SKILL.md", "Open OpenCode.")).toEqual([1])
   })
 
+  test("checks fork-owned provider connect copy across the added part of a multiline value", () => {
+    const path = "packages/app/src/runtime/i18n/en.ts"
+    const copy = 'export const labels = { "provider.connect.apiKey.description": `OpenCode\nneeds your key.` }'
+    expect(brandViolations(path, copy)).toEqual([1])
+    expect(brandViolations(path, copy, new Set([2]))).toEqual([2])
+    expect(brandViolations(path, copy, new Set([3]))).toEqual([])
+    expect(brandViolations(path, copy.replace("OpenCode", "Shuvcode"))).toEqual([])
+  })
+
   const cli = "packages/cli/package.json"
   const version = '  "version": "2.4.3",\n'
   const newer = '  "version": "2.4.4",\n'
@@ -187,6 +196,9 @@ test("a catalog guard must belong to the list's chain or binding", () => {
     catalogViolations(path, `const shown = data.provider.list()?.data.filter(item => !isHiddenProvider(item.id))`),
   ).toEqual([])
   expect(
+    catalogViolations(path, "const items = data.provider.list(ref).map(p => p.id).filter(id => !isHiddenProvider(id))"),
+  ).toEqual([])
+  expect(
     catalogViolations(
       path,
       `function show(data) {
@@ -195,6 +207,14 @@ test("a catalog guard must belong to the list's chain or binding", () => {
   }`,
     ),
   ).toEqual([])
+})
+
+test.each([
+  ["wrapped approved receiver", "local.model\n.list()", 0],
+  ["sibling raw list", "[local.model.list(), data.location.provider.list(ref)]", 1],
+  ["comment imitating approved receiver", "/* local.model.list( */ data.location.provider.list(ref)", 1],
+])("checks exemptions against each catalog expression: %s", (_label, text, findings) => {
+  expect(catalogViolations("packages/app/src/providers/models/manage.tsx", text)).toHaveLength(findings)
 })
 
 test.each([
@@ -221,7 +241,7 @@ test.each([
   expect(invariantViolations(path, source.replace(before, after))).toHaveLength(1)
 })
 
-test("--apply restores an incoming-delete .github conflict even when its file matches HEAD", async () => {
+test.each(["UD", "DU"])("--apply restores the fork's .github after a %s conflict", async (conflict) => {
   const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
   mkdirSync(temporary, { recursive: true })
   const cwd = mkdtempSync(join(temporary, "sync-preflight-test-"))
@@ -243,36 +263,48 @@ test("--apply restores an incoming-delete .github conflict even when its file ma
     return result.stdout.toString().trim()
   }
   const workflow = ".github/workflows/check.yml"
+  const retained = ".github/workflows/retained.yml"
+  const incoming = ".github/workflows/incoming.yml"
   try {
     git("init", "-b", "fork")
     await Bun.write(join(cwd, "package.json"), '{"name":"fixture","private":true}\n')
     await Bun.write(join(cwd, "packages/cli/package.json"), '{"name":"shuvcode","version":"2.4.3-shuv.1"}\n')
     await Bun.write(join(cwd, workflow), "name: shared\n")
+    await Bun.write(join(cwd, retained), "name: retained\n")
     const install = Bun.spawnSync([process.execPath, "install", "--lockfile-only"], { cwd })
     expect(install.stderr.toString()).not.toContain("error:")
     expect(install.exitCode).toBe(0)
     git("add", ".")
     git("commit", "-m", "shared")
     git("switch", "-c", "upstream")
-    git("rm", workflow)
-    git("commit", "-m", "upstream deletes workflow")
+    if (conflict === "UD") git("rm", workflow)
+    if (conflict === "DU") {
+      await Bun.write(join(cwd, workflow), "name: upstream\n")
+      await Bun.write(join(cwd, incoming), "name: incoming\n")
+    }
+    git("add", ".github")
+    git("commit", "-m", "upstream changes")
     git("switch", "fork")
-    await Bun.write(join(cwd, workflow), "name: fork\n")
-    git("commit", "-am", "fork edits workflow")
+    if (conflict === "UD") await Bun.write(join(cwd, workflow), "name: fork\n")
+    if (conflict === "DU") git("rm", workflow)
+    git("commit", "-am", "fork changes")
     const merge = Bun.spawnSync(
       ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "merge", "--no-commit", "upstream"],
       { cwd },
     )
     expect(merge.stdout.toString()).toContain("CONFLICT (modify/delete)")
     expect(merge.exitCode).toBe(1)
-    expect(git("status", "--porcelain")).toContain(`UD ${workflow}`)
-    expect(git("diff", "--name-only", "HEAD")).not.toContain(workflow)
+    expect(git("status", "--porcelain")).toContain(`${conflict} ${workflow}`)
+    if (conflict === "UD") expect(git("diff", "--name-only", "HEAD")).not.toContain(workflow)
     const applyScript = join(cwd, "script", "sync-preflight.ts")
     await Bun.write(applyScript, Bun.file(new URL("./sync-preflight.ts", import.meta.url)))
     const apply = Bun.spawnSync([process.execPath, applyScript, "--apply", "--since", "HEAD"], { cwd })
     expect(apply.stdout.toString()).toContain(".github/ (restored to the fork merge parent)")
     expect(git("diff", "--name-only", "--diff-filter=U")).toBe("")
     expect(git("diff", "HEAD", "--", ".github")).toBe("")
+    expect(git("status", "--porcelain", "--", ".github")).toBe("")
+    expect(await Bun.file(join(cwd, incoming)).exists()).toBe(false)
+    expect(await Bun.file(join(cwd, workflow)).exists()).toBe(conflict === "UD")
     expect(git("rev-parse", "MERGE_HEAD")).toBe(git("rev-parse", "upstream"))
   } finally {
     rmSync(cwd, { recursive: true, force: true })

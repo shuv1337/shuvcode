@@ -83,10 +83,12 @@ export function hasUpstreamBrand(line: string) {
 
 const acceptedBrandCopy = new Set(["dialog.model.unpaid.freeModels.title: Free models provided by OpenCode"])
 
-export function brandViolations(path: string, text: string) {
+export function brandViolations(path: string, text: string, added?: ReadonlySet<number>) {
   if (path.startsWith(".opencode/")) return []
   if (!path.includes("/i18n/")) {
-    return text.split("\n").flatMap((line, index) => (hasUpstreamBrand(line) ? [index + 1] : []))
+    return text
+      .split("\n")
+      .flatMap((line, index) => ((!added || added.has(index + 1)) && hasUpstreamBrand(line) ? [index + 1] : []))
   }
 
   const source = parseSource(path, text)
@@ -94,14 +96,20 @@ export function brandViolations(path: string, text: string) {
   walk(source, (node) => {
     if (!ts.isPropertyAssignment(node) || (!ts.isStringLiteralLike(node.name) && !ts.isIdentifier(node.name))) return
     const key = node.name.text
-    if (/^(?:command\.)?provider\.connect\./.test(key)) return
+    if (/^(?:command\.provider\.connect\.description$|provider\.connect\.(?:opencode|console)\.)/.test(key)) return
     const value = node.initializer
     if (
       ts.isStringLiteralLike(value) &&
       !acceptedBrandCopy.has(`${key}: ${value.text}`) &&
       hasUpstreamBrand(value.text)
     ) {
-      violations.push(lineOf(source, value))
+      const end = source.getLineAndCharacterOfPosition(value.getEnd() - 1).line + 1
+      for (let line = lineOf(source, value); line <= end; line++) {
+        if (!added || added.has(line)) {
+          violations.push(line)
+          break
+        }
+      }
     }
   })
   return violations
@@ -282,7 +290,8 @@ async function apply(mergeHead: string) {
   }
 
   if (touched.some((path) => path.startsWith(".github/"))) {
-    git("checkout", "--no-overlay", base, "--", ".github")
+    git("rm", "-r", "-q", "-f", "--ignore-unmatch", "--", ".github")
+    if (git("ls-tree", "--name-only", base, "--", ".github").trim()) git("checkout", base, "--", ".github")
     resolved.push(".github/ (restored to the fork merge parent)")
   }
 
@@ -449,46 +458,43 @@ const catalogProperty = String.raw`\.(provider|integration|model|providers|integ
 const nonListCalls = new Map([
   [
     "packages/client/src/solid/data.ts",
-    /^\s*(?:integration|model|provider): locationResource\(|await api\(\)\.websearch\.providers\(/,
+    /^api\(\)\.(?:(?:integration|model|provider)\.list\(\{location,?\}\)|websearch\.providers\(input\))$/,
   ],
-  ["packages/app/src/session/requests/model.ts", /api\.websearch\.providers\(/],
-  ["packages/app/src/session/requests/websearch.ts", /input\.providers\(effect\.sessionID\)/],
-  ["packages/app/src/providers/models/manage.tsx", /\blocal\.model\.list\(/],
+  ["packages/app/src/session/requests/model.ts", /^serverSDK\.api\.websearch\.providers\(/],
+  ["packages/app/src/session/requests/websearch.ts", /^input\.providers\(effect\.sessionID\)$/],
+  ["packages/app/src/providers/models/manage.tsx", /^local\.model\.list\(\)$/],
   [
     "packages/app/src/providers/models/select-dialog.tsx",
-    /\.list\(location\(\)\.ref\)\s*\?\.find\(\(integration\) => integration\.id === "openai"\)/,
+    /^data\.location\.integration\.list\(location\(\)\.ref\)\?\.find\(\(integration\)=>integration\.id==="openai"\)$/,
   ],
-  ["packages/app/src/runtime/plugin/mounted-session.ts", /\blocal\.model\.list\(\)\.find\(/],
+  ["packages/app/src/runtime/plugin/mounted-session.ts", /^local\.model\.list\(\)$/],
   [
     "packages/app/src/settings/providers/console-link.tsx",
-    /\.list\(location\(\)\)\s*\?\.find\(\(integration\) => integration\.id === "opencode"\)/,
+    /^data\.location\.integration\.list\(location\(\)\)\?\.find\(\(integration\)=>integration\.id==="opencode"\)$/,
   ],
-  ["packages/gui-plugins/src/context/catalog.ts", /const (?:providers|models) = session\.server\.data\.location\./],
-  [
-    "packages/gui-plugins/src/btw/panel.tsx",
-    /const models = props\.session\.server\.data\.location\.model\.list\(ref\)/,
-  ],
+  ["packages/gui-plugins/src/context/catalog.ts", /^session\.server\.data\.location\.(?:provider|model)\.list\(ref\)$/],
+  ["packages/gui-plugins/src/btw/panel.tsx", /^props\.session\.server\.data\.location\.model\.list\(ref\)$/],
   [
     "packages/tui/src/component/dialog-go-upsell.tsx",
-    /\.integration\.list\(location\)\?\.find\(\(item\) => item\.id === "opencode"\)|const goModel = \(data\.location\.model\.list\(location\) \?\? \[\]\)\.find\(/,
+    /^(?:data\.location\.integration\.list\(location\)\?\.find\(\(item\)=>item\.id==="opencode"\)|\(data\.location\.model\.list\(location\)\?\?\[\]\)\.find\(\(item\)=>item\.providerID==="opencode-go"&&item\.status!=="deprecated"\))$/,
   ],
   [
     "packages/tui/src/feature-plugins/sidebar/context.tsx",
-    /contextUsage\(msg\(\), props\.context\.data\.location\.model\.list\(/,
+    /^props\.context\.data\.location\.model\.list\(session\(\)\?\.location\)$/,
   ],
   [
     "packages/tui/src/feature-plugins/prompt/footer.tsx",
-    /props\.context\.data\.location\.model\.list\(session\.location\)/,
+    /^props\.context\.data\.location\.model\.list\(session\.location\)$/,
   ],
-  ["packages/tui/src/mini/footer.view.tsx", /modelInfo\(props\.providers\(\), current\)/],
-  ["packages/tui/src/mini/footer.ts", /modelInfo\(this\.providers\(\), current\)/],
+  ["packages/tui/src/mini/footer.view.tsx", /^props\.providers\(\)$/],
+  ["packages/tui/src/mini/footer.ts", /^this\.providers\(\)$/],
   [
     "packages/tui/src/component/dialog-integration.tsx",
-    /\.list\(location\)\?\.find\(\(item\) => item\.id === integration\.id\)/,
+    /^data\.location\.integration\.list\(location\)\?\.find\(\(item\)=>item\.id===integration\.id\)$/,
   ],
-  ["packages/tui/src/routes/session/index.tsx", /subagentModelLabel\(.*data\.location\.model\.list\(\)/],
+  ["packages/tui/src/routes/session/index.tsx", /^data\.location\.model\.list\(\)$/],
   // The mini footer receives the filtered runProviders catalog from its production caller.
-  ["packages/tui/src/mini/footer.command.tsx", /\bprops\.providers\(\)/],
+  ["packages/tui/src/mini/footer.command.tsx", /^props\.providers\(\)$/],
 ])
 const catalogGuards = new Map([
   ["packages/app/src/composer/selection.ts", "omitHiddenProviderCatalog"],
@@ -537,10 +543,12 @@ function predicateCalls(node: Node) {
   return count
 }
 
+const commentFree = ts.createPrinter({ removeComments: true })
+
 export function invariantViolations(path: string, text: string) {
   const patterns = fileChecks.filter(([file]) => file === path)
   if (!patterns.length) return []
-  const code = ts.createPrinter({ removeComments: true }).printFile(parseSource(path, text))
+  const code = commentFree.printFile(parseSource(path, text))
   return patterns.flatMap(([, pattern, reason]) => (text && pattern.test(code) ? [] : [reason]))
 }
 
@@ -558,6 +566,7 @@ export function catalogViolations(path: string, text: string) {
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return
     const method = node.expression.name.text
     const receiver = node.expression.expression
+    // Catalog receivers reached only through a destructured or aliased binding are out of scope.
     if (
       method !== "providers" &&
       method !== "integrations" &&
@@ -580,10 +589,24 @@ export function catalogViolations(path: string, text: string) {
       return
 
     const allowed = nonListCalls.get(path)
-    const start = lineOf(source, node)
-    // Allowlist the specific readiness checks, single-item lookups and already filtered inputs.
-    const context = ts.findAncestor(node, (parent) => ts.isStatement(parent) || ts.isPropertyAssignment(parent))
-    if (allowed && context && allowed.test(context.getText(source))) return
+    if (allowed) {
+      const normalized = (expression: Node) =>
+        commentFree.printNode(ts.EmitHint.Unspecified, expression, source).replace(/\s+/g, "")
+      let input: Node = node
+      while (
+        ts.isParenthesizedExpression(input.parent) ||
+        (ts.isBinaryExpression(input.parent) &&
+          input.parent.left === input &&
+          input.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+      )
+        input = input.parent
+      const access = input.parent
+      const lookup =
+        ts.isPropertyAccessExpression(access) && access.name.text === "find" && ts.isCallExpression(access.parent)
+          ? access.parent
+          : undefined
+      if (allowed.test(normalized(node)) || (lookup && allowed.test(normalized(lookup)))) return
+    }
     const guard = trace(node, new Set())
     if (guard) {
       const used = guards.get(guard) ?? 0
@@ -593,7 +616,7 @@ export function catalogViolations(path: string, text: string) {
         return
       }
     }
-    failures.push(`${start}: provider/integration/model list needs an isHiddenProvider filter`)
+    failures.push(`${lineOf(source, node)}: provider/integration/model list needs an isHiddenProvider filter`)
   })
 
   for (const [name, count] of Object.entries(definitions ?? {})) {
@@ -644,6 +667,7 @@ export function catalogViolations(path: string, text: string) {
           if (parent.arguments.some((arg) => predicateCalls(arg))) return parent
           continue
         }
+        if (parent.expression === node && /^(?:map|toSorted|slice)$/.test(name)) continue
         // The CLI's Effect-based auth request pipes the result through Effect.map before exposing the list.
         if (
           name === "pipe" &&
@@ -764,8 +788,8 @@ async function brandFailures(since: string) {
     linesByPath.set(path, new Set())
   }
   for (const [path, lines] of linesByPath) {
-    for (const line of brandViolations(path, await Bun.file(join(root, path)).text())) {
-      if (!lines.size || lines.has(line)) failures.push(`${path}:${line}: upstream app name`)
+    for (const line of brandViolations(path, await Bun.file(join(root, path)).text(), lines.size ? lines : undefined)) {
+      failures.push(`${path}:${line}: upstream app name`)
     }
   }
   return failures
