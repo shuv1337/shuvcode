@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test"
-import { classifyConflict, hasUpstreamBrand, manifestVersion, parseWeaveWarnings } from "./sync-preflight"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import {
+  brandViolations,
+  catalogViolations,
+  classifyConflict,
+  hasUpstreamBrand,
+  invariantViolations,
+  manifestVersion,
+  parseWeaveWarnings,
+  resolveIdentityHunks,
+} from "./sync-preflight"
 
 describe("sync preflight", () => {
   test.each([
@@ -36,7 +48,6 @@ describe("sync preflight", () => {
   })
 
   test.each([
-    ['"provider.connect.opencode.name": "OpenCode",', false],
     ["Sign in to OpenCode Go, OpenCode Console, OpenCode Free or OpenCode Zen.", false],
     ["Read https://opencode.ai/docs/ or edit opencode.jsonc in .opencode/", false],
     ["Open OpenCode to sign in to OpenCode Go.", true],
@@ -66,5 +77,204 @@ describe("sync preflight", () => {
       ),
     ).toEqual([sibling, duplicate])
     expect(parseWeaveWarnings("weave: no conflicts\n")).toEqual([])
+    expect(parseWeaveWarnings(`weave-warning: invalid\nweave-warning: ${JSON.stringify(sibling)}\n`)).toEqual([
+      { kind: "unparsed warning", file: "", message: "weave-warning: invalid" },
+      sibling,
+    ])
   })
+
+  test("only checks translation values, with provider and exact-copy exceptions", () => {
+    const path = "packages/app/src/runtime/i18n/en.ts"
+    const text = `export const labels = {
+      "provider.connect.opencode.name": "OpenCode",
+      "command.provider.connect.description": "Sign in to OpenCode or connect another model provider",
+      "provider.connect.console.start.title": "Connect OpenCode",
+      "provider.connect.console.start.signIn": "Sign in with OpenCode",
+      "provider.connect.console.key.label": "OpenCode API key",
+      "provider.connect.console.start.description":
+        "Use your Go subscription, your Console workspace's models, or OpenCode's free models.",
+      "dialog.model.unpaid.freeModels.title": "Free models provided by OpenCode",
+      "legacy.OpenCode.key": "Shuvcode",
+      "legacy.Other.key": "OpenCode",
+      "dialog.model.unpaid.freeModels.title": "Free models provided by OpenCode Desktop",
+    }`
+    expect(brandViolations(path, text)).toEqual([11, 12])
+    expect(brandViolations(".opencode/skills/dev/SKILL.md", "Use OpenCode to run these repo tests.")).toEqual([])
+    expect(brandViolations("packages/core/src/plugin/skill/demo/SKILL.md", "Open OpenCode.")).toEqual([1])
+  })
+
+  const cli = "packages/cli/package.json"
+  const version = '  "version": "2.4.3",\n'
+  const newer = '  "version": "2.4.4",\n'
+  const hunk = (ours: string, theirs: string, base = "") =>
+    `<<<<<<< HEAD\n${ours}${base ? `||||||| base\n${base}` : ""}=======\n${theirs}>>>>>>> upstream\n`
+
+  test.each([false, true])("resolves version-only hunks (diff3: %s)", (diff3) => {
+    expect(
+      resolveIdentityHunks("packages/core/package.json", hunk(version, newer, diff3 ? '  "version": "2.4.2",\n' : "")),
+    ).toBe(version)
+  })
+
+  test("resolves CLI name/bin hunks without consuming mixed dependency hunks", () => {
+    const fork = '  "name": "shuvcode",\n  "bin": {\n    "shuvcode": "./bin/shuvcode.mjs"\n  },\n'
+    const upstream = '  "name": "opencode",\n  "bin": {\n    "opencode": "./bin/opencode"\n  },\n'
+    expect(resolveIdentityHunks(cli, hunk(fork, upstream))).toBe(fork)
+    const binEntry = hunk('    "shuvcode": "./bin/shuvcode.mjs"\n', '    "opencode": "./bin/opencode"\n')
+    expect(resolveIdentityHunks(cli, `{\n  "bin": {\n${binEntry}  }\n}`)).toContain(
+      '    "shuvcode": "./bin/shuvcode.mjs"\n',
+    )
+    const mixed = hunk(`${version}  "dependencies": {\n    "opencode": "1.0.0"\n  },\n`, newer)
+    expect(resolveIdentityHunks(cli, mixed)).toBe(mixed)
+    const nested = `{\n  "bin": {},\n  "dependencies": {\n${binEntry}  }\n}`
+    expect(resolveIdentityHunks(cli, nested)).toBe(nested)
+  })
+})
+
+const catalogMutations = [
+  [
+    "packages/cli/src/acp/catalog.ts",
+    "modelResult.data.filter((model) => model.enabled && !isHiddenProvider(model.providerID))",
+    "modelResult.data.filter((model) => model.enabled)",
+  ],
+  ["packages/tui/src/context/local.tsx", "?.filter((provider) => !isHiddenProvider(provider.id))", ""],
+  ["packages/tui/src/component/dialog-model.tsx", ".filter((model) => !isHiddenProvider(model.providerID))", ""],
+  ["packages/tui/src/component/usage.tsx", ".filter((model) => !isHiddenProvider(model.providerID))", ""],
+  [
+    "packages/tui/src/component/dialog-integration.tsx",
+    "!isHiddenProvider(provider.id) &&",
+    "// !isHiddenProvider(provider.id) &&",
+  ],
+  [
+    "packages/tui/src/component/dialog-integration.tsx",
+    "    .filter((item) => !isHiddenProvider(item.id))",
+    "    // .filter((item) => !isHiddenProvider(item.id))",
+  ],
+  [
+    "packages/app/src/providers/catalog/order.ts",
+    "return items.filter((item) => !isHiddenProvider(item.id))",
+    "return items // !isHiddenProvider(item.id)",
+  ],
+  [
+    "packages/tui/src/util/connected-provider.ts",
+    "  const providers = new Set(input.providers.map((provider) => provider.id).filter((id) => !isHiddenProvider(id)))",
+    "  const providers = new Set(input.providers.map((provider) => provider.id)) // !isHiddenProvider(id)",
+  ],
+] as const
+
+test.each(catalogMutations)("rejects an unguarded catalog mutation in %s (%s)", async (path, before, after) => {
+  const source = await Bun.file(new URL(`../${path}`, import.meta.url)).text()
+  expect(source).toContain(before)
+  expect(catalogViolations(path, source)).toEqual([])
+  expect(catalogViolations(path, source.replace(before, after))).toEqual([expect.stringContaining("isHiddenProvider")])
+})
+
+test("a catalog guard must belong to the list's chain or binding", () => {
+  const path = "packages/tui/src/example.ts"
+  const guard = "const shown = (data.provider.list() ?? []).filter((item) => !isHiddenProvider(item.id))"
+  const stolen = `function show(data) {
+    ${guard}
+    // !isHiddenProvider(item.id)
+    return [shown, data.model.list()]
+  }`
+  expect(catalogViolations(path, stolen)).toEqual([expect.stringContaining("4:")])
+  expect(
+    catalogViolations(
+      path,
+      "const shown = [data.provider.list().filter(item => !isHiddenProvider(item.id)), data.model.list()]",
+    ),
+  ).toEqual([expect.stringContaining("1:")])
+  expect(
+    catalogViolations(path, `const shown = data.provider.list()?.data.filter(item => !isHiddenProvider(item.id))`),
+  ).toEqual([])
+  expect(
+    catalogViolations(
+      path,
+      `function show(data) {
+    const items = await data.provider.list()
+    return items.data.filter(item => !isHiddenProvider(item.id))
+  }`,
+    ),
+  ).toEqual([])
+})
+
+test.each([
+  [
+    "packages/cli/src/services/service-config.ts",
+    'if (channel === "local") return 0x1338',
+    'if (channel === "local") return 4096 // if (channel === "local") return 0x1338',
+  ],
+  [
+    "packages/core/src/plugin/provider.ts",
+    '].filter((plugin) => plugin.id !== "opencode.provider.claude-agent")',
+    '] // ].filter((plugin) => plugin.id !== "opencode.provider.claude-agent")',
+  ],
+  [
+    "packages/core/src/config/plugin/provider.ts",
+    "&& !isHiddenProvider(configuredDefault.providerID))",
+    ") // && !isHiddenProvider(configuredDefault.providerID))",
+  ],
+  ["packages/schema/src/config/flag.ts", 'new Set(["mcp_skills"])', 'new Set([]) // new Set(["mcp_skills"])'],
+])("rejects commented-out fork invariants in %s", async (path, before, after) => {
+  const source = await Bun.file(new URL(`../${path}`, import.meta.url)).text()
+  expect(source).toContain(before)
+  expect(invariantViolations(path, source)).toEqual([])
+  expect(invariantViolations(path, source.replace(before, after))).toHaveLength(1)
+})
+
+test("--apply restores an incoming-delete .github conflict even when its file matches HEAD", async () => {
+  const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
+  mkdirSync(temporary, { recursive: true })
+  const cwd = mkdtempSync(join(temporary, "sync-preflight-test-"))
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync(
+      [
+        "git",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd },
+    )
+    if (result.exitCode) throw new Error(result.stderr.toString())
+    return result.stdout.toString().trim()
+  }
+  const workflow = ".github/workflows/check.yml"
+  try {
+    git("init", "-b", "fork")
+    await Bun.write(join(cwd, "package.json"), '{"name":"fixture","private":true}\n')
+    await Bun.write(join(cwd, "packages/cli/package.json"), '{"name":"shuvcode","version":"2.4.3-shuv.1"}\n')
+    await Bun.write(join(cwd, workflow), "name: shared\n")
+    const install = Bun.spawnSync([process.execPath, "install", "--lockfile-only"], { cwd })
+    expect(install.stderr.toString()).not.toContain("error:")
+    expect(install.exitCode).toBe(0)
+    git("add", ".")
+    git("commit", "-m", "shared")
+    git("switch", "-c", "upstream")
+    git("rm", workflow)
+    git("commit", "-m", "upstream deletes workflow")
+    git("switch", "fork")
+    await Bun.write(join(cwd, workflow), "name: fork\n")
+    git("commit", "-am", "fork edits workflow")
+    const merge = Bun.spawnSync(
+      ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "merge", "--no-commit", "upstream"],
+      { cwd },
+    )
+    expect(merge.stdout.toString()).toContain("CONFLICT (modify/delete)")
+    expect(merge.exitCode).toBe(1)
+    expect(git("status", "--porcelain")).toContain(`UD ${workflow}`)
+    expect(git("diff", "--name-only", "HEAD")).not.toContain(workflow)
+    const applyScript = join(cwd, "script", "sync-preflight.ts")
+    await Bun.write(applyScript, Bun.file(new URL("./sync-preflight.ts", import.meta.url)))
+    const apply = Bun.spawnSync([process.execPath, applyScript, "--apply", "--since", "HEAD"], { cwd })
+    expect(apply.stdout.toString()).toContain(".github/ (restored to the fork merge parent)")
+    expect(git("diff", "--name-only", "--diff-filter=U")).toBe("")
+    expect(git("diff", "HEAD", "--", ".github")).toBe("")
+    expect(git("rev-parse", "MERGE_HEAD")).toBe(git("rev-parse", "upstream"))
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
 })

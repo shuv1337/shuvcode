@@ -1,10 +1,9 @@
 #!/usr/bin/env bun
 
-import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
-import type { Node } from "typescript"
+import ts, { type CallExpression, type Node } from "typescript"
 
 const root = join(import.meta.dirname, "..")
 const fork = "origin/integration-v2"
@@ -13,18 +12,20 @@ const cli = "packages/cli/package.json"
 const migrationRegistry = "packages/core/src/database/migration.gen.ts"
 const migrations = "packages/core/src/database/migration/"
 const versionPattern = /^\d+\.\d+\.\d+-shuv\.\d+$/
-const clientOutput = [
+const apiOutput = [
   "packages/client/src/promise/generated",
   "packages/client/src/effect/generated",
   "packages/client/src/effect/api",
+  "packages/protocol/openapi.json",
+  "packages/core/src/plugin/skill/opencode",
 ]
-const protocolOutput = ["packages/protocol/openapi.json", "packages/core/src/plugin/skill/opencode"]
-const apiSource = /^(?:packages\/protocol\/src\/|packages\/server\/src\/(?:handlers\/|routes|.*http.?api))/i
+const apiSource = /^(?:packages\/(?:protocol|schema)\/src\/|packages\/server\/src\/(?:handlers\/|routes|.*http.?api))/i
 const brandPaths = [
   ":(glob)packages/app/src/runtime/i18n/*.ts",
   ":(glob)packages/gui-plugins/**/i18n/*.ts",
   ":(glob)packages/core/src/plugin/system-prompt/*.txt",
   ":(glob)**/SKILL.md",
+  ":(exclude).opencode",
   ":(glob)packages/core/src/plugin/skill/**/*.md",
 ]
 
@@ -71,7 +72,6 @@ export function manifestVersion(path: string, current: Manifest, upstream: Manif
 }
 
 export function hasUpstreamBrand(line: string) {
-  if (/^\s*["']provider\.connect\.opencode\.name["']:\s*["']OpenCode["'],?\s*$/i.test(line)) return false
   return /\bOpenCode\b/i.test(
     line
       .replace(/\bOpenCode (?:Go|Console|Free|Zen)\b/gi, "")
@@ -81,17 +81,45 @@ export function hasUpstreamBrand(line: string) {
   )
 }
 
+const acceptedBrandCopy = new Set(["dialog.model.unpaid.freeModels.title: Free models provided by OpenCode"])
+
+export function brandViolations(path: string, text: string) {
+  if (path.startsWith(".opencode/")) return []
+  if (!path.includes("/i18n/")) {
+    return text.split("\n").flatMap((line, index) => (hasUpstreamBrand(line) ? [index + 1] : []))
+  }
+
+  const source = parseSource(path, text)
+  const violations: number[] = []
+  walk(source, (node) => {
+    if (!ts.isPropertyAssignment(node) || (!ts.isStringLiteralLike(node.name) && !ts.isIdentifier(node.name))) return
+    const key = node.name.text
+    if (/^(?:command\.)?provider\.connect\./.test(key)) return
+    const value = node.initializer
+    if (
+      ts.isStringLiteralLike(value) &&
+      !acceptedBrandCopy.has(`${key}: ${value.text}`) &&
+      hasUpstreamBrand(value.text)
+    ) {
+      violations.push(lineOf(source, value))
+    }
+  })
+  return violations
+}
+
 type WeaveWarning = { kind: string; file: string; message: string }
 
 export function parseWeaveWarnings(stderr: string) {
   return stderr.split(/\r?\n/).flatMap((line) => {
-    if (!line.startsWith("weave-warning: ")) return []
-    const warning: WeaveWarning = JSON.parse(line.slice("weave-warning: ".length))
-    if (!warning.kind || !warning.file || !warning.message) {
-      throw new Error("Invalid weave-warning: expected kind, file and message")
+    const prefix = "weave-warning:"
+    if (!line.startsWith(prefix)) return []
+    try {
+      const warning: WeaveWarning = JSON.parse(line.slice(prefix.length))
+      if (warning?.kind && warning.file && warning.message) return [warning]
+    } catch {
+      // A driver advisory should never hide an otherwise valid merge preview.
     }
-    // Keep Weave's extra evidence and entity fields in the JSON report.
-    return [warning]
+    return [{ kind: "unparsed warning", file: "", message: line }]
   })
 }
 
@@ -176,12 +204,51 @@ function unmerged() {
   return paths(git("diff", "--name-only", "--diff-filter=U", "-z"))
 }
 
+export function resolveIdentityHunks(path: string, text: string) {
+  const isBinEntry = ([name, target]: [string, unknown]) =>
+    /^(?:shuvcode|opencode2?)$/.test(name) && typeof target === "string"
+  const allowed = (side: string, inBin: boolean) => {
+    // Parse complete properties to distinguish a CLI bin object from identically named dependencies.
+    try {
+      const entries: Record<string, string | object> = JSON.parse(`{${side.trim().replace(/,$/, "")}}`)
+      if (inBin) return Object.entries(entries).every(isBinEntry)
+      return Object.entries(entries).every(
+        ([key, value]) =>
+          (key === "version" && typeof value === "string") ||
+          (path === cli &&
+            ((key === "name" && typeof value === "string") ||
+              (key === "bin" &&
+                value !== null &&
+                typeof value === "object" &&
+                !Array.isArray(value) &&
+                Object.entries(value).every(isBinEntry)))),
+      )
+    } catch {
+      return false
+    }
+  }
+  return text.replace(
+    /^<{7,} [^\n]*\n([\s\S]*?)(?:^\|{7,} [^\n]*\n[\s\S]*?)?^={7,}\r?\n([\s\S]*?)^>{7,} [^\n]*\n?/gm,
+    (hunk: string, ours: string, theirs: string, offset: number) => {
+      const inBin =
+        path === cli &&
+        /^ {2}"bin":[ \t]*\{[ \t]*\r?\n(?: {4}"[^"\r\n]+"[^\r\n]*\r?\n)*(?![\s\S])/m.test(text.slice(0, offset))
+      // A nested "version"/"name" has different indentation from a manifest identity property.
+      const indent = inBin ? /^ {4}"/ : /^ {2}"/
+      if ([ours, theirs].some((side) => side.trim() && !indent.test(side))) return hunk
+      return allowed(ours, inBin) && allowed(theirs, inBin) ? ours || theirs : hunk
+    },
+  )
+}
+
 async function apply(mergeHead: string) {
   const base = git("rev-parse", "HEAD").trim()
   const upstream = workspaceManifests(mergeHead)
   const forkCLI: Manifest = JSON.parse(git("show", `${base}:${cli}`))
   const originalConflicts = new Set(unmerged())
-  const touched = paths(git("diff", "--name-only", "--no-renames", "-z", base))
+  const touched = [
+    ...new Set([...paths(git("diff", "--name-only", "--no-renames", "-z", base)), ...originalConflicts]),
+  ].sort()
   const resolved: string[] = []
   const blocked: string[] = []
   const notes: string[] = []
@@ -194,21 +261,7 @@ async function apply(mergeHead: string) {
     }
     const source = await file.text()
     // Keep all cleanly merged keys and any local edits outside identity-only hunks.
-    const text = source.replace(
-      /^<{7,} [^\n]*\n([\s\S]*?)(?:^\|{7,} [^\n]*\n[\s\S]*?)?^={7,}\r?\n([\s\S]*?)^>{7,} [^\n]*\n?/gm,
-      (hunk: string, ours: string, theirs: string) => {
-        const identity =
-          path === cli ? /^(?: {2}"(?:version|name|bin)":| {4}"(?:shuvcode|opencode2?)":| {2}},?$)/ : /^ {2}"version":/
-        return [ours, theirs].every((side) =>
-          side
-            .trimEnd()
-            .split("\n")
-            .every((line) => !line.trim() || identity.test(line)),
-        )
-          ? ours || theirs
-          : hunk
-      },
-    )
+    const text = resolveIdentityHunks(path, source)
     if (/^<{7,} /m.test(text) || (originalConflicts.has(path) && source === text)) {
       blocked.push(`${path}: resolve non-version conflicts manually`)
       continue
@@ -233,59 +286,57 @@ async function apply(mergeHead: string) {
     resolved.push(".github/ (restored to the fork merge parent)")
   }
 
-  const lock = Bun.file(join(root, "bun.lock"))
   const conflictedLock = originalConflicts.has("bun.lock")
   const lockReady = blocked.length === 0 && (await installFrozen())
 
   async function installFrozen() {
-    const theirs = conflictedLock ? run(["git", "show", ":3:bun.lock"], { allow: [0, 128] }) : undefined
-    if (theirs?.exit) {
+    if (conflictedLock && run(["git", "checkout", "--theirs", "--", "bun.lock"], { allow: [0, 1] }).exit) {
       blocked.push("bun.lock: incoming side deleted the lockfile; resolve manually")
       return false
     }
-    const savedLock = theirs && (await lock.exists()) ? await lock.arrayBuffer() : undefined
-    let installed = false
-    try {
-      if (theirs) await Bun.write(lock, theirs.stdout)
-      const install = run(["bun", "install", "--frozen-lockfile"], { allow: [0, 1] })
-      if (install.exit) {
-        console.error(install.stderr.trim())
-        blocked.push("bun.lock: frozen install failed; reconcile the lockfile with the merged manifests and retry")
-        return false
-      }
-      if (theirs) {
-        git("add", "--", "bun.lock")
-        resolved.push("bun.lock (took incoming side; frozen install passed)")
-      }
-      if (!theirs) notes.push("Frozen install passed.")
-      installed = true
-      return true
-    } finally {
-      if (theirs && !installed) {
-        if (savedLock) await Bun.write(lock, savedLock)
-        if (!savedLock && (await lock.exists())) rmSync(join(root, "bun.lock"))
-      }
+    const install = Bun.spawnSync(["bun", "install", "--frozen-lockfile"], { cwd: root, stdin: "ignore" })
+    if (install.exitCode) {
+      if (conflictedLock) git("checkout", "-m", "--", "bun.lock")
+      console.error(install.stderr.toString().trim())
+      blocked.push("bun.lock: frozen install failed; reconcile the lockfile with the merged manifests and retry")
+      return false
     }
+    if (conflictedLock) {
+      git("add", "--", "bun.lock")
+      resolved.push("bun.lock (took incoming side; frozen install passed)")
+    }
+    if (!conflictedLock) notes.push("Frozen install passed.")
+    return true
   }
 
   const remaining = unmerged()
   if (touched.some((path) => path === migrationRegistry || path.startsWith(migrations))) {
-    if (remaining.some((path) => path.startsWith(migrations))) {
+    const migrationBlocked = remaining.some((path) => path.startsWith(migrations))
+    if (migrationBlocked) {
       blocked.push(`${migrationRegistry}: resolve conflicting migration sources before generating the registry`)
-    } else if (lockReady) {
+    }
+    if (!lockReady) notes.push("Migration registry generation skipped: frozen install is not ready.")
+    if (lockReady && !migrationBlocked) {
       run(["bun", "run", "migration", "--registry-only"], { cwd: join(root, "packages/core") })
       git("add", "--", migrationRegistry)
       resolved.push(migrationRegistry)
     }
   }
 
-  if (touched.some((path) => apiSource.test(path))) {
-    if (remaining.some((path) => apiSource.test(path) || path.startsWith("packages/schema/src/"))) {
+  if (
+    touched.some(
+      (path) => apiSource.test(path) || apiOutput.some((output) => path === output || path.startsWith(`${output}/`)),
+    )
+  ) {
+    const apiBlocked = remaining.some((path) => apiSource.test(path))
+    if (apiBlocked) {
       blocked.push("API generation: resolve protocol/server API and schema source conflicts first")
-    } else if (lockReady) {
+    }
+    if (!lockReady) notes.push("API generation skipped: frozen install is not ready.")
+    if (lockReady && !apiBlocked) {
       run(["bun", "run", "generate"], { cwd: join(root, "packages/client") })
       run(["bun", "run", "generate"], { cwd: join(root, "packages/protocol") })
-      git("add", "-A", "--", ...clientOutput, ...protocolOutput)
+      git("add", "-A", "--", ...apiOutput)
       resolved.push("Generated client, OpenAPI document and API skill")
     }
   }
@@ -297,6 +348,11 @@ async function apply(mergeHead: string) {
 const fileChecks = [
   ["packages/util/src/global.ts", /^export const app\s*=\s*["']shuvcode["']/m, "Global.app must be shuvcode"],
   ["packages/cli/src/services/service-config.ts", /\breturn 0x1337\b/, "default service port must be 0x1337"],
+  [
+    "packages/cli/src/services/service-config.ts",
+    /if \(channel === ["']local["']\)\s*(?:\{\s*)?return 0x1338\b/,
+    "local service port must be 0x1338",
+  ],
   [
     "packages/desktop/src/main/identity.ts",
     /^const APP_ID_BASE\s*=\s*["']dev\.shuv\.shuvcode\.desktop["']/m,
@@ -320,6 +376,11 @@ const fileChecks = [
   ["packages/core/src/plugin/provider.ts", /^export const ProviderPlugins\b/m, "find the provider registry"],
   [
     "packages/core/src/plugin/provider.ts",
+    /\]\.filter\(\(plugin\) => plugin\.id !== ["']opencode\.provider\.claude-agent["']\)/,
+    "filter the upstream Claude Agent plugin ID from ProviderPlugins",
+  ],
+  [
+    "packages/core/src/plugin/provider.ts",
     /^(?![\s\S]*(?:\bClaudeAgentPlugin\b|from\s+["'][^"']*\/claude-agent[/"']))/,
     "ProviderPlugins must not load Claude Agent",
   ],
@@ -335,8 +396,13 @@ const fileChecks = [
   ],
   [
     "packages/core/src/config/plugin/provider.ts",
-    /if \(isHiddenProvider\(providerID\)\) continue/,
+    /if \(isHiddenProvider\(providerID\)\)\s*continue/,
     "filter providers from config integration documents",
+  ],
+  [
+    "packages/core/src/config/plugin/provider.ts",
+    /!isHiddenProvider\(configuredDefault\.providerID\)/,
+    "filter the configured default model's provider",
   ],
   [
     "packages/tui/src/theme/default.ts",
@@ -367,18 +433,17 @@ const fileChecks = [
   ["packages/gui-plugins/src/updater/desktop-policy.ts", /\benabled:\s*false\b/, "desktop updates must be disabled"],
   [
     "packages/gui-plugins/src/updater/main.ts",
-    /if \(!shuvcodeDesktopUpdates\.enabled\) return/,
+    /if \(!shuvcodeDesktopUpdates\.enabled\)\s*return/,
     "main updater must honor desktop policy",
   ],
   [
     "packages/gui-plugins/src/updater/renderer.tsx",
-    /if \(ctx\.desktop && !shuvcodeDesktopUpdates\.enabled\) return/,
+    /if \(ctx\.desktop && !shuvcodeDesktopUpdates\.enabled\)\s*return/,
     "renderer updater must honor desktop policy",
   ],
 ] as const
 
 const catalogProperty = String.raw`\.(provider|integration|model|providers|integrations)\b`
-const catalogExpression = /\.(?:(?:provider|integration|model)\.list|providers|integrations)$/
 // These consumers relay raw data, check readiness, or look up a single known entry.
 // Paths and matching call sites are both required so new calls in these files are still reviewed.
 const nonListCalls = new Map([
@@ -388,9 +453,6 @@ const nonListCalls = new Map([
   ],
   ["packages/app/src/session/requests/model.ts", /api\.websearch\.providers\(/],
   ["packages/app/src/session/requests/websearch.ts", /input\.providers\(effect\.sessionID\)/],
-  ["packages/app/src/shell/titlebar/tab-strip.tsx", /\.list\(active\.location\) === undefined/],
-  ["packages/app/src/providers/catalog/providers.ts", /\.list\(ref\) !== undefined/],
-  ["packages/app/src/runtime/server/global-sync/child-store.ts", /\.list\(\{ directory \}\) !== undefined/],
   ["packages/app/src/providers/models/manage.tsx", /\blocal\.model\.list\(/],
   [
     "packages/app/src/providers/models/select-dialog.tsx",
@@ -438,12 +500,174 @@ const catalogGuards = new Map([
   ["packages/tui/src/component/dialog-integration.tsx", "integrationOptions"],
   ["packages/tui/src/mini/catalog.shared.ts", "runProviders"],
 ])
-const guardDefinitions = [
-  "packages/app/src/providers/catalog/order.ts",
-  "packages/tui/src/util/connected-provider.ts",
-  "packages/tui/src/component/dialog-integration.tsx",
-  "packages/tui/src/mini/catalog.shared.ts",
-]
+const guardDefinitions = new Map([
+  ["packages/app/src/providers/catalog/order.ts", { withoutHiddenProviders: 1, omitHiddenProviderCatalog: 3 }],
+  ["packages/tui/src/util/connected-provider.ts", { hasConnectedProvider: 3 }],
+  ["packages/tui/src/component/dialog-integration.tsx", { integrationOptions: 1 }],
+  ["packages/tui/src/mini/catalog.shared.ts", { runProviders: 2 }],
+])
+
+function parseSource(path: string, text: string) {
+  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
+}
+
+function lineOf(source: Node, node: Node) {
+  return source.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1
+}
+
+function walk(node: Node, visit: (node: Node) => void) {
+  visit(node)
+  ts.forEachChild(node, (child) => walk(child, visit))
+}
+
+function callName(node: CallExpression) {
+  return ts.isIdentifier(node.expression)
+    ? node.expression.text
+    : ts.isPropertyAccessExpression(node.expression)
+      ? node.expression.name.text
+      : ""
+}
+
+function predicateCalls(node: Node) {
+  let count = 0
+  walk(node, (child) => {
+    if (ts.isCallExpression(child) && ts.isIdentifier(child.expression) && child.expression.text === "isHiddenProvider")
+      count++
+  })
+  return count
+}
+
+export function invariantViolations(path: string, text: string) {
+  const patterns = fileChecks.filter(([file]) => file === path)
+  if (!patterns.length) return []
+  const code = ts.createPrinter({ removeComments: true }).printFile(parseSource(path, text))
+  return patterns.flatMap(([, pattern, reason]) => (text && pattern.test(code) ? [] : [reason]))
+}
+
+export function catalogViolations(path: string, text: string) {
+  const source = parseSource(path, text)
+  const failures: string[] = []
+  const definitions = guardDefinitions.get(path)
+  const functions = new Map<string, number>()
+  const guards = new Map<CallExpression, number>()
+
+  walk(source, (node) => {
+    if (definitions && ts.isFunctionDeclaration(node) && node.name && node.body) {
+      functions.set(node.name.text, predicateCalls(node.body))
+    }
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return
+    const method = node.expression.name.text
+    const receiver = node.expression.expression
+    if (
+      method !== "providers" &&
+      method !== "integrations" &&
+      !(
+        method === "list" &&
+        ts.isPropertyAccessExpression(receiver) &&
+        /^(provider|integration|model)$/.test(receiver.name.text)
+      )
+    )
+      return
+
+    if (
+      ts.isBinaryExpression(node.parent) &&
+      node.parent.left === node &&
+      (node.parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        node.parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) &&
+      ts.isIdentifier(node.parent.right) &&
+      node.parent.right.text === "undefined"
+    )
+      return
+
+    const allowed = nonListCalls.get(path)
+    const start = lineOf(source, node)
+    // Allowlist the specific readiness checks, single-item lookups and already filtered inputs.
+    const context = ts.findAncestor(node, (parent) => ts.isStatement(parent) || ts.isPropertyAssignment(parent))
+    if (allowed && context && allowed.test(context.getText(source))) return
+    const guard = trace(node, new Set())
+    if (guard) {
+      const used = guards.get(guard) ?? 0
+      const capacity = { omitHiddenProviderCatalog: 2, hasConnectedProvider: 3, runProviders: 2 }[callName(guard)] ?? 1
+      if (used < capacity) {
+        guards.set(guard, used + 1)
+        return
+      }
+    }
+    failures.push(`${start}: provider/integration/model list needs an isHiddenProvider filter`)
+  })
+
+  for (const [name, count] of Object.entries(definitions ?? {})) {
+    if ((functions.get(name) ?? 0) < count) failures.push(`${name}: missing isHiddenProvider guard`)
+  }
+  return failures
+
+  // Follow the list through its own chain and bindings in the current block. A guard on
+  // an unrelated statement, a sibling list, or a comment is never evidence for this list.
+  function trace(start: Node, seen: Set<Node>): CallExpression | undefined {
+    if (seen.has(start)) return
+    seen.add(start)
+    let tupleIndex: number | undefined
+    for (let node = start; node.parent; node = node.parent) {
+      const parent = node.parent
+      if (ts.isVariableDeclaration(parent)) {
+        const name =
+          ts.isArrayBindingPattern(parent.name) && tupleIndex !== undefined
+            ? parent.name.elements[tupleIndex]?.getChildAt(0)
+            : parent.name
+        const statement = parent.parent.parent
+        if (!name || !ts.isIdentifier(name) || !ts.isVariableStatement(statement) || !ts.isBlock(statement.parent))
+          return
+        for (const next of statement.parent.statements.slice(statement.parent.statements.indexOf(statement) + 1)) {
+          let guarded: CallExpression | undefined
+          walk(next, (use) => {
+            if (
+              !guarded &&
+              ts.isIdentifier(use) &&
+              use.text === name.text &&
+              !(ts.isPropertyAccessExpression(use.parent) && use.parent.name === use)
+            )
+              guarded = trace(use, seen)
+          })
+          if (guarded) return guarded
+        }
+        return
+      }
+      if (ts.isArrayLiteralExpression(parent)) {
+        if (ts.isCallExpression(parent.parent) && callName(parent.parent) === "all")
+          tupleIndex = parent.elements.findIndex((item) => item === node)
+        continue
+      }
+      if (ts.isCallExpression(parent)) {
+        const name = callName(parent)
+        if (name === catalogGuards.get(path)) return parent
+        if (parent.expression === node && /^(?:filter|flatMap|find|some)$/.test(name)) {
+          if (parent.arguments.some((arg) => predicateCalls(arg))) return parent
+          continue
+        }
+        // The CLI's Effect-based auth request pipes the result through Effect.map before exposing the list.
+        if (
+          name === "pipe" &&
+          parent.expression === node &&
+          path === "packages/cli/src/commands/handlers/auth/shared.ts"
+        ) {
+          return parent.arguments.some((arg) => predicateCalls(arg)) ? parent : undefined
+        }
+        if (
+          !(parent.expression === node && name === "pipe") &&
+          !/^(?:all|promise|request|normalizeProviderList)$/.test(name)
+        )
+          return
+        continue
+      }
+      if (
+        ts.isStatement(parent) ||
+        ts.isBlock(parent) ||
+        (ts.isBinaryExpression(parent) && parent.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken)
+      )
+        return
+    }
+  }
+}
 
 function grepFiles(pattern: string, scope: string[]) {
   return paths(run(["git", "grep", "--untracked", "-IlzE", "-e", pattern, "--", ...scope], { allow: [0, 1] }).stdout)
@@ -451,9 +675,13 @@ function grepFiles(pattern: string, scope: string[]) {
 
 async function gate(since: string) {
   const failures: string[] = []
-  for (const [path, pattern, reason] of fileChecks) {
+  for (const path of new Set(fileChecks.map(([path]) => path))) {
     const file = Bun.file(join(root, path))
-    if (!(await file.exists()) || !pattern.test(await file.text())) failures.push(`${path}: ${reason}`)
+    failures.push(
+      ...invariantViolations(path, (await file.exists()) ? await file.text() : "").map(
+        (reason) => `${path}: ${reason}`,
+      ),
+    )
   }
   const cliFile = Bun.file(join(root, cli))
   const manifest: Manifest | undefined = await cliFile.json().catch(() => undefined)
@@ -474,12 +702,6 @@ async function gate(since: string) {
     if (/\/opencode2?(?:\.|$)/i.test(path)) failures.push(`${path}: upstream CLI bin`)
   }
 
-  const predicate = /(?:!|\bif\s*\()\s*isHiddenProvider\s*\(/
-  for (const path of guardDefinitions) {
-    const file = Bun.file(join(root, path))
-    if (!(await file.exists()) || !predicate.test(await file.text()))
-      failures.push(`${path}: missing isHiddenProvider guard`)
-  }
   const sources = ["app", "cli", "client", "desktop", "gui-plugins", "sdk", "session-ui", "tui"].flatMap((pkg) =>
     ["ts", "tsx"].map((ext) => `:(glob)packages/${pkg}/src/**/*.${ext}`),
   )
@@ -491,31 +713,11 @@ async function gate(since: string) {
     ":(exclude,glob)**/*.lab.*",
     ":(exclude,glob)**/*.fixture.*",
   ])
-  const ts = await import("typescript")
-  for (const path of catalogFiles) {
-    const text = await Bun.file(join(root, path)).text()
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true)
-    const guard = catalogGuards.get(path)
-    const allow = nonListCalls.get(path)
-    const lines = text.split("\n")
-    const visit = (node: Node) => {
-      if (ts.isCallExpression(node) && catalogExpression.test(node.expression.getText(source).replace(/\s/g, ""))) {
-        const position = source.getLineAndCharacterOfPosition(node.getStart(source))
-        // Examine the enclosing block so an unrelated picker in the same file can't satisfy the check.
-        const scope = ts.findAncestor(node.parent, ts.isBlock)?.getText(source) ?? node.parent.getText(source)
-        const guarded = predicate.test(scope) || (guard && new RegExp(`\\b${guard}\\s*\\(`).test(scope))
-        const end = source.getLineAndCharacterOfPosition(node.getEnd()).line
-        const callSite = lines.slice(position.line, end + 1).join("\n")
-        const chainedCall = ts.isPropertyAccessExpression(node.parent) && ts.isCallExpression(node.parent.parent)
-        if (!guarded && !allow?.test(callSite) && !(chainedCall && allow?.test(node.parent.parent.getText(source)))) {
-          failures.push(
-            `${path}:${position.line + 1}: provider/integration/model list needs an isHiddenProvider filter`,
-          )
-        }
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(source)
+  for (const path of new Set([...catalogFiles, ...guardDefinitions.keys()])) {
+    const file = Bun.file(join(root, path))
+    failures.push(
+      ...catalogViolations(path, (await file.exists()) ? await file.text() : "").map((reason) => `${path}:${reason}`),
+    )
   }
   for (const path of grepFiles(String.raw`["'][^"']*claudeAgent[^"']*["'][[:space:]]*:`, [
     "packages",
@@ -528,7 +730,6 @@ async function gate(since: string) {
   for (const path of grepFiles(String.raw`(anomalyco/opencode[^[:space:]]*/install|opencode\.ai/install)`, [
     "install",
     "packages/cli",
-    "packages/core/src/installation",
     "packages/desktop",
     "packages/gui-plugins",
     ...shipped,
@@ -553,14 +754,19 @@ async function gate(since: string) {
 async function brandFailures(since: string) {
   const failures: string[] = []
   const copyPaths = [...brandPaths, ":(exclude,glob)**/*.test.*"]
+  const linesByPath = new Map<string, Set<number>>()
   for (const line of addedLines(since, copyPaths)) {
-    if (hasUpstreamBrand(line.text)) failures.push(`${line.path}:${line.number}: upstream app name`)
+    const lines = linesByPath.get(line.path) ?? new Set<number>()
+    lines.add(line.number)
+    linesByPath.set(line.path, lines)
   }
   for (const path of paths(git("ls-files", "--others", "--exclude-standard", "-z", "--", ...copyPaths))) {
-    const text = await Bun.file(join(root, path)).text()
-    text.split("\n").forEach((line, index) => {
-      if (hasUpstreamBrand(line)) failures.push(`${path}:${index + 1}: upstream app name`)
-    })
+    linesByPath.set(path, new Set())
+  }
+  for (const [path, lines] of linesByPath) {
+    for (const line of brandViolations(path, await Bun.file(join(root, path)).text())) {
+      if (!lines.size || lines.has(line)) failures.push(`${path}:${line}: upstream app name`)
+    }
   }
   return failures
 }
@@ -600,14 +806,22 @@ function* addedLines(since: string, scope: string[]) {
 async function scanGitleaks(since: string) {
   const gitleaks = Bun.which("gitleaks")
   if (!gitleaks) return { status: "not installed; skipped", findings: [] }
-  const directory = mkdtempSync(join(tmpdir(), "shuvcode-sync-"))
+  const changed = new Map<string, Set<number>>()
+  for (const line of addedLines(since, [])) {
+    const lines = changed.get(line.path) ?? new Set<number>()
+    lines.add(line.number)
+    changed.set(line.path, lines)
+  }
+  if (!changed.size) return { status: "passed (no added lines)", findings: [] }
+  const temporary = process.platform === "win32" ? join(root, "node_modules", ".cache") : "/tmp/shuvcode"
+  mkdirSync(temporary, { recursive: true })
+  const directory = mkdtempSync(join(temporary, "sync-preflight-"))
   try {
-    const deleted = new Set(paths(git("ls-files", "--deleted", "-z")))
-    const tracked = paths(git("ls-files", "--cached", "--deduplicate", "-z")).filter((path) => !deleted.has(path))
-    // Export tracked working-tree bytes, including staged additions, without .git or ignored build output.
+    const config = [".gitleaks.toml", ".gitleaksignore"].filter((path) => Bun.file(join(root, path)).size > 0)
+    const exportPaths = new Set([...changed.keys(), ...config])
     const archive = Bun.spawn(["tar", "-cf", "-", "--no-recursion", "--null", "-T", "-"], {
       cwd: root,
-      stdin: Buffer.from(`${tracked.join("\0")}\0`),
+      stdin: Buffer.from(`${[...exportPaths].join("\0")}\0`),
       stderr: "inherit",
     })
     const extract = Bun.spawn(["tar", "-xf", "-"], {
@@ -644,12 +858,8 @@ async function scanGitleaks(since: string) {
       ? (JSON.parse(output) ?? [])
       : []
     // A finding can span lines. Report only those that intersect new working-tree lines.
-    const scopes = [...new Set(report.map((finding) => `:(literal)${finding.File}`))]
-    const changed = scopes.length ? [...addedLines(since, scopes)] : []
     const findings = report.filter((finding) =>
-      changed.some(
-        (line) => line.path === finding.File && line.number >= finding.StartLine && line.number <= finding.EndLine,
-      ),
+      [...(changed.get(finding.File) ?? [])].some((line) => line >= finding.StartLine && line <= finding.EndLine),
     )
     return {
       status: findings.length ? `${findings.length} new findings` : "passed (no new findings)",
@@ -666,7 +876,9 @@ async function scanGitleaks(since: string) {
 const relatedTests = [
   ["packages/cli/src/commands/handlers/auth/login.ts", "packages/cli/test/auth-login-choices.test.ts"],
   ["packages/core/src/database/migration", "packages/core/test/database-migration.test.ts"],
-  ["packages/core/src/session/execution/restart", "packages/core/test/session-execution.test.ts"],
+  ["packages/core/src/session/execution", "packages/core/test/session-execution.test.ts"],
+  ["packages/core/src/session/model-request", "packages/core/test/session-model-request.test.ts"],
+  ["packages/core/src/session/projector", "packages/core/test/session-projector.test.ts"],
   ["packages/core/src/tool", "packages/core/test/tool-registry.test.ts"],
   ["packages/core/src/config", "packages/core/test/config/config.test.ts"],
   ["packages/server/src/handlers/session", "packages/server/test/session-prompt.test.ts"],
@@ -680,51 +892,26 @@ function testShortlist(touched: string[], conflicts: string[], target: string) {
     ...workspaceManifests("HEAD").map((path) => dirname(path)),
     ...workspaceManifests(target).map((path) => dirname(path)),
   ])
-  const isTest = (path: string) => /\.(?:test\.tsx?|spec\.ts)$/.test(path)
-  const targetPaths = new Set(paths(git("ls-tree", "-r", "--name-only", "-z", target)))
-  const tests = new Set([
-    ...paths(git("ls-files", "-z", "--", "*.test.ts", "*.test.tsx", "*.spec.ts")).filter(
-      (path) => !touched.includes(path) || targetPaths.has(path) || conflicts.includes(path),
-    ),
-    ...touched.filter((path) => isTest(path) && targetPaths.has(path)),
-  ])
+  const tests = new Set(paths(git("ls-files", "-z", "--", "*.test.ts", "*.test.tsx", "*.spec.ts")))
   const pkgName = (path: string) => {
     const pkg = /^(?:packages\/(?:plugins\/|data\/)?|services\/)[^/]+/.exec(path)?.[0]
     return pkg && workspaces.has(pkg) ? pkg : undefined
   }
-  const neighbors = (path: string) => {
-    const pkg = pkgName(path)
-    if (!pkg || !/\.tsx?$/.test(path) || isTest(path)) return []
-    const source = path
-      .slice(pkg.length + 1)
-      .replace(/^src\//, "")
-      .replace(/\.tsx?$/, "")
-    const [name, parent] = source.split("/").reverse()
-    return [
-      ...relatedTests.filter(([prefix]) => path.startsWith(prefix)).map(([, test]) => test),
-      ...[
-        `${pkg}/src/${source}`,
-        `${pkg}/test/${source}`,
-        `${pkg}/test/${parent}-${name}`,
-        `${pkg}/test/${name}`,
-      ].flatMap((stem) => [`${stem}.test.ts`, `${stem}.test.tsx`]),
-    ]
-  }
+  const related = relatedTests.flatMap(([prefix, test]) =>
+    touched.some((path) => path.startsWith(prefix)) || conflicts.some((path) => path.startsWith(prefix)) ? [test] : [],
+  )
   const selected = new Map<string, string[]>()
   for (const test of new Set([
-    ...conflicts,
-    ...conflicts.flatMap(neighbors),
-    ...touched,
-    ...touched.flatMap(neighbors),
+    ...conflicts.filter((path) => /\.(?:test\.tsx?|spec\.ts)$/.test(path)),
+    ...related.filter((path) => tests.has(path)),
   ])) {
-    if (!tests.has(test)) continue
     const pkg = pkgName(test)
     if (!pkg || pkg === "packages/cli-rs") continue
     const kind = test.includes("/component-tests/") ? "component" : test.includes("/e2e/") ? "e2e" : "unit"
     if (kind === "unit" && test.endsWith(".spec.ts")) continue
     const key = `${pkg}:${kind}`
     const files = selected.get(key) ?? []
-    if (files.length < 8) selected.set(key, [...files, test])
+    selected.set(key, [...files, test])
   }
   return [...selected]
     .sort(([left], [right]) => left.localeCompare(right, "en"))
@@ -766,7 +953,8 @@ async function main() {
 Default: fetch fork and upstream refs, preview conflicts, and gate the working tree.
 --gate: gate the working tree without fetching or previewing a merge.
 --apply: stage mechanical resolutions in a single-target merge already in progress.
---since: base commit for the added-line brand check (default: ${fork}).`)
+--since: base commit for the added-line brand and gitleaks checks (default: ${fork}).
+Tests: cd script && bun test`)
     return
   }
   if (args.apply && args.gate) throw new Error("Choose --apply or --gate")
