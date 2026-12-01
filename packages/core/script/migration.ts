@@ -16,6 +16,7 @@ const args = parseArgs({
   options: {
     check: { type: "boolean" },
     name: { type: "string" },
+    "registry-only": { type: "boolean" },
   },
 })
 
@@ -24,7 +25,11 @@ if (args.values.check) {
   process.exit(0)
 }
 
-await generate()
+await (args.values["registry-only"] ? writeRegistry() : generate())
+
+async function writeRegistry() {
+  await Bun.write(registry, await formatTypescript(renderRegistry(await typescriptMigrations())))
+}
 
 async function generate() {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-core-migration-"))
@@ -54,7 +59,7 @@ async function generate() {
     await fs.mkdir(full)
     await drizzle(temporary, full, "schema")
     await Bun.write(schema, await formatTypescript(renderSchema(await generatedSql(full))))
-    await Bun.write(registry, await formatTypescript(renderRegistry(await typescriptMigrations())))
+    await writeRegistry()
   } finally {
     await fs.rm(temporary, { recursive: true, force: true })
   }
