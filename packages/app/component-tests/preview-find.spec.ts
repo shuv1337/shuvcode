@@ -1,9 +1,9 @@
-import { expect, sourceURL, story } from "../../stories/playwright/story"
+import { expect, sourceURL, test } from "../../lab/playwright/test"
 
 const fixture = sourceURL(new URL("../../gui-plugins/src/file/find.fixture.tsx", import.meta.url))
 
 for (const frame of [false, true]) {
-  story(`preview find retains original Unicode offsets in ${frame ? "HTML" : "documents"}`, async ({ mount, page }) => {
+  test(`preview find retains original Unicode offsets in ${frame ? "HTML" : "documents"}`, async ({ mount, page }) => {
     await mount("current-session-terminal-work--user-command-completed")
     await page.evaluate(
       async ({ fixture, frame }) => {

@@ -38,7 +38,6 @@ export const configure = (input: Config = {}) => {
       provider: id,
       auth: AuthOptions.bearer(input, "TYPESAFE_API_KEY"),
       baseURL: input.baseURL ?? baseURL,
-      headers: input.headers,
       http: input.http,
     })
   return { id, decision, experimental: { evaluation }, configure }
