@@ -3,7 +3,7 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "reviewed baseline"
 paths = [
   '''^packages/ai/test/fixtures/recordings/runway\-video/generates\-a\-video\.json$''',
@@ -32,3 +32,10 @@ regexes = [
   # services/site/src/docs/i18n/stamps/*.json (#66838), not a credential.
   '''^3ax9xbti27s5r$''',
 ]
+
+[[allowlists]]
+description = "Public desktop OAuth client registration shipped by upstream #67447 (RFC 8252 §8.5)"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^packages/core/src/plugin/provider/google-ai-plan\.ts$''']
+regexes = ['''^const clientSecret = "GOCSPX-[A-Za-z0-9_-]+"$''']
