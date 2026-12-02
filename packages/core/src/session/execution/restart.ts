@@ -22,6 +22,7 @@ import { VideoGeneration } from "../../video-generation.js"
 import { SessionEvent } from "../event.js"
 import { SessionExecution } from "../execution.js"
 import { SessionHistory } from "../history.js"
+import { SessionInbox } from "../inbox.js"
 import { SessionSchema } from "../schema.js"
 import { SessionStore } from "../store.js"
 import { SessionInboxTable } from "../sql.js"
@@ -453,7 +454,10 @@ export const layer = (options?: Options) =>
             : [],
         )
         if (calls.length === 0) {
-          if (abandoned) yield* store.release(sessionID)
+          if (abandoned)
+            yield* db
+              .transaction(() => SessionInbox.retireWakes(db, sessionID).pipe(Effect.andThen(store.release(sessionID))))
+              .pipe(Effect.orDie)
           return false
         }
         for (const call of calls) {
