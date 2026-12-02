@@ -80,7 +80,7 @@ async function assertTextImportsInlined(bundlePath: string) {
   const bundle = await readFile(bundlePath, "utf8")
   const markers = [
     { marker: '"H4sI', source: "compiled models-dev snapshot" },
-    { marker: "You are an AI agent running in OpenCode", source: "system prompt text" },
+    { marker: "You are an AI agent running in Shuvcode", source: "system prompt text" },
     { marker: "/assets/snapshot", source: "models-dev snapshot inlined as asset URL", forbidden: true },
     { marker: '="/assets/', source: "text import inlined as asset URL", forbidden: true },
   ]
