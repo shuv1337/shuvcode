@@ -299,7 +299,7 @@ describe("agent()", () => {
     }),
   )
 
-  e2e.live("releases an orphaned agent() child on restart instead of reviving it", () =>
+  e2e.live("does not revive an abandoned agent() child on a second restart", () =>
     Effect.gen(function* () {
       const h = yield* harness()
       const childID = Session.ID.create()
@@ -308,14 +308,24 @@ describe("agent()", () => {
         parentID: h.parent.id,
         title: "orphan",
         agent: Agent.ID.make("reviewer"),
+        model: Model.Ref.make({ id: Model.ID.make("reviewer"), providerID: Provider.ID.make("test") }),
         metadata: { [CodeModeAgents.METADATA_KEY]: { childID, structured: false } },
       })
       yield* h.store.claim(childID)
+      const reportChild = yield* h.sessions.create({ parentID: childID })
+      const report = yield* h.recordSubagent(childID, reportChild.id, "completed")
+      yield* SubagentCompletion.deliver(h.sessions, h.jobs, { ...report, resume: false })
       expect(yield* h.store.listSuspended()).toContain(childID)
 
       yield* h.restart.resumeSuspendedSessions
+      yield* h.sessions.wait(childID)
       expect(yield* h.store.listSuspended()).not.toContain(childID)
       expect(yield* h.llm.requests()).toHaveLength(0)
+
+      yield* h.restart.resumeSuspendedSessions
+      yield* h.sessions.wait(childID)
+      expect(yield* h.llm.requests()).toHaveLength(0)
+      expect(yield* h.sessions.inbox(childID)).toMatchObject([{ id: report.notificationID, type: "synthetic" }])
     }),
   )
 

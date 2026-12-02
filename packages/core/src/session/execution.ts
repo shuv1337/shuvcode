@@ -202,9 +202,9 @@ export const layer = Layer.effect(
               ? yield* db
                   .transaction(() =>
                     Effect.gen(function* () {
-                      const settled = options?.awaitSettlement ? coordinator.settlement(sessionID) : Effect.void
                       if ((yield* coordinator.isActive(sessionID)) && !coordinator.interruption(sessionID))
                         yield* SessionInbox.retireWakes(db, sessionID)
+                      const settled = options?.awaitSettlement ? coordinator.settlement(sessionID) : Effect.void
                       return { interrupted: yield* coordinator.interrupt(sessionID, reason), settled }
                     }),
                   )

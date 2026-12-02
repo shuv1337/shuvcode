@@ -49,6 +49,7 @@ export interface Coordinator<Key, E, Reason = never> {
 type Execution<E, Reason> = {
   readonly done: Deferred.Deferred<void, E>
   owner?: Fiber.Fiber<void>
+  fiber?: Fiber.Fiber<void>
   scope: Promotable
   pendingWake?: Promotable
   stopping: boolean
@@ -103,7 +104,7 @@ export const make = <Key, E, Reason = never>(options: {
       // The leading yield lets `owner` be assigned before the drain can settle, and keeps
       // failing self-waking executions from growing the stack across successor starts.
       // Drains start one tick after wake; callers observe progress through events or run.
-      execution.owner = fork(
+      execution.fiber = execution.owner = fork(
         Effect.yieldNow.pipe(
           Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
           Effect.andThen(prepare),
@@ -188,8 +189,7 @@ export const make = <Key, E, Reason = never>(options: {
     const interruption = (key: Key) => executions.get(key)?.interruptionReason
     const settlement = (key: Key) => {
       const execution = executions.get(key)
-      if (execution?.owner) return Fiber.await(execution.owner).pipe(Effect.asVoid)
-      return execution ? Deferred.await(execution.done).pipe(Effect.ignoreCause) : Effect.void
+      return execution?.fiber ? Fiber.await(execution.fiber).pipe(Effect.asVoid) : Effect.void
     }
 
     const draining = Effect.sync(
