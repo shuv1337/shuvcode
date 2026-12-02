@@ -130,6 +130,7 @@ test.each(["available", "missing"])("@terminal submission with %s built-in termi
 
 test.each(["inserted", "restored"])("undo submits the %s @terminal chip with its snapshot", async (kind) => {
   const sessionID = `ses_terminal_undo_${kind}`
+  takeDraft(sessionID)
   const prompted = Promise.withResolvers<{ text: string; files?: Array<{ name: string }> }>()
   if (kind === "restored")
     saveDraft(sessionID, {

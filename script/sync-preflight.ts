@@ -614,6 +614,7 @@ export function catalogViolations(path: string, text: string) {
 
     if (filteredCalls.get(path)?.test(normalized(node))) return
     const allowed = nonListCalls.get(path)
+    let exempt: string | undefined
     if (allowed) {
       let input: Node = node
       while (
@@ -639,11 +640,9 @@ export function catalogViolations(path: string, text: string) {
         (ts.isCallExpression(access) && access.arguments.some((arg) => arg === input))
           ? access
           : undefined)
-      const text = consumer && normalized(consumer)
-      if (text && allowed.test(text) && !(singleCallSite.has(path) && approved.has(text))) {
-        approved.add(text)
-        return
-      }
+      const expression = consumer && normalized(consumer)
+      if (expression && allowed.test(expression)) exempt = expression
+      if (exempt && !singleCallSite.has(path)) return
     }
     const guard = trace(node, new Set())
     if (guard) {
@@ -653,6 +652,11 @@ export function catalogViolations(path: string, text: string) {
         guards.set(guard, used + 1)
         return
       }
+    }
+    // Spend a single-call-site exemption only after a valid guard had its chance, so the verdict does not depend on order.
+    if (exempt && !approved.has(exempt)) {
+      approved.add(exempt)
+      return
     }
     failures.push(`${lineOf(source, node)}: provider/integration/model list needs an isHiddenProvider filter`)
   })
