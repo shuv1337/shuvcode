@@ -264,10 +264,11 @@ describe("saved MCP tools", () => {
       yield* Deferred.succeed(gate, undefined)
       yield* until("account B to connect", place.status("fixture"), (status) => status?.status === "connected")
 
+      const skills = yield* place.flags.enabled("mcp_skills")
       const savedKey = (credential: string) =>
         McpResilience.SAVED_PREFIX +
         Hash.sha256(
-          JSON.stringify([undefined, McpPool.catalogKey({ config, credential, clientInfo: undefined, skills: false })]),
+          JSON.stringify([undefined, McpPool.catalogKey({ config, credential, clientInfo: undefined, skills })]),
         )
       expect(JSON.stringify(yield* place.kv.get(savedKey(accountA.id)))).toContain("tool_a")
       expect(JSON.stringify(yield* place.kv.get(savedKey(accountB.id)))).toContain("tool_b")

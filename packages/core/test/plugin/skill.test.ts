@@ -91,7 +91,7 @@ describe("SkillPlugin.Plugin", () => {
     ),
   )
 
-  it.effect("leaves opencode:// fetch out of the opencode skill in a confined workspace environment", () =>
+  it.effect("leaves opencode:// fetch out of the Shuvcode skill in a confined workspace environment", () =>
     Effect.gen(function* () {
       const skill = yield* Skill.Service
       yield* SkillPlugin.Plugin.effect(
@@ -103,13 +103,13 @@ describe("SkillPlugin.Plugin", () => {
         Effect.provide(Flag.testLayer([], { app: { channel: "local" } })),
         Effect.provide(sandboxEnvironment),
       )
-      const opencode = (yield* skill.list()).find((item) => item.id === "opencode")
-      expect(opencode?.content).toBe(SkillPlugin.OpencodeContent)
-      expect(opencode?.content).not.toContain("opencode://")
+      const shuvcode = (yield* skill.list()).find((item) => item.id === "shuvcode")
+      expect(shuvcode?.content).toBe(SkillPlugin.OpencodeContent)
+      expect(shuvcode?.content).not.toContain("opencode://")
     }),
   )
 
-  it.effect("advertises opencode:// fetch in the opencode skill on the server's own environment", () =>
+  it.effect("advertises opencode:// fetch in the Shuvcode skill on the server's own environment", () =>
     Effect.gen(function* () {
       const skill = yield* Skill.Service
       yield* SkillPlugin.Plugin.effect(
@@ -121,8 +121,8 @@ describe("SkillPlugin.Plugin", () => {
         Effect.provide(Flag.testLayer([], { app: { channel: "local" } })),
         Effect.provide(localEnvironment),
       )
-      const opencode = (yield* skill.list()).find((item) => item.id === "opencode")
-      expect(opencode?.content).toContain("opencode://")
+      const shuvcode = (yield* skill.list()).find((item) => item.id === "shuvcode")
+      expect(shuvcode?.content).toContain('fetch("opencode:///api/')
     }),
   )
 })

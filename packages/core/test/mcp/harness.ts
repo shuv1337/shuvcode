@@ -219,6 +219,7 @@ const makeWorld = (options?: { readonly database?: string }) =>
           LayerNode.group([
             Mcp.node,
             KV.node,
+            Flag.node,
             Form.node,
             Skill.node,
             Command.node,
@@ -265,6 +266,7 @@ const makeWorld = (options?: { readonly database?: string }) =>
         directory,
         mcp,
         kv: Context.get(context, KV.Service),
+        flags: Context.get(context, Flag.Service),
         forms: Context.get(context, Form.Service),
         skills: Context.get(context, Skill.Service),
         commands: Context.get(context, Command.Service),
