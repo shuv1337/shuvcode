@@ -42,6 +42,67 @@ async function emittedModule(output: Output) {
   }
 }
 
+const defectBody = { _tag: "UnknownError", message: "Storage is full", ref: "err_12345678" }
+const readableDefect = {
+  reason: "UnexpectedStatus",
+  message: "UnexpectedStatus: 500 Storage is full (ref err_12345678)",
+  cause: { status: 500, body: defectBody },
+}
+
+function unexpectedStatus(status: number) {
+  return { reason: "UnexpectedStatus", message: `UnexpectedStatus: ${status}`, cause: { status } }
+}
+
+class Existing extends Schema.TaggedError<Existing>()("Existing", { message: Schema.String }, { httpApiStatus: 500 }) {}
+class ExistingMiddleware extends HttpApiMiddleware.Service<ExistingMiddleware>()("ExistingMiddleware", {
+  error: Existing,
+}) {}
+
+// One GET whose 500 is declared at the given scope, or nowhere.
+function failingContract(
+  scope: "endpoint error" | "endpoint middleware" | "group middleware" | "root middleware" | "repeated" | undefined,
+  streaming: boolean,
+) {
+  const success = streaming ? HttpApiSchema.StreamSse({ data: Schema.String }) : Schema.String
+  const endpoint = HttpApiEndpoint.get("get", "/session", { success })
+  const group = HttpApiGroup.make("session")
+  const api = HttpApi.make("test")
+  if (scope === "endpoint error")
+    return compileContract(api.add(group.add(HttpApiEndpoint.get("get", "/session", { success, error: Existing }))))
+  if (scope === "endpoint middleware")
+    return compileContract(api.add(group.add(endpoint.middleware(ExistingMiddleware))))
+  if (scope === "group middleware") return compileContract(api.add(group.add(endpoint).middleware(ExistingMiddleware)))
+  if (scope === "root middleware") return compileContract(api.add(group.add(endpoint)).middleware(ExistingMiddleware))
+  if (scope === "repeated")
+    return compileContract(
+      api
+        .add(group.add(HttpApiEndpoint.get("get", "/session", { success, error: Existing })))
+        .middleware(ExistingMiddleware),
+    )
+  return compileContract(api.add(group.add(endpoint)))
+}
+
+type Emitted = Awaited<ReturnType<typeof emittedModule>>["module"]
+
+async function rejection(module: Emitted, streaming: boolean, response: () => Response): Promise<unknown> {
+  const client = module.OpenCode.make({ baseUrl: "https://example.com", fetch: async () => response() })
+  return (streaming ? client.session.get()[Symbol.asyncIterator]().next() : client.session.get()).then(
+    () => {
+      throw new Error("Expected request to fail")
+    },
+    (cause: unknown) => cause,
+  )
+}
+
+function clientError(module: Emitted, error: unknown) {
+  if (!isClientError(module, error)) throw error
+  return { reason: error.reason, message: error.message, cause: error.cause }
+}
+
+function isClientError(module: Emitted, error: unknown): error is Error & { readonly reason: string } {
+  return error instanceof module.ClientError
+}
+
 describe("HttpApiCodegen.generate", () => {
   test("compiles one contract for Promise and Effect emitters", () => {
     const contract = compileContract(
@@ -580,7 +641,9 @@ describe("HttpApiCodegen.generate", () => {
       endpoint.path.startsWith("/experimental/") ? "experimental" : undefined
 
     expect(() => compileContract(source, { namespace })).not.toThrow()
-    expect(() => compileContract(source, { namespace, aliases: new Set(["session.stats"]) })).toThrow("Client alias collision: session.stats")
+    expect(() => compileContract(source, { namespace, aliases: new Set(["session.stats"]) })).toThrow(
+      "Client alias collision: session.stats",
+    )
   })
 
   test("derives nested paths from OpenAPI operation IDs", () => {
@@ -1345,6 +1408,78 @@ describe("HttpApiCodegen.generate", () => {
     expect(error).toBeInstanceOf(Error)
     expect(error).toMatchObject({ name: "Missing", message: "gone", _tag: "Missing" })
     expect(emitted.module.isMissing(error)).toBeTrue()
+  })
+
+  test("keeps a declared 500 envelope and reads the server's defect body only where no 500 is declared", async () => {
+    for (const streaming of [false, true]) {
+      await using undeclared = await emittedModule(emitPromise(failingContract(undefined, streaming)))
+      expect(
+        clientError(
+          undeclared.module,
+          await rejection(undeclared.module, streaming, () => Response.json(defectBody, { status: 500 })),
+        ),
+      ).toEqual(readableDefect)
+
+      for (const scope of [
+        "endpoint error",
+        "endpoint middleware",
+        "group middleware",
+        "root middleware",
+        "repeated",
+      ] as const) {
+        await using emitted = await emittedModule(emitPromise(failingContract(scope, streaming)))
+        for (const body of [defectBody, { _tag: "Existing", message: "old" }, { message: "Old inherited reason" }]) {
+          const error = await rejection(emitted.module, streaming, () => Response.json(body, { status: 500 }))
+          expect(error).toBeInstanceOf(Error)
+          expect(error).not.toBeInstanceOf(emitted.module.ClientError)
+          expect(error).toMatchObject({ ...body, name: "_tag" in body ? body._tag : "Error", message: body.message })
+        }
+      }
+    }
+  })
+
+  test("keeps an undeclared 500 without the server's defect body an unexpected status", async () => {
+    await using emitted = await emittedModule(emitPromise(failingContract(undefined, false)))
+    const fail = async (response: () => Response) =>
+      clientError(emitted.module, await rejection(emitted.module, false, response))
+    expect(await fail(() => Response.json(defectBody, { status: 500 }))).toEqual(readableDefect)
+
+    const json = (body: string) => new Response(body, { status: 500, headers: { "content-type": "application/json" } })
+    for (const response of [
+      () => new Response("Bad Gateway", { status: 500 }),
+      () =>
+        new Response("<html>Internal Server Error</html>", { status: 500, headers: { "content-type": "text/html" } }),
+      () => new Response(null, { status: 500 }),
+      () => json(""),
+      () => json("{"),
+      () => json("null"),
+      () => json(JSON.stringify({ message: "Proxy failure" })),
+      () => json(JSON.stringify({ _tag: "UnknownError", message: "Storage is full" })),
+      () => json(JSON.stringify({ ...defectBody, _tag: "ProxyError" })),
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"_tag":"UnknownError"'))
+              controller.error(new Error("connection reset"))
+            },
+          }),
+          { status: 500, headers: { "content-type": "application/json" } },
+        ),
+    ]) {
+      expect(await fail(response)).toEqual(unexpectedStatus(500))
+    }
+    expect(await fail(() => Response.json(defectBody, { status: 502 }))).toEqual(unexpectedStatus(502))
+  })
+
+  test("reads the server's defect body when an SSE handshake fails", async () => {
+    await using emitted = await emittedModule(emitPromise(failingContract(undefined, true)))
+    const fail = async (response: () => Response) =>
+      clientError(emitted.module, await rejection(emitted.module, true, response))
+    expect(await fail(() => Response.json(defectBody, { status: 500 }))).toEqual(readableDefect)
+    expect(await fail(() => new Response("<html>", { status: 500, headers: { "content-type": "text/html" } }))).toEqual(
+      unexpectedStatus(500),
+    )
   })
 
   test("iterates an emitted SSE stream lazily without reconnecting", async () => {

@@ -449,6 +449,12 @@ export function make(options: ClientOptions) {
   const responseError = async (response: Response, descriptor: RequestDescriptor): Promise<never> => {
     if (descriptor.declaredStatuses.includes(response.status))
       throw declared((await json(response)) as DeclaredErrorBody)
+    const body = response.status === 500 ? await defect(response) : undefined
+    if (body)
+      throw new ClientError("UnexpectedStatus", {
+        cause: { status: 500, body },
+        detail: `500 ${body.message} (ref ${body.ref})`,
+      })
     try {
       await response.body?.cancel()
     } catch {}
@@ -3274,6 +3280,21 @@ function declared(body: DeclaredErrorBody) {
   const error = Object.assign(new Error(body.message ?? body.data?.message), body)
   if (body._tag) error.name = body._tag
   return error
+}
+
+/** The readable UnknownError body the server sends for a failure the endpoint does not declare, or undefined for any other body, such as a proxy's HTML, plain text or empty page. */
+async function defect(response: Response) {
+  if (!isContentType(response, "application/json")) return undefined
+  try {
+    const body: unknown = JSON.parse(await response.text())
+    if (typeof body !== "object" || body === null) return undefined
+    if (!("_tag" in body) || body._tag !== "UnknownError") return undefined
+    if (!("message" in body) || typeof body.message !== "string") return undefined
+    if (!("ref" in body) || typeof body.ref !== "string") return undefined
+    return { _tag: body._tag, message: body.message, ref: body.ref }
+  } catch {
+    return undefined
+  }
 }
 
 function isContentType(response: Response, expected: string) {
