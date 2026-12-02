@@ -333,6 +333,7 @@ export function Autocomplete(props: {
       virtual: true,
       styleId: props.fileStyleId,
       typeId: props.promptPartTypeId(),
+      data: { terminal: { mention } } satisfies ChipData,
     })
     props.setPrompt((draft) => {
       draft.terminal = { mention }

@@ -821,7 +821,7 @@ export function Prompt(props: PromptProps) {
               mention: prompt.terminal.mention,
               ref: { type: "terminal" as const, index: 0 },
               styleId: fileStyleId,
-              data: undefined,
+              data: { terminal: unwrap(prompt.terminal) },
             },
           ]
         : []),
@@ -863,6 +863,10 @@ export function Prompt(props: PromptProps) {
       return { type: "file", index: (prompt.files ??= []).push(copy(data.file)) - 1 }
     if (data?.agent) return { type: "agent", index: (prompt.agents ??= []).push(copy(data.agent)) - 1 }
     if (data?.skill) return { type: "skill", index: (prompt.skills ??= []).push(copy(data.skill)) - 1 }
+    if (data?.terminal) {
+      prompt.terminal ??= copy(data.terminal)
+      return { type: "terminal", index: 0 }
+    }
   }
 
   function syncExtmarksWithPromptParts() {

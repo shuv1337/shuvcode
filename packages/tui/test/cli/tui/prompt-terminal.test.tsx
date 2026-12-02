@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test"
+import { saveDraft, takeDraft } from "../../../src/component/prompt/draft-stash"
+import { emptyPrompt } from "../../../src/prompt/history"
 import { createAppFixture } from "../../fixture/app"
-import { json } from "../../fixture/tui-client"
+import { agent, model, session } from "../../fixture/local"
+import { directory, json } from "../../fixture/tui-client"
 import { tmpdir } from "../../fixture/fixture"
 
 test.each(["available", "missing"])("@terminal submission with %s built-in terminal", async (terminal) => {
@@ -23,6 +26,8 @@ test.each(["available", "missing"])("@terminal submission with %s built-in termi
   const firstPrompt = Promise.withResolvers<void>()
   const terminalRead = Promise.withResolvers<void>()
   const terminalPrompt = Promise.withResolvers<void>()
+  // The missing-terminal case leaves its unsent prompt in the process-wide stash.
+  takeDraft(session.id)
   await using setup = await createAppFixture({
     state: state.path,
     args: { sessionID: session.id },
@@ -121,4 +126,57 @@ test.each(["available", "missing"])("@terminal submission with %s built-in termi
   const snapshot = Buffer.from(prompt.files[0]!.uri.slice("data:text/plain;base64,".length), "base64").toString("utf8")
   expect(snapshot).toContain("Terminal ID: pty_current")
   expect(snapshot).toContain("FROZEN OUTPUT")
+})
+
+test.each(["inserted", "restored"])("undo submits the %s @terminal chip with its snapshot", async (kind) => {
+  const sessionID = `ses_terminal_undo_${kind}`
+  const prompted = Promise.withResolvers<{ text: string; files?: Array<{ name: string }> }>()
+  if (kind === "restored")
+    saveDraft(sessionID, {
+      prompt: {
+        ...emptyPrompt(),
+        text: "see @terminal ",
+        terminal: { mention: { start: 4, end: 13, text: "@terminal" } },
+      },
+      cursor: Infinity,
+    })
+  await using setup = await createAppFixture({
+    args: { sessionID },
+    fetch: async (url, request) => {
+      const location = { directory }
+      if (url.pathname === "/api/agent") return json({ location, data: [agent("build")] })
+      if (url.pathname === "/api/model") return json({ location, data: [model("Terminal Model")] })
+      if (url.pathname === `/api/session/${sessionID}`) return json({ data: session(sessionID) })
+      if (url.pathname.endsWith("/message") || url.pathname.endsWith("/inbox")) return json({ data: [], cursor: {} })
+      if (url.pathname === "/api/fs/find") return json({ location, data: [] })
+      if (url.pathname.endsWith("/terminal/read"))
+        return json({
+          data: {
+            ptyID: "pty_current",
+            title: "Built-in terminal",
+            cwd: directory,
+            screen: { text: "FROZEN OUTPUT\n", cols: 80, rows: 24, cursor: { x: 0, y: 1 } },
+          },
+        })
+      if (url.pathname.endsWith("/prompt")) {
+        prompted.resolve(await request.json())
+        return json({ data: {} })
+      }
+    },
+  })
+  await setup.ready
+  await setup.waitForFrame((frame) => frame.includes("Terminal Model"))
+  const text = () => setup.renderer.currentFocusedEditor?.plainText
+  if (kind === "inserted") {
+    await setup.mockInput.typeText("see @term")
+    await setup.waitForFrame((frame) => frame.includes("Current session terminal snapshot"))
+    setup.mockInput.pressEnter()
+  }
+  await setup.waitFor(() => text() === "see @terminal ")
+  setup.mockInput.pressKey("u", { ctrl: true })
+  await setup.waitFor(() => text() === "")
+  setup.mockInput.pressKey("z", { super: true })
+  await setup.waitFor(() => text() === "see @terminal ")
+  setup.mockInput.pressEnter()
+  expect((await prompted.promise).files?.map((file) => file.name)).toEqual(["session-terminal-snapshot.txt"])
 })

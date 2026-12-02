@@ -37,6 +37,7 @@ export type ChipData = {
   file?: PromptFile
   agent?: NonNullable<PromptInfo["agents"]>[number]
   skill?: NonNullable<PromptInfo["skills"]>[number]
+  terminal?: NonNullable<PromptInfo["terminal"]>
 }
 
 export const emptyPrompt = (): PromptInfo => ({ text: "", files: [], agents: [], skills: [], pasted: [] })
