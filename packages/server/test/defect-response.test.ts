@@ -1,6 +1,6 @@
 import path from "node:path"
 import { expect } from "bun:test"
-import { OpenCode } from "@opencode/client"
+import { ClientError, OpenCode } from "@opencode/client"
 import { Database } from "@opencode/core/database/database"
 import { Global } from "@opencode/util/global"
 import { Context, Effect } from "effect"
@@ -59,6 +59,31 @@ it.live("a write on a full disk answers 500 with the storage reason instead of a
       _tag: "UnknownError",
       message: "Storage is full",
       ref: expect.stringMatching(/^err_[0-9a-f]{8}$/),
+    })
+  }),
+)
+
+it.live("the public client reports the storage reason and ref of a 500 the endpoint does not declare", () =>
+  Effect.gen(function* () {
+    const server = yield* boot
+    const session = yield* Effect.promise(() => server.api.session.create({ location: server.location }))
+    yield* server.db.run("PRAGMA max_page_count = 1").pipe(Effect.orDie)
+
+    const error = yield* Effect.promise(() =>
+      server.api.session.prompt({ sessionID: session.id, text: large, resume: false }).then(
+        () => {
+          throw new Error("Expected the prompt to fail")
+        },
+        (cause: unknown) => cause,
+      ),
+    )
+    expect(error).toBeInstanceOf(ClientError)
+    if (!(error instanceof ClientError)) throw error
+    expect(error.reason).toBe("UnexpectedStatus")
+    expect(error.message).toMatch(/^UnexpectedStatus: 500 Storage is full \(ref err_[0-9a-f]{8}\)$/)
+    expect(error.cause).toEqual({
+      status: 500,
+      body: { _tag: "UnknownError", message: "Storage is full", ref: expect.stringMatching(/^err_[0-9a-f]{8}$/) },
     })
   }),
 )
