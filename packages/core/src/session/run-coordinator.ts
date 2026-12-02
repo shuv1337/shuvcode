@@ -48,10 +48,10 @@ export interface Coordinator<Key, E, Reason = never> {
  */
 type Execution<E, Reason> = {
   readonly done: Deferred.Deferred<void, E>
-  readonly fiber: Fiber.Fiber<void>
+  owner?: Fiber.Fiber<void>
+  fiber?: Fiber.Fiber<void>
   scope: Promotable
   pendingWake?: Promotable
-  settling: boolean
   stopping: boolean
   interruptionReason?: Reason
 }
@@ -95,17 +95,23 @@ export const make = <Key, E, Reason = never>(options: {
       )
 
     const start = (key: Key, force: boolean, scope: Promotable, prepare: Effect.Effect<void, E> = Effect.void) => {
-      // The leading yield lets the execution be registered before the drain can settle, and keeps
+      const execution: Execution<E, Reason> = {
+        done: Deferred.makeUnsafe<void, E>(),
+        scope,
+        stopping: false,
+      }
+      executions.set(key, execution)
+      // The leading yield lets `owner` be assigned before the drain can settle, and keeps
       // failing self-waking executions from growing the stack across successor starts.
       // Drains start one tick after wake; callers observe progress through events or run.
-      const fiber = fork(
+      execution.fiber = execution.owner = fork(
         Effect.yieldNow.pipe(
-          Effect.andThen(Effect.uninterruptible(Effect.suspend(() => options.started?.(key) ?? Effect.void))),
+          Effect.andThen(Effect.uninterruptible(options.started?.(key) ?? Effect.void)),
           Effect.andThen(prepare),
-          Effect.andThen(() => loop(key, execution, force)),
+          Effect.andThen(loop(key, execution, force)),
           Effect.onExit((exit) =>
             Effect.sync(() => {
-              execution.settling = true
+              execution.owner = undefined
             }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void)),
           ),
           Effect.onExit((exit) => Effect.sync(() => settle(key, execution, exit))),
@@ -113,14 +119,6 @@ export const make = <Key, E, Reason = never>(options: {
           Effect.asVoid,
         ),
       )
-      const execution: Execution<E, Reason> = {
-        done: Deferred.makeUnsafe<void, E>(),
-        fiber,
-        scope,
-        settling: false,
-        stopping: false,
-      }
-      executions.set(key, execution)
       return execution
     }
 
@@ -161,8 +159,8 @@ export const make = <Key, E, Reason = never>(options: {
       Effect.sync(() => {
         const execution = executions.get(key)
         if (execution === undefined || execution.stopping) return false
-        if (execution.settling) {
-          // Settlement window: the drain ended but the settled hook has not finished. The
+        if (execution.owner === undefined) {
+          // Settlement window: the owner exited but the settled hook has not finished. The
           // terminal outcome is already decided, so no reason attaches — but the interrupt
           // still claims the recorded wakes so settle does not start a dead-intent successor.
           execution.pendingWake = undefined
@@ -175,7 +173,7 @@ export const make = <Key, E, Reason = never>(options: {
         execution.interruptionReason = reason
         // Fire and forget: nobody benefits from waiting out cleanup here, and callers like
         // the interrupt endpoint must acknowledge immediately even when finalizers are slow.
-        fork(Fiber.interrupt(execution.fiber))
+        fork(Fiber.interrupt(execution.owner))
         return true
       })
 
@@ -191,14 +189,14 @@ export const make = <Key, E, Reason = never>(options: {
     const interruption = (key: Key) => executions.get(key)?.interruptionReason
     const settlement = (key: Key) => {
       const execution = executions.get(key)
-      return execution ? Fiber.await(execution.fiber).pipe(Effect.asVoid) : Effect.void
+      return execution?.fiber ? Fiber.await(execution.fiber).pipe(Effect.asVoid) : Effect.void
     }
 
     const draining = Effect.sync(
       () =>
         new Set(
           [...executions.entries()].flatMap(([key, execution]) =>
-            !execution.settling && !execution.stopping ? [key] : [],
+            execution.owner !== undefined && !execution.stopping ? [key] : [],
           ),
         ),
     )
