@@ -280,6 +280,39 @@ describe("SessionRunCoordinator", () => {
     }),
   )
 
+  it.effect("settlement captured during the settled hook waits for child finalizers", () =>
+    Effect.gen(function* () {
+      const settling = yield* Deferred.make<void>()
+      const releaseHook = yield* Deferred.make<void>()
+      const finalizing = yield* Deferred.make<void>()
+      const releaseChild = yield* Deferred.make<void>()
+      const coordinator = yield* SessionRunCoordinator.make({
+        drain: () =>
+          Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Deferred.succeed(finalizing, undefined).pipe(Effect.andThen(Deferred.await(releaseChild))),
+            ),
+            Effect.forkChild({ startImmediately: true }),
+            Effect.asVoid,
+          ),
+        settled: () => Deferred.succeed(settling, undefined).pipe(Effect.andThen(Deferred.await(releaseHook))),
+      })
+
+      const run = yield* coordinator.run("session").pipe(Effect.forkChild)
+      yield* Deferred.await(settling)
+      const settlement = coordinator.settlement("session")
+      yield* Deferred.succeed(releaseHook, undefined)
+      yield* Fiber.join(run)
+      yield* Deferred.await(finalizing)
+
+      const waiter = yield* Effect.forkChild(settlement, { startImmediately: true })
+      const beforeChildExit = waiter.pollUnsafe()
+      yield* Deferred.succeed(releaseChild, undefined)
+      yield* Fiber.join(waiter)
+      expect(beforeChildExit).toBeUndefined()
+    }),
+  )
+
   it.effect("interrupts active execution and clears its pending wake", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>()
