@@ -43,6 +43,7 @@ import { testEffect } from "./lib/effect"
 import { permissionLayer } from "./lib/permission"
 import { noToolCalls } from "./lib/tool"
 import { Permission } from "@opencode/core/permission"
+import { makeLocationServiceMap } from "./fixture/location-service-map"
 
 // Per-workspace experimental.location_idle_timeout, read by each location's Config.
 const idleTimeouts = new Map<string, Duration.Duration | false>()
@@ -54,7 +55,7 @@ const locations = Layer.effect(
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const activity = yield* ToolActivity.Service
-    const map = yield* LocationServiceMap.make(
+    const map = yield* makeLocationServiceMap(
       (ref: Location.Ref) =>
         // The fixture only exercises these four Location services.
         // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
@@ -415,7 +416,7 @@ const sweepInterval = "1 second"
 const toolLocations = Layer.effect(
   LocationServiceMap.Service,
   Effect.gen(function* () {
-    return yield* LocationServiceMap.make(
+    return yield* makeLocationServiceMap(
       (ref: Location.Ref) =>
         // The fixture only exercises Location, the runner, and the test gate.
         // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion

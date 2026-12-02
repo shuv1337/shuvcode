@@ -3,7 +3,7 @@ export { CallID, Content, Error, FileContent, TextContent } from "@opencode/sche
 export type { Calls, Context, Info, Metadata, Namespace, Options, Result } from "@opencode/schema/tool"
 
 import { ToolDefinition, type ToolCall } from "@opencode/ai/effect"
-import type { CodeMode } from "@opencode/codemode"
+import { CodeMode } from "@opencode/codemode"
 import { Tool } from "@opencode/schema/tool"
 import { Identifier } from "@opencode/schema/identifier"
 import { isRecord } from "@opencode/util/record"
@@ -11,6 +11,7 @@ import { Context, Effect, Layer, Option, Ref, Result, Schema, SchemaIssue, Strea
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import type { Agent } from "./agent.js"
 import { CodeModeCatalog } from "./codemode/catalog.js"
+import { CodeModeInputBlocks } from "./codemode/input-blocks.js"
 import { CodeModeJob } from "./codemode/job.js"
 import { CodeModeTool } from "./codemode/tool.js"
 import { Flag } from "./flag.js"
@@ -226,7 +227,7 @@ const layer = Layer.effect(
           error: execution.failure,
         }
         yield* hooks.trigger("tool", "execute.after", afterEvent)
-        return yield* adoptToolError(afterEvent.error) ?? afterEvent.error
+        return yield* normalizeToolError(afterEvent.error)
       }
       const afterEvent: PluginHooks.Domains["tool"]["execute.after"] = {
         ...base,
@@ -456,7 +457,12 @@ const layer = Layer.effect(
                   ? executeTool(found.registration, found.id, event.input, { ...ctx, codemode: true }, reachable)
                   : executeTool(codemode.tool, name, event.input, ctx, reachable)
               const background = yield* CodeModeJob.Current
-              return yield* background
+              // Parse before starting a job, so bad code fails on this call instead of in the background.
+              const validInput = full ? Schema.is(CodeModeTool.FullInput) : Schema.is(CodeMode.Input)
+              const blocks = validInput(event.input) ? CodeModeInputBlocks.parse(event.input.code) : undefined
+              const startable =
+                found !== undefined || (blocks?.ok === true && CodeMode.parse(blocks.code) === undefined)
+              return yield* background && startable
                 ? background(context, run, full && !found ? executeOptions(event.input) : undefined)
                 : run(context)
             }
@@ -525,6 +531,20 @@ const layer = Layer.effect(
     })
   }),
 )
+
+// Hooks can replace event.error with a plain Error or object spread, which is not a yieldable Tool.Error.
+function normalizeToolError(error: unknown): Tool.Error {
+  const adopted = adoptToolError(error)
+  if (adopted) return adopted
+  if (isRecord(error) && typeof error.message === "string") {
+    return new Tool.Error({
+      message: error.message,
+      ...(error.error === undefined ? {} : { error: error.error }),
+      ...(isRecord(error.metadata) ? { metadata: error.metadata } : {}),
+    })
+  }
+  return new Tool.Error({ message: error instanceof globalThis.Error ? error.message : String(error) })
+}
 
 const cloneOptions = (options: Tool.Options | undefined): Tool.Options | undefined =>
   options && {

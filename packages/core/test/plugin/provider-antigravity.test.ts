@@ -456,7 +456,6 @@ it.effect(
 
       const step1Body = yield* Gemini.protocol.body.from(
         LLM.request({
-          id: "req_solstice_1",
           model: routeModel,
           system: "Be concise.",
           prompt: "Call echo.",
@@ -539,7 +538,6 @@ it.effect(
 
       let hops = 0
       const step1Request = LLM.request({
-        id: "req_solstice_1",
         model: routeModel,
         system: "Be concise.",
         prompt: "Call echo.",
@@ -598,7 +596,6 @@ it.effect(
 
       const step2Body = yield* Gemini.protocol.body.from(
         LLM.request({
-          id: "req_solstice_2",
           model: routeModel,
           system: "Be concise.",
           messages: [Message.user("Call echo."), ...toLLMMessages(projectedHistory, identity.model, "google")],

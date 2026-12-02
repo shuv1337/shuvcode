@@ -7,6 +7,7 @@ export { isHiddenProvider }
 export const popularProviders = [
   "opencode-go",
   "opencode",
+  "google-ai-plan",
   "openai",
   "anthropic",
   "github-copilot",

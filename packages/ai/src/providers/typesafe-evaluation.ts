@@ -7,7 +7,6 @@ export const typesafeEvaluation = (input: {
   readonly provider: string
   readonly auth: Auth.Definition
   readonly baseURL: string
-  readonly headers?: Record<string, string>
   readonly http?: HttpOptions
 }) =>
   SystemOne.model({
@@ -16,6 +15,5 @@ export const typesafeEvaluation = (input: {
     providerMetadataKey: "typesafe",
     auth: input.auth,
     baseURL: input.baseURL,
-    headers: input.headers,
     http: input.http,
   })

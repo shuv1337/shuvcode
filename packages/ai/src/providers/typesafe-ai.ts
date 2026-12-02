@@ -28,7 +28,7 @@ export const configure = (input: Config = {}) => {
     endpoint: { baseURL: input.baseURL ?? baseURL },
     auth: AuthOptions.bearer(input, "TYPESAFE_API_KEY"),
     // Required for images; text-only requests are unchanged with it.
-    ...mergeTransport({ headers: { "TypeSafe-Danger-Zone-Images": "true" } }, input),
+    ...mergeTransport({ http: { headers: { "TypeSafe-Danger-Zone-Images": "true" } } }, input),
   })
   const decision = (modelID: string | ModelID, providerOptions?: ProviderOptions) =>
     route.model({ id: modelID, providerOptions })
@@ -38,7 +38,6 @@ export const configure = (input: Config = {}) => {
       provider: id,
       auth: AuthOptions.bearer(input, "TYPESAFE_API_KEY"),
       baseURL: input.baseURL ?? baseURL,
-      headers: input.headers,
       http: input.http,
     })
   return { id, decision, experimental: { evaluation }, configure }
