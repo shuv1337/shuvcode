@@ -517,6 +517,12 @@ const catalogGuards = new Map([
   ["packages/tui/src/component/dialog-integration.tsx", "integrationOptions"],
   ["packages/tui/src/mini/catalog.shared.ts", "runProviders"],
 ])
+// Each approved consumer in these files covers one call site. A repeat is a new call to review.
+const singleCallSite = new Set([
+  "packages/gui-plugins/src/context/catalog.ts",
+  "packages/gui-plugins/src/btw/panel.tsx",
+])
+
 const guardDefinitions = new Map([
   ["packages/app/src/providers/catalog/order.ts", { withoutHiddenProviders: 1, omitHiddenProviderCatalog: 3 }],
   ["packages/tui/src/util/connected-provider.ts", { hasConnectedProvider: 3 }],
@@ -575,6 +581,7 @@ export function catalogViolations(path: string, text: string) {
   const definitions = guardDefinitions.get(path)
   const functions = new Map<string, number>()
   const guards = new Map<CallExpression, number>()
+  const approved = new Set<string>()
 
   walk(source, (node) => {
     if (definitions && ts.isFunctionDeclaration(node) && node.name && node.body) {
@@ -607,6 +614,7 @@ export function catalogViolations(path: string, text: string) {
 
     if (filteredCalls.get(path)?.test(normalized(node))) return
     const allowed = nonListCalls.get(path)
+    let exempt: string | undefined
     if (allowed) {
       let input: Node = node
       while (
@@ -632,7 +640,9 @@ export function catalogViolations(path: string, text: string) {
         (ts.isCallExpression(access) && access.arguments.some((arg) => arg === input))
           ? access
           : undefined)
-      if (consumer && allowed.test(normalized(consumer))) return
+      const expression = consumer && normalized(consumer)
+      if (expression && allowed.test(expression)) exempt = expression
+      if (exempt && !singleCallSite.has(path)) return
     }
     const guard = trace(node, new Set())
     if (guard) {
@@ -642,6 +652,11 @@ export function catalogViolations(path: string, text: string) {
         guards.set(guard, used + 1)
         return
       }
+    }
+    // Spend a single-call-site exemption only after a valid guard had its chance, so the verdict does not depend on order.
+    if (exempt && !approved.has(exempt)) {
+      approved.add(exempt)
+      return
     }
     failures.push(`${lineOf(source, node)}: provider/integration/model list needs an isHiddenProvider filter`)
   })

@@ -243,6 +243,31 @@ test.each([
   expect(catalogViolations(path, `${approved}\n${added}`)).toEqual([expect.stringContaining("2:")])
 })
 
+test.each([
+  [
+    "packages/gui-plugins/src/context/catalog.ts",
+    "const providers = session.server.data.location.provider.list(ref)\nconst models = session.server.data.location.model.list(ref)",
+    "function shown() { const models = session.server.data.location.model.list(ref) }",
+  ],
+  [
+    "packages/gui-plugins/src/btw/panel.tsx",
+    "const models = props.session.server.data.location.model.list(ref)",
+    "function shown() { const models = props.session.server.data.location.model.list(ref) }",
+  ],
+])("a non-list exemption covers one call site in %s", (path, approved, repeated) => {
+  expect(catalogViolations(path, approved)).toEqual([])
+  expect(catalogViolations(path, `${approved}\n${repeated}`)).toEqual([expect.stringContaining("list needs")])
+})
+
+test.each([
+  ["packages/gui-plugins/src/context/catalog.ts", "const models = session.server.data.location.model.list(ref)"],
+  ["packages/gui-plugins/src/btw/panel.tsx", "const models = props.session.server.data.location.model.list(ref)"],
+])("a guarded call does not spend the one-call-site exemption in %s", (path, approved) => {
+  const guarded = `function visible() {\n${approved}\nreturn models.filter((model) => !isHiddenProvider(model.providerID))\n}`
+  expect(catalogViolations(path, `${guarded}\n${approved}`)).toEqual([])
+  expect(catalogViolations(path, `${approved}\n${guarded}`)).toEqual([])
+})
+
 test("a prompt usage exemption does not also cover another argument in the same call", () => {
   const path = "packages/tui/src/feature-plugins/prompt/footer.tsx"
   const models = "props.context.data.location.model.list(session.location)"
