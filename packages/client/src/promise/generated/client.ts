@@ -3291,6 +3291,7 @@ async function defect(response: Response) {
     if (!("_tag" in body) || body._tag !== "UnknownError") return undefined
     if (!("message" in body) || typeof body.message !== "string") return undefined
     if (!("ref" in body) || typeof body.ref !== "string") return undefined
+    if (Object.keys(body).length !== 3) return undefined
     return { _tag: body._tag, message: body.message, ref: body.ref }
   } catch {
     return undefined

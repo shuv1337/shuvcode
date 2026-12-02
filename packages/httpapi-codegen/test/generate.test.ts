@@ -1456,16 +1456,20 @@ describe("HttpApiCodegen.generate", () => {
       () => json(JSON.stringify({ message: "Proxy failure" })),
       () => json(JSON.stringify({ _tag: "UnknownError", message: "Storage is full" })),
       () => json(JSON.stringify({ ...defectBody, _tag: "ProxyError" })),
-      () =>
-        new Response(
+      () => json(JSON.stringify({ ...defectBody, extra: true })),
+      () => {
+        let pulls = 0
+        return new Response(
           new ReadableStream({
-            start(controller) {
-              controller.enqueue(new TextEncoder().encode('{"_tag":"UnknownError"'))
+            pull(controller) {
+              pulls++
+              if (pulls === 1) return controller.enqueue(new TextEncoder().encode('{"_tag":"UnknownError"'))
               controller.error(new Error("connection reset"))
             },
           }),
           { status: 500, headers: { "content-type": "application/json" } },
-        ),
+        )
+      },
     ]) {
       expect(await fail(response)).toEqual(unexpectedStatus(500))
     }
