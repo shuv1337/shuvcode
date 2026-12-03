@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import path from "path"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
@@ -16,10 +16,12 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionContext } from "@opencode/core/session/context"
 import { SessionExecution } from "@opencode/core/session/execution"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { Tool } from "@opencode/core/tool"
+import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { tempGlobalLayer } from "./fixture/global"
@@ -53,12 +55,36 @@ const absent = testEffect(
   ),
 )
 
+const admitOnly = makeGlobalNode({
+  service: SessionExecution.Service,
+  deps: [Database.node, Bus.node, SessionInbox.node],
+  layer: Layer.effect(
+    SessionExecution.Service,
+    Effect.gen(function* () {
+      const execution = yield* SessionExecution.Service
+      const db = (yield* Database.Service).db
+      const bus = yield* Bus.Service
+      const inbox = yield* SessionInbox.Service
+      // Durable agent() counts delivered prompts. Promote them without running a model.
+      return SessionExecution.Service.of({
+        ...execution,
+        resume: (sessionID) =>
+          SessionInbox.promote(db, bus, sessionID, "input").pipe(
+            Effect.provideService(SessionInbox.Service, inbox),
+            Effect.asVoid,
+            Effect.orDie,
+          ),
+      })
+    }).pipe(Effect.provide(SessionExecution.noopLayer)),
+  ),
+})
+
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Session.node, LocationServiceMap.node]), [
     Global.node.replace(tempGlobalLayer),
     offlineModels,
     Watcher.node.replace(Watcher.configured({ enabled: false })),
-    SessionExecution.node.replace(SessionExecution.noopLayer),
+    SessionExecution.node.replace(admitOnly),
   ]),
 )
 
@@ -296,8 +322,9 @@ describe("child sessions inherit parent agent denies", () => {
         agent: general,
         messageID: SessionMessage.ID.create(),
         call: { type: "tool-call", id: "call-output", name: CodeModeAgents.OUTPUT_TOOL, input: {} },
-      })
-      expect(output.content).toEqual([{ type: "text", text: "Result recorded and returned to the script." }])
+      }).pipe(Effect.flip)
+      expect(CodeModeAgents.isClosedWorker(child.id, child.metadata)).toBe(true)
+      expect(output.message).toContain("structured_output only works in an agent started by a Code Mode script")
     }),
   )
 
