@@ -54,6 +54,11 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         sessionID: error.sessionID,
         message: `Session is busy: ${error.sessionID}`,
       })
+    const closedSession = (error: Session.ClosedError) =>
+      new ConflictError({
+        resource: error.sessionID,
+        message: error.message,
+      })
     const pendingMutation = (effect: ReturnType<typeof session.cancelInbox>, conflict: string) =>
       effect.pipe(
         Effect.catchTag("Session.NotFoundError", missingSession),
@@ -67,7 +72,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     return handlers
       .handle(
         "session.list",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return yield* session
             .list(ctx.query)
             .pipe(
@@ -80,7 +85,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.stats",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const timezone = ctx.query.timezone ?? "UTC"
           yield* Effect.try({
             try: () => new Intl.DateTimeFormat("en-US", { timeZone: timezone }),
@@ -101,7 +106,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.create",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* session
               .create({
@@ -121,7 +126,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.import",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* transfer
               .import({
@@ -144,7 +149,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.export",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* transfer
               .export({ sessionID: ctx.params.sessionID, sanitize: ctx.query.sanitize })
@@ -157,7 +162,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.active",
-        Effect.fn(function* () {
+        Effect.fnUntraced(function* () {
           const active = yield* session.active
           return {
             data: Object.fromEntries(Array.from(active, (sessionID) => [sessionID, { type: "running" as const }])),
@@ -166,7 +171,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.get",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* session
               .get(ctx.params.sessionID)
@@ -176,7 +181,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.view",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .view({ sessionID: ctx.params.sessionID, idle: DateTime.toEpochMillis(ctx.payload.idle) })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -185,14 +190,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.remove",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session.remove(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
         }),
       )
       .handle(
         "session.environment",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .environment({ sessionID: ctx.params.sessionID, variables: ctx.payload.variables })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -201,7 +206,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.fork",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* session.fork({ sessionID: ctx.params.sessionID, before: ctx.payload.before }).pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
@@ -216,7 +221,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.switchAgent",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .switchAgent({ sessionID: ctx.params.sessionID, agent: ctx.payload.agent })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -225,7 +230,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.switchModel",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .switchModel({ sessionID: ctx.params.sessionID, model: ctx.payload.model })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -234,7 +239,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.update",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const info = yield* requireSession(ctx.params.sessionID)
           if (ctx.payload.title !== undefined) {
             if (ctx.payload.title) {
@@ -265,7 +270,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.move",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .move({
               sessionID: ctx.params.sessionID,
@@ -289,7 +294,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.prompt",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           // The payload schema preserves unknown keys so they fail here before admission.
           const unknown = Object.entries(ctx.payload)
             .filter(
@@ -327,6 +332,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.ClosedError", closedSession),
                 Effect.catchTag("Session.PromptConflictError", (error) =>
                   Effect.fail(
                     new ConflictError({
@@ -349,7 +355,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.command",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .command({
               sessionID: ctx.params.sessionID,
@@ -385,7 +391,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.skill",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .skill({
               sessionID: ctx.params.sessionID,
@@ -394,6 +400,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.ClosedError", closedSession),
               Effect.catchTag("Session.SkillNotFoundError", (error) =>
                 Effect.fail(new SkillNotFoundError({ skill: error.skill, message: `Skill not found: ${error.skill}` })),
               ),
@@ -405,7 +412,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.synthetic",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const data = yield* session
             .synthetic({
               id: ctx.payload.id,
@@ -432,11 +439,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.shell",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session
             .shell({ sessionID: ctx.params.sessionID, id: ctx.payload.id, command: ctx.payload.command })
             .pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
+              Effect.catchTag("Session.ClosedError", closedSession),
               Effect.catchTag("Session.ShellStartError", (error) =>
                 Effect.fail(new ServiceUnavailableError({ message: error.message, service: "shell" })),
               ),
@@ -446,12 +454,13 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.compact",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* session
               .compact({ sessionID: ctx.params.sessionID, id: ctx.payload.id, delivery: ctx.payload.delivery })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
+                Effect.catchTag("Session.ClosedError", closedSession),
                 Effect.catchTag("Session.CompactionConflictError", (error) =>
                   Effect.fail(
                     new ConflictError({
@@ -466,14 +475,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.wait",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session.wait(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
         }),
       )
       .handle(
         "session.revert.stage",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* Effect.log("session.revert.stage", {
             sessionID: ctx.params.sessionID,
             messageID: ctx.payload.messageID,
@@ -494,7 +503,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.revert.clear",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* Effect.log("session.revert.clear", { sessionID: ctx.params.sessionID })
           yield* session.revert
             .clear(ctx.params.sessionID)
@@ -509,7 +518,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.revert.commit",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* Effect.log("session.revert.commit", { sessionID: ctx.params.sessionID })
           yield* session.revert
             .commit(ctx.params.sessionID)
@@ -522,7 +531,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.context",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* session
               .context(ctx.params.sessionID)
@@ -535,7 +544,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.diff",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return {
             data: yield* session.diff({ sessionID: ctx.params.sessionID, ...ctx.query }).pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
@@ -552,7 +561,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.inbox.list",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           if (wantsMediaRefs(ctx.request))
             return yield* HttpServerResponse.schemaJson(SessionMediaInboxResponse)({
               data: yield* session
@@ -568,7 +577,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.inbox.cancel",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session.cancelInbox({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID }).pipe(
             Effect.catchTag("Session.NotFoundError", missingSession),
             Effect.catchTag("Session.InboxConflictError", () => Effect.void),
@@ -578,7 +587,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.inbox.update",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           return yield* pendingMutation(
             ctx.payload.delivery === "steer"
               ? session.steerInbox({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID })
@@ -589,14 +598,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.instructions.entry.list",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* requireSession(ctx.params.sessionID)
           return { data: yield* instructions.list(ctx.params.sessionID) }
         }),
       )
       .handle(
         "session.instructions.entry.put",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* requireSession(ctx.params.sessionID)
           yield* instructions.put({ sessionID: ctx.params.sessionID, key: ctx.params.key, value: ctx.payload.value })
           return HttpApiSchema.NoContent.make()
@@ -604,7 +613,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.instructions.entry.remove",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* requireSession(ctx.params.sessionID)
           yield* instructions.remove({ sessionID: ctx.params.sessionID, key: ctx.params.key })
           return HttpApiSchema.NoContent.make()
@@ -612,7 +621,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.generate",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const result = yield* session
             .generate({ sessionID: ctx.params.sessionID, prompt: ctx.payload.prompt })
             .pipe(
@@ -627,7 +636,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.log",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session.get(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return session
             .log({ sessionID: ctx.params.sessionID, after: ctx.query.after, follow: ctx.query.follow })
@@ -636,21 +645,21 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.interrupt",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* requireSession(ctx.params.sessionID)
           return { interrupted: yield* session.interrupt(ctx.params.sessionID, { resume: ctx.query.resume }) }
         }),
       )
       .handle(
         "session.background",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session.background(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
         }),
       )
       .handle(
         "session.message",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           yield* session.get(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           if (wantsMediaRefs(ctx.request)) {
             const message = yield* session.messageWithRefs(ctx.params)
@@ -671,14 +680,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.form.list",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const form = yield* Form.Service
           return { data: yield* form.list({ sessionID: ctx.params.sessionID }) }
         }),
       )
       .handle(
         "session.form.create",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const form = yield* Form.Service
           const created = yield* form
             .create({
@@ -700,7 +709,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.form.get",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const owned = yield* requireOwnedForm(ctx.params.sessionID, ctx.params.formID)
           const state = yield* owned.form
             .state(ctx.params.formID)
@@ -710,7 +719,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.form.reply",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const owned = yield* requireOwnedForm(ctx.params.sessionID, ctx.params.formID)
           yield* owned.form.reply({ id: ctx.params.formID, answer: ctx.payload.answer }).pipe(
             Effect.catchTags({
@@ -726,7 +735,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       )
       .handle(
         "session.form.cancel",
-        Effect.fn(function* (ctx) {
+        Effect.fnUntraced(function* (ctx) {
           const owned = yield* requireOwnedForm(ctx.params.sessionID, ctx.params.formID)
           yield* owned.form.cancel(ctx.params.formID, { message: ctx.query.message }).pipe(
             Effect.catchTags({

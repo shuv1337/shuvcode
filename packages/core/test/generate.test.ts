@@ -1,11 +1,11 @@
 import { describe, expect } from "bun:test"
 import {
+  AI,
   AIError,
   AuthenticationError,
   HttpContext,
   InvalidRequestError,
   LanguageModel,
-  LLMClient,
   ProviderInternalError,
   QuotaExceededError,
   RateLimitError,
@@ -256,7 +256,7 @@ testEffect(Layer.empty).effect("attributes each stateless completion without cre
       ),
     )
     const executor = RequestExecutor.layer.pipe(Layer.provide(http))
-    const native = LLMClient.layer.pipe(Layer.provide(executor))
+    const native = AI.layer.pipe(Layer.provide(executor))
     yield* Effect.gen(function* () {
       const generate = yield* Generate.Service
       for (let index = 0; index < 2; index++) {
@@ -440,7 +440,9 @@ describe("image and decision generation", () => {
     Layer.provide(Layer.mergeAll(mediaProviders, mediaModels, mediaIntegrations, npm, aisdk)),
   )
   const mediaIt = testEffect(
-    Generate.layer.pipe(Layer.provide(Layer.mergeAll(mediaResolver, client, mediaModels, executor))),
+    Generate.layer.pipe(
+      Layer.provide(Layer.mergeAll(mediaResolver, AI.layer.pipe(Layer.provide(executor)), mediaModels, executor)),
+    ),
   )
   const ref = (providerID: string, id: string, variant?: string) =>
     Ref.make({

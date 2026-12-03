@@ -5,7 +5,7 @@ import { Endpoint } from "../route/endpoint.js"
 import { Protocol } from "../route/protocol.js"
 import {
   AIError,
-  LLMEvent,
+  StreamEvent,
   Usage,
   type CacheHint,
   type FinishReason,
@@ -743,7 +743,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
   Effect.gen(function* () {
     if (event.contentBlockStart?.start?.toolUse) {
       const index = event.contentBlockStart.contentBlockIndex
-      const events: LLMEvent[] = []
+      const events: StreamEvent[] = []
       const lifecycle = Lifecycle.start(state.lifecycle)
       return [
         {
@@ -756,7 +756,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
         },
         [
           ...events,
-          LLMEvent.toolInputStart({
+          StreamEvent.toolInputStart({
             id: event.contentBlockStart.start.toolUse.toolUseId,
             name: event.contentBlockStart.start.toolUse.name,
           }),
@@ -765,7 +765,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
     }
 
     if (event.contentBlockDelta?.delta?.text) {
-      const events: LLMEvent[] = []
+      const events: StreamEvent[] = []
       return [
         {
           ...state,
@@ -783,7 +783,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
     if (event.contentBlockDelta?.delta?.reasoningContent) {
       const index = event.contentBlockDelta.contentBlockIndex
       const reasoning = event.contentBlockDelta.delta.reasoningContent
-      const events: LLMEvent[] = []
+      const events: StreamEvent[] = []
       const redactedChunk = yield* (() => {
         if (reasoning.redactedContent === undefined) return Effect.succeed(undefined)
         return Effect.fromResult(Base64.decode(reasoning.redactedContent)).pipe(
@@ -841,7 +841,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
         event.contentBlockDelta.delta.toolUse.input,
       )
       if (!result) return [state, []] as const
-      const events: LLMEvent[] = []
+      const events: StreamEvent[] = []
       const lifecycle = result.events.length ? Lifecycle.start(state.lifecycle) : state.lifecycle
       events.push(...result.events)
       return [{ ...state, lifecycle, tools: result.tools }, events] as const
@@ -850,7 +850,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
     if (event.contentBlockStop) {
       const index = event.contentBlockStop.contentBlockIndex
       const result = yield* ToolStream.finish(ADAPTER, state.tools, index)
-      const events: LLMEvent[] = []
+      const events: StreamEvent[] = []
       const resultEvents = result.events ?? []
       const lifecycle = (() => {
         if (resultEvents.length) return Lifecycle.start(state.lifecycle)
@@ -875,7 +875,7 @@ const step = (state: ParserState, event: BedrockEvent) =>
         {
           ...state,
           hasToolCalls:
-            resultEvents.some((event) => LLMEvent.is.toolCall(event) || LLMEvent.is.toolInputError(event)) ||
+            resultEvents.some((event) => event.type === "tool-call" || event.type === "tool-input-error") ||
             state.hasToolCalls,
           lifecycle,
           tools: result.tools,
@@ -941,10 +941,10 @@ const step = (state: ParserState, event: BedrockEvent) =>
 
 const framing = BedrockEventStream.framing(ADAPTER)
 
-const onHalt = (state: ParserState): ReadonlyArray<LLMEvent> => {
+const onHalt = (state: ParserState): ReadonlyArray<StreamEvent> => {
   if (!state.finish) return []
   const reason = state.finish.reason === "stop" && state.hasToolCalls ? "tool-calls" : state.finish.reason
-  const events: LLMEvent[] = []
+  const events: StreamEvent[] = []
   const lifecycle = Object.entries(state.reasoningRedactedContent).reduce((current, [index, chunks]) => {
     const signature = state.reasoningSignatures[Number(index)]
     return Lifecycle.reasoningEnd(

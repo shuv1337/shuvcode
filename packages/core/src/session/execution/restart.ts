@@ -5,12 +5,16 @@ import { isReadonlyArrayNonEmpty } from "effect/Array"
 import { eq } from "drizzle-orm"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { ID } from "@opencode/schema/shell"
+import { Agent } from "../../agent.js"
 import { BlobStore } from "../../blob-store.js"
 import { Bus } from "../../bus.js"
 import { Database } from "../../database/database.js"
+import { Environments } from "../../environment/environments.js"
 import { Environment } from "../../environment/index.js"
+import { FileAccess } from "../../file-access.js"
 import { Instance } from "../../instance/service.js"
 import { Job } from "../../job.js"
+import { Permission } from "../../permission.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeJob } from "../../codemode/job.js"
 import { Session } from "../../session.js"
@@ -238,31 +242,60 @@ export const layer = (options?: Options) =>
       ) {
         if (background.status !== "running") return yield* recoverToolJob(background, recovery)
         const session = yield* store.get(recovery.sessionID)
-        const services = session
-          ? yield* Effect.all([
-              Effect.serviceOption(VideoGeneration.Service),
-              Effect.serviceOption(BlobStore.Service),
-              Effect.serviceOption(Environment.Service),
-            ]).pipe(
-              Effect.map((found) => Option.all(found)),
-              instances.provide(session),
-              Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(Option.none())),
-            )
-          : Option.none()
-        if (Option.isNone(services)) return yield* recoverToolJob(background, recovery)
-        const [videos, blobs, environment] = services.value
-        yield* VideoGenerateTool.track({
+        if (!session) return yield* recoverToolJob(background, recovery)
+        const optional = <I, S>(service: Context.Service<I, S>) =>
+          Effect.map(Effect.serviceOption(service), Option.getOrUndefined)
+        const services = yield* Effect.all([
+          optional(VideoGeneration.Service),
+          optional(BlobStore.Service),
+          optional(Environment.Service),
+          optional(Environments.Service),
+          optional(FileAccess.Service),
+          optional(Permission.Service),
+        ]).pipe(
+          instances.provide(session),
+          Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.undefined),
+        )
+        if (!services) return yield* recoverToolJob(background, recovery)
+        const [videos, blobs, environment, environments, access, permission] = services
+        if (!videos || !blobs || !environment) return yield* recoverToolJob(background, recovery)
+        const trackBase = {
           jobs,
           sessions: notices,
           videos,
           blobs,
-          files: environment.files,
           scope,
           notificationID: background.notificationID,
           sessionID: recovery.sessionID,
           videoID: recovery.videoID,
           path: recovery.path,
+        }
+        if (!recovery.target) return yield* VideoGenerateTool.track({ ...trackBase, files: environment.files })
+        if (!environments || !access || !permission) return yield* recoverToolJob(background, recovery)
+        const target = recovery.target
+        const environmentOf = (id: Environment.ID) =>
+          id === environment.id ? Effect.succeed(environment) : environments.get(id)
+        const targetEnvironment = yield* environmentOf(target.base.environment.id)
+        const cwd = target.cwd
+          ? { absolute: target.cwd.absolute, environment: yield* environmentOf(target.cwd.environment.id) }
+          : undefined
+        const resume = VideoGenerateTool.track({
+          ...trackBase,
+          files: targetEnvironment.files,
+          authorization: {
+            access,
+            permission,
+            context: {
+              sessionID: recovery.sessionID,
+              agent: target.agent ?? session.agent ?? Agent.defaultID,
+              messageID: target.messageID,
+              id: target.callID,
+            },
+            base: target.base,
+            authorizedExternal: new Set(target.authorizedExternal),
+          },
         })
+        yield* cwd ? Effect.provideService(resume, Environment.CurrentWorkingDirectory, cwd) : resume
       })
 
       // The Shell of a session's Location, booted so it takes back the commands the daemon still runs for it.
@@ -302,6 +335,19 @@ export const layer = (options?: Options) =>
         })
       })
 
+      const foregroundShellCalls = (sessionID: SessionSchema.ID) =>
+        Effect.map(SessionHistory.incompleteAssistants(db, sessionID), (messages) =>
+          messages.flatMap((message) =>
+            message.type === "assistant"
+              ? message.content.flatMap((part) =>
+                  part.type === "tool" && part.name === ShellTool.name && part.state.status === "running"
+                    ? [{ call: { sessionID, assistantMessageID: message.id, callID: part.id }, part }]
+                    : [],
+                )
+              : [],
+          ),
+        )
+
       // A server that stopped (shut down or killed) during a foreground shell call leaves the call unsettled, its
       // command still running in the daemon. Settle the call as moved to the background and watch the command.
       const settleBackgroundedCalls = Effect.fnUntraced(function* (
@@ -309,36 +355,24 @@ export const layer = (options?: Options) =>
         notices: Notices,
         reattached: ReadonlySet<string>,
       ) {
-        const calls = (yield* SessionHistory.incompleteAssistants(db, sessionID)).flatMap((message) =>
-          message.type === "assistant"
-            ? message.content.flatMap((part) =>
-                part.type === "tool" && part.name === ShellTool.name && part.state.status === "running"
-                  ? [{ assistantMessageID: message.id, part }]
-                  : [],
-              )
-            : [],
-        )
+        const calls = yield* foregroundShellCalls(sessionID)
         if (calls.length === 0) return
         const shell = yield* shellOf(sessionID)
         if (!shell) return
         yield* Effect.forEach(
           calls,
-          Effect.fnUntraced(function* (call) {
-            const info = yield* shell.byToolCall({
-              sessionID,
-              assistantMessageID: call.assistantMessageID,
-              callID: call.part.id,
-            })
+          Effect.fnUntraced(function* (entry) {
+            const info = yield* shell.byToolCall(entry.call)
             if (!info) return
             const result = ShellTool.backgroundToolResult(info)
             if (!isReadonlyArrayNonEmpty(result.content)) return
             yield* bus.publish(SessionEvent.Tool.Success, {
               sessionID,
-              assistantMessageID: call.assistantMessageID,
-              id: call.part.id,
+              assistantMessageID: entry.call.assistantMessageID,
+              id: entry.call.callID,
               content: result.content,
               metadata: result.metadata,
-              executed: call.part.executed === true,
+              executed: entry.part.executed === true,
             })
             // Backgrounded but stopped before the call was settled: its job row was already reattached (and, for a
             // command that already finished, may even be done).
@@ -443,6 +477,15 @@ export const layer = (options?: Options) =>
         if (abandoned) {
           if (abandoned.has(sessionID) || (yield* execution.isActive(sessionID))) return false
           abandoned.add(sessionID)
+          // Stop daemon commands before settling the calls used to find them, including prepared descendants.
+          const calls = yield* foregroundShellCalls(sessionID).pipe(Effect.orElseSucceed(() => []))
+          const shell = calls.length > 0 ? yield* shellOf(sessionID) : undefined
+          if (shell) {
+            for (const entry of calls) {
+              const info = yield* shell.byToolCall(entry.call)
+              if (info) yield* shell.stop(info.id, "killed").pipe(Effect.ignore)
+            }
+          }
         }
         const calls = (yield* store.context(sessionID).pipe(Effect.orDie)).flatMap((message) =>
           message.type === "assistant"
@@ -624,7 +667,98 @@ export const layer = (options?: Options) =>
       return Service.of({
         resumeSuspendedSessions: Effect.gen(function* () {
           const active = yield* execution.active
-          const pending = yield* jobs.pendingBackground
+          const allPending = yield* jobs.pendingBackground
+          const ordinaryChildren = new Set(
+            allPending.flatMap(({ recovery }) => (recovery.kind === "subagent" ? [recovery.childSessionID] : [])),
+          )
+          const marked = yield* db
+            .selectDistinct({ sessionID: SessionInboxTable.session_id })
+            .from(SessionInboxTable)
+            .where(eq(SessionInboxTable.wake_on_restart, true))
+            .all()
+            .pipe(Effect.orDie)
+          // Dead Code Mode workers (closed or orphaned unclosed workers with no surviving script) and their
+          // descendants: drop their jobs, stop their daemon shells, settle their calls and retire their wakes.
+          const orphanedWorkers = new Map<SessionSchema.ID, SessionSchema.Info>()
+          const deadWorkerCache = new Map<SessionSchema.ID, boolean>()
+          const isDeadWorkerTree = Effect.fnUntraced(function* (
+            sessionID: SessionSchema.ID,
+          ): Effect.fn.Return<boolean> {
+            const path: Array<SessionSchema.ID> = []
+            const seen = new Set<SessionSchema.ID>()
+            let current: SessionSchema.ID | undefined = sessionID
+            let dead = false
+            while (current !== undefined) {
+              const cached = deadWorkerCache.get(current)
+              if (cached !== undefined) {
+                dead = cached
+                break
+              }
+              if (seen.has(current)) break
+              seen.add(current)
+              path.push(current)
+              const session: SessionSchema.Info | undefined = yield* store.get(current)
+              if (!session) break
+              const marker = CodeModeAgents.sessionMarker(session.id, session.metadata)
+              if (marker !== undefined) {
+                if (marker.closed === true) {
+                  dead = true
+                  break
+                }
+                // An ordinary subagent job may reuse a legacy worker and still owe its parent a report after settling.
+                if (
+                  !active.has(session.id) &&
+                  !ordinaryChildren.has(session.id) &&
+                  !CodeModeAgents.isOpenWorker(session.id)
+                ) {
+                  orphanedWorkers.set(session.id, session)
+                  dead = true
+                  break
+                }
+              }
+              current = session.parentID
+            }
+            for (const id of path) deadWorkerCache.set(id, dead)
+            return dead
+          })
+          const candidates = new Set([...(yield* store.listSuspended()), ...marked.map((row) => row.sessionID)])
+          const abandoned = new Set<SessionSchema.ID>()
+          const pending: Job.Background[] = []
+          for (const background of allPending) {
+            const recovery = background.recovery
+            const owner = recovery.kind === "subagent" ? recovery.parentSessionID : recovery.sessionID
+            const dead =
+              (yield* isDeadWorkerTree(owner)) ||
+              (recovery.kind === "subagent" && (yield* isDeadWorkerTree(recovery.childSessionID)))
+            if (!dead) {
+              pending.push(background)
+              continue
+            }
+            if (recovery.kind === "shell" && background.status === "running") {
+              const shell = yield* shellOf(recovery.sessionID)
+              if (shell && Schema.is(ID)(recovery.shellID)) {
+                yield* shell.stop(recovery.shellID, "killed").pipe(Effect.ignore)
+              }
+            }
+            candidates.add(owner)
+            if (recovery.kind === "subagent") candidates.add(recovery.childSessionID)
+            yield* jobs.completeBackground(background.notificationID)
+          }
+          for (const sessionID of candidates) {
+            if (active.has(sessionID) || !(yield* isDeadWorkerTree(sessionID))) continue
+            yield* stopStaleChild(sessionID, abandoned)
+          }
+          for (const session of orphanedWorkers.values()) {
+            yield* sessions
+              .setMetadata({
+                sessionID: session.id,
+                metadata: {
+                  ...(session.metadata ?? {}),
+                  [CodeModeAgents.METADATA_KEY]: { childID: session.id, structured: false, closed: true },
+                },
+              })
+              .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
+          }
           const children = new Set(
             pending.flatMap((background) =>
               background.status === "running" && background.recovery.kind === "subagent"
@@ -649,54 +783,7 @@ export const layer = (options?: Options) =>
           const recoverable = Effect.fnUntraced(function* (background: Job.Background) {
             return (yield* jobs.get(background.id))?.status !== "running"
           })
-          const subagentJobs = Map.groupBy(
-            pending.flatMap((background) =>
-              background.recovery.kind === "subagent" ? [{ background, recovery: background.recovery }] : [],
-            ),
-            ({ recovery }) => recovery.parentSessionID,
-          )
-          // An agent() script cannot resume, but an ordinary subagent job can own a
-          // reused session independently of the marker from its original launch.
-          const abandoned = new Set<SessionSchema.ID>()
-          const candidates = new Set([...suspended, ...subagentJobs.keys()])
-          for (const sessionID of candidates) {
-            if (active.has(sessionID) || children.has(sessionID)) continue
-            const session = yield* store.get(sessionID)
-            if (session && CodeModeAgents.sessionMarker(session.id, session.metadata))
-              yield* stopStaleChild(sessionID, abandoned)
-          }
-          const abandonedBranch = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
-            const visited = new Set<SessionSchema.ID>()
-            let current: SessionSchema.ID | undefined = sessionID
-            while (current && !visited.has(current) && !active.has(current)) {
-              if (abandoned.has(current)) return [...visited].reverse()
-              visited.add(current)
-              current = (yield* store.get(current))?.parentID
-            }
-            return []
-          })
-          // A settled child's report may already be consumed, leaving no job row
-          // for the intermediate session. Descendant jobs still know their ancestry.
-          if (abandoned.size > 0) {
-            for (const sessionID of candidates) {
-              const branch = yield* abandonedBranch(sessionID)
-              for (const descendant of branch) yield* stopStaleChild(descendant, abandoned)
-            }
-          }
-          for (const sessionID of abandoned) {
-            suspended.delete(sessionID)
-            for (const { background } of subagentJobs.get(sessionID) ?? []) {
-              if (!(yield* recoverable(background))) continue
-              yield* jobs.completeBackground(background.notificationID)
-            }
-          }
           const state = { defer: true }
-          const marked = yield* db
-            .selectDistinct({ sessionID: SessionInboxTable.session_id })
-            .from(SessionInboxTable)
-            .where(eq(SessionInboxTable.wake_on_restart, true))
-            .all()
-            .pipe(Effect.orDie)
           const wakes = new Set(
             marked.map((row) => row.sessionID).filter((id) => !suspended.has(id) && !abandoned.has(id)),
           )

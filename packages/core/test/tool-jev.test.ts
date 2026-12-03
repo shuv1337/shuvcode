@@ -150,7 +150,7 @@ describe("JevTool", () => {
     Effect.gen(function* () {
       expect(
         yield* ask({ state: "diff", questions: { api: { type: "boolean", instructions: "Public API change?" } } }),
-      ).toEqual({ error: JevTool.NOT_CONFIGURED })
+      ).toEqual({ error: `Error: ${JevTool.NOT_CONFIGURED}\n    at <program>:1:14` })
       expect(requests).toHaveLength(0)
       expect(assertions).toHaveLength(0)
     }),
@@ -245,7 +245,7 @@ describe("JevTool", () => {
       for (const [status, message] of cases) {
         reply({ error: { message: `failed with ${status}` } }, status)
         const result = yield* ask(input, `call-${status}`)
-        expect(result.error).toStartWith(message)
+        expect(result.error).toStartWith(`Error: ${message}`)
       }
       expect(requests.map((request) => request.headers.authorization)).toEqual(cases.map(() => `Bearer ${key}`))
     }),
@@ -258,12 +258,12 @@ describe("JevTool", () => {
 
       reply("not json")
       expect(yield* ask(input, "call-invalid")).toEqual({
-        error: "System One request failed: System One returned an invalid response",
+        error: "Error: System One request failed: System One returned an invalid response\n    at <program>:1:14",
       })
 
       reply({ model: "jev-1.13.0", answers: { other: { type: "noul", noul: 0.5 } } })
       expect(yield* ask(input, "call-mismatch")).toEqual({
-        error: "System One request failed: Evaluation answers do not match the requested questions",
+        error: "Error: System One request failed: Evaluation answers do not match the requested questions\n    at <program>:1:14",
       })
     }),
   )
@@ -272,7 +272,7 @@ describe("JevTool", () => {
     Effect.gen(function* () {
       yield* connect
       const result = yield* ask({ state: "x", questions: {} })
-      expect(result.error).toStartWith("Invalid System One request:")
+      expect(result.error).toStartWith("Error: Invalid System One request:")
       expect(requests).toHaveLength(0)
     }),
   )

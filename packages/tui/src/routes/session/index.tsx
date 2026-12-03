@@ -208,8 +208,12 @@ export function Session(props: {
   const familyPermissions = createMemo(() =>
     familySessionIDs().flatMap((sessionID) => data.session.permission.list(sessionID) ?? []),
   )
-  const permissions = createMemo(() => (session()?.parentID ? [] : familyPermissions()))
-  const promptedPermissions = createMemo(() => (local.permission.mode === "autoaccept" ? [] : permissions()))
+  const promptedFamilyPermissions = createMemo(() =>
+    local.permission.mode === "autoaccept"
+      ? familyPermissions().filter((request) => request.metadata?.required === true)
+      : familyPermissions(),
+  )
+  const promptedPermissions = createMemo(() => (session()?.parentID ? [] : promptedFamilyPermissions()))
   const familyForms = createMemo(() =>
     familySessionIDs().flatMap((sessionID) => data.session.form.list(sessionID) ?? []),
   )
@@ -224,9 +228,7 @@ export function Session(props: {
     return familyForms().concat(global)
   })
   const parentWaiting = createMemo(
-    () =>
-      !!session()?.parentID &&
-      ((local.permission.mode !== "autoaccept" && familyPermissions().length > 0) || familyForms().length > 0),
+    () => !!session()?.parentID && (promptedFamilyPermissions().length > 0 || familyForms().length > 0),
   )
   const pendingUsers = createMemo(() =>
     data.session.pending.list(route.sessionID).flatMap((item) => (item.type === "user" ? [item] : [])),
@@ -285,7 +287,7 @@ export function Session(props: {
   createEffect(() => {
     if (local.permission.mode !== "autoaccept") return
     familyPermissions().forEach((request) => {
-      if (autoApproved.has(request.id)) return
+      if (request.metadata?.required === true || autoApproved.has(request.id)) return
       autoApproved.add(request.id)
       void data.session.permission
         .reply({
@@ -2997,8 +2999,9 @@ function useToolPermission(part: () => SessionMessageAssistantTool | undefined) 
   const data = useData()
   const local = useLocal()
   return createMemo(() => {
-    if (local.permission.mode === "autoaccept") return false
-    const request = data.session.permission.list(ctx.sessionID)?.[0]
+    const request = data.session.permission
+      .list(ctx.sessionID)
+      ?.find((item) => local.permission.mode !== "autoaccept" || item.metadata?.required === true)
     return request?.source?.type === "tool" && request.source.id === part()?.id
   })
 }

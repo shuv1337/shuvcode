@@ -32,7 +32,7 @@ const it = testEffect(
       Global.node.replace(tempGlobalLayer),
       offlineModels,
       Watcher.node.replace(Watcher.configured({ enabled: false })),
-      LayerNodePlatform.llmClient.replace(llm),
+      LayerNodePlatform.aiClient.replace(llm),
     ]),
   ),
 )

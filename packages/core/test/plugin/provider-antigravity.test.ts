@@ -1,9 +1,9 @@
 import { expect } from "bun:test"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { HttpClientResponse } from "effect/http"
 import { Message, ToolDefinition } from "@opencode/ai"
-import { LLM } from "@opencode/ai/effect"
-import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import { AI, LLM } from "@opencode/ai/effect"
+import { RequestExecutor } from "@opencode/ai/route"
 import { Gemini } from "@opencode/ai/protocols"
 import { Agent } from "@opencode/schema/agent"
 import { Document, Info } from "@opencode/schema/config"
@@ -20,7 +20,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Session } from "@opencode/core/session"
 import { SessionMessage } from "@opencode/core/session/message"
-import { createLLMEventPublisher } from "@opencode/core/session/runner/publish-llm-event"
+import { createStreamEventPublisher } from "@opencode/core/session/runner/publish-stream-event"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
 import {
   GoogleSolsticeOAuth,
@@ -527,7 +527,7 @@ it.effect(
       const sessions = yield* Session.Service
       const created = yield* sessions.create({ location, title: "Solstice continuation" })
       const assistantMessageID = SessionMessage.ID.create()
-      const publisher = createLLMEventPublisher(bus, {
+      const publisher = createStreamEventPublisher(bus, {
         sessionID: created.id,
         assistantMessageID,
         agent: identity.agent,
@@ -544,7 +544,7 @@ it.effect(
         tools: [tool],
         providerOptions: { thinkingConfig: { thinkingLevel: "high" } },
       })
-      yield* LLMClient.stream(step1Request, {
+      yield* AI.stream(step1Request, {
         http: (req) => {
           hops += 1
           return Effect.succeed(
@@ -559,7 +559,7 @@ it.effect(
         },
       }).pipe(
         Stream.runForEach((event) => publisher.publish(event)),
-        Effect.provide(LLMClient.layer.pipe(Layer.provide(RequestExecutor.layer))),
+        Effect.provide(AI.layerWith(RequestExecutor.layer)),
       )
       expect(hops).toBe(2)
 

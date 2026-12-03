@@ -8,14 +8,13 @@ import { toSessionError } from "@opencode/core/session/to-session-error"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import {
+  AI,
   ai,
   AIError,
   CompactionPart,
   HttpContext,
   InvalidRequestError,
   isContextOverflow,
-  LLM,
-  LLMEvent,
   Media,
   Message,
   ProviderID,
@@ -23,7 +22,7 @@ import {
   TransportError,
   UnknownProviderError,
 } from "@opencode/ai/effect"
-import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+import { RequestExecutor } from "@opencode/ai/route"
 import { compileRequest } from "@opencode/ai/testing"
 import { expect } from "bun:test"
 import { Effect, Layer, Stream } from "effect"
@@ -66,7 +65,7 @@ const usage = {
   outputTokens: { total: 1, text: 0, reasoning: 0 },
 } as const
 
-const client = LLMClient.layer.pipe(
+const client = AI.layer.pipe(
   Layer.provide(
     Layer.succeed(
       RequestExecutor.Service,
@@ -426,7 +425,7 @@ it.effect("closes the open AI SDK reasoning part when the next one starts", () =
 
     const resolved = yield* aisdk.model(model("@ai-sdk/gateway"))
     const events = Array.from(
-      yield* LLMClient.stream(ai.request({ model: resolved, prompt: "Think" })).pipe(
+      yield* AI.stream(ai.request({ model: resolved, prompt: "Think" })).pipe(
         Stream.runCollect,
         Effect.provide(client),
       ),
@@ -471,7 +470,7 @@ it.effect("normalizes repeated, reopened, and overlapping AI SDK fragment bounda
 
     const resolved = yield* aisdk.model(model("@ai-sdk/gateway"))
     const events = Array.from(
-      yield* LLMClient.stream(ai.request({ model: resolved, prompt: "Think" })).pipe(
+      yield* AI.stream(ai.request({ model: resolved, prompt: "Think" })).pipe(
         Stream.runCollect,
         Effect.provide(client),
       ),
@@ -660,7 +659,7 @@ it.effect("lowers rich tool failures as error-text plus the media attachment", (
     const value = { error: { type: "tool.execution", message: "snapshot failed" }, content: [] }
     const resolved = yield* aisdk.model(model("opaque-provider"))
     const prepared = yield* compileRequest(
-      LLM.request({
+      ai.request({
         model: resolved,
         messages: [
           Message.assistant([
@@ -760,7 +759,7 @@ it.effect("does not treat SSE comment heartbeats as model progress", () =>
         fetch: customFetch,
       }),
     )
-    const result = yield* LLMClient.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(
+    const result = yield* AI.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(
       Effect.provide(client),
       Effect.result,
       Effect.ensuring(
@@ -820,7 +819,7 @@ testEffect(Layer.empty).effect("sends AI SDK requests through the embedder's fet
       const resolved = yield* aisdk.model(
         model("@ai-sdk/openai-compatible", { apiKey: "test", baseURL: "https://example.test/v1" }),
       )
-      return yield* LLMClient.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(Effect.provide(client))
+      return yield* AI.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(Effect.provide(client))
     }).pipe(
       Effect.provide(
         AppNodeBuilder.build(AISDK.node, [LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(embedder))]),
@@ -849,7 +848,7 @@ it.effect("routes AI SDK requests and responses through HTTP hook middleware", (
       ),
     )
     const seen: string[] = []
-    const events = yield* LLMClient.stream(ai.request({ model: resolved, prompt: "Hello" }), {
+    const events = yield* AI.stream(ai.request({ model: resolved, prompt: "Hello" }), {
       http: (request, handler) =>
         Effect.gen(function* () {
           // Read the body twice the way session hooks do, to prove it is not a single-use stream.
@@ -875,7 +874,7 @@ it.effect("routes AI SDK requests and responses through HTTP hook middleware", (
     expect(seen).toEqual(["POST https://example.test/v1/chat/completions", sent[0]?.body, sent[0]?.body, "status 200"])
     expect(
       Array.from(events)
-        .filter(LLMEvent.is.textDelta)
+        .filter((event) => event.type === "text-delta")
         .map((event) => event.text),
     ).toEqual(["rewritten"])
   }),
@@ -893,7 +892,7 @@ it.effect("sends AI SDK requests directly when no HTTP hook middleware is attach
         { preconnect: fetch.preconnect },
       ),
     )
-    const events = yield* LLMClient.stream(ai.request({ model: resolved, prompt: "Hello" })).pipe(
+    const events = yield* AI.stream(ai.request({ model: resolved, prompt: "Hello" })).pipe(
       Stream.runCollect,
       Effect.provide(client),
     )
@@ -901,7 +900,7 @@ it.effect("sends AI SDK requests directly when no HTTP hook middleware is attach
     expect(typeof bodies[0]).toBe("string")
     expect(
       Array.from(events)
-        .filter(LLMEvent.is.textDelta)
+        .filter((event) => event.type === "text-delta")
         .map((event) => event.text),
     ).toEqual(["upstream"])
   }),
@@ -932,7 +931,7 @@ it.effect("fails with a retryable transport error when response headers time out
         fetch: customFetch,
       }),
     )
-    const error = yield* LLMClient.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(
+    const error = yield* AI.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(
       Effect.provide(client),
       Effect.flip,
     )
@@ -965,20 +964,20 @@ it.effect("emits malformed AI SDK tool input without executing it", () =>
 
     const resolved = yield* aisdk.model(model("test-ai-sdk"))
     const events = Array.from(
-      yield* LLMClient.stream(ai.request({ model: resolved, prompt: "Lookup" })).pipe(
+      yield* AI.stream(ai.request({ model: resolved, prompt: "Lookup" })).pipe(
         Stream.runCollect,
         Effect.provide(client),
       ),
     )
 
-    expect(events.find(LLMEvent.is.toolInputError)).toMatchObject({
+    expect(events.find((event) => event.type === "tool-input-error")).toMatchObject({
       id: "call_1",
       name: "lookup",
       raw,
     })
-    expect(events.some(LLMEvent.is.toolInputEnd)).toBeTrue()
-    expect(events.some(LLMEvent.is.toolCall)).toBeFalse()
-    expect(events.find(LLMEvent.is.finish)).toMatchObject({ reason: "tool-calls", raw: "tool_calls" })
+    expect(events.some((event) => event.type === "tool-input-end")).toBeTrue()
+    expect(events.some((event) => event.type === "tool-call")).toBeFalse()
+    expect(events.find((event) => event.type === "finish")).toMatchObject({ reason: "tool-calls", raw: "tool_calls" })
   }),
 )
 
@@ -1005,7 +1004,7 @@ it.effect("keeps malformed provider-executed AI SDK input terminal", () =>
     })
 
     const resolved = yield* aisdk.model(model("hosted-test-ai-sdk"))
-    const error = yield* LLMClient.generate(ai.request({ model: resolved, prompt: "Search" })).pipe(
+    const error = yield* AI.generate(ai.request({ model: resolved, prompt: "Search" })).pipe(
       Effect.provide(client),
       Effect.flip,
     )
@@ -1033,7 +1032,7 @@ const streamFailure = (failure: unknown, streamed = false) =>
       }
     })
     const resolved = yield* aisdk.model(model("test-ai-sdk"))
-    return yield* LLMClient.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(
+    return yield* AI.generate(ai.request({ model: resolved, prompt: "Hello" })).pipe(
       Effect.provide(client),
       Effect.flip,
     )
