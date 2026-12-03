@@ -289,6 +289,10 @@ export const BUNDLED_THEME_SWATCHES = {
     dark: { sidebar: "#191724", stage: "#262432", surface: "#312f3d", primary: "#ebbcba", accent: "#9ccfd8" },
     light: { sidebar: "#ebe4db", stage: "#faf4ed", surface: "#e3dcd3", primary: "#b4637a", accent: "#286983" },
   },
+  "s2-dark": {
+    dark: { sidebar: "#0c1119", stage: "#161d28", surface: "#1b232f", primary: "#60a5fa", accent: "#fda4af" },
+    light: { sidebar: "#e7eaf1", stage: "#f7faff", surface: "#dfe2e9", primary: "#2563eb", accent: "#e11d48" },
+  },
   sakura: {
     dark: { sidebar: "#24141f", stage: "#32212c", surface: "#3d2b37", primary: "#f26cb2", accent: "#d58cff" },
     light: { sidebar: "#f0d7e1", stage: "#fde8f0", surface: "#e9cfd9", primary: "#c22575", accent: "#8f2d8c" },

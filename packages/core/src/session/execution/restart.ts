@@ -335,6 +335,19 @@ export const layer = (options?: Options) =>
         })
       })
 
+      const foregroundShellCalls = (sessionID: SessionSchema.ID) =>
+        Effect.map(SessionHistory.incompleteAssistants(db, sessionID), (messages) =>
+          messages.flatMap((message) =>
+            message.type === "assistant"
+              ? message.content.flatMap((part) =>
+                  part.type === "tool" && part.name === ShellTool.name && part.state.status === "running"
+                    ? [{ call: { sessionID, assistantMessageID: message.id, callID: part.id }, part }]
+                    : [],
+                )
+              : [],
+          ),
+        )
+
       // A server that stopped (shut down or killed) during a foreground shell call leaves the call unsettled, its
       // command still running in the daemon. Settle the call as moved to the background and watch the command.
       const settleBackgroundedCalls = Effect.fnUntraced(function* (
@@ -342,36 +355,24 @@ export const layer = (options?: Options) =>
         notices: Notices,
         reattached: ReadonlySet<string>,
       ) {
-        const calls = (yield* SessionHistory.incompleteAssistants(db, sessionID)).flatMap((message) =>
-          message.type === "assistant"
-            ? message.content.flatMap((part) =>
-                part.type === "tool" && part.name === ShellTool.name && part.state.status === "running"
-                  ? [{ assistantMessageID: message.id, part }]
-                  : [],
-              )
-            : [],
-        )
+        const calls = yield* foregroundShellCalls(sessionID)
         if (calls.length === 0) return
         const shell = yield* shellOf(sessionID)
         if (!shell) return
         yield* Effect.forEach(
           calls,
-          Effect.fnUntraced(function* (call) {
-            const info = yield* shell.byToolCall({
-              sessionID,
-              assistantMessageID: call.assistantMessageID,
-              callID: call.part.id,
-            })
+          Effect.fnUntraced(function* (entry) {
+            const info = yield* shell.byToolCall(entry.call)
             if (!info) return
             const result = ShellTool.backgroundToolResult(info)
             if (!isReadonlyArrayNonEmpty(result.content)) return
             yield* bus.publish(SessionEvent.Tool.Success, {
               sessionID,
-              assistantMessageID: call.assistantMessageID,
-              id: call.part.id,
+              assistantMessageID: entry.call.assistantMessageID,
+              id: entry.call.callID,
               content: result.content,
               metadata: result.metadata,
-              executed: call.part.executed === true,
+              executed: entry.part.executed === true,
             })
             // Backgrounded but stopped before the call was settled: its job row was already reattached (and, for a
             // command that already finished, may even be done).
@@ -476,6 +477,15 @@ export const layer = (options?: Options) =>
         if (abandoned) {
           if (abandoned.has(sessionID) || (yield* execution.isActive(sessionID))) return false
           abandoned.add(sessionID)
+          // Stop daemon commands before settling the calls used to find them, including prepared descendants.
+          const calls = yield* foregroundShellCalls(sessionID).pipe(Effect.orElseSucceed(() => []))
+          const shell = calls.length > 0 ? yield* shellOf(sessionID) : undefined
+          if (shell) {
+            for (const entry of calls) {
+              const info = yield* shell.byToolCall(entry.call)
+              if (info) yield* shell.stop(info.id, "killed").pipe(Effect.ignore)
+            }
+          }
         }
         const calls = (yield* store.context(sessionID).pipe(Effect.orDie)).flatMap((message) =>
           message.type === "assistant"
@@ -659,9 +669,7 @@ export const layer = (options?: Options) =>
           const active = yield* execution.active
           const allPending = yield* jobs.pendingBackground
           const ordinaryChildren = new Set(
-            allPending.flatMap(({ status, recovery }) =>
-              status === "running" && recovery.kind === "subagent" ? [recovery.childSessionID] : [],
-            ),
+            allPending.flatMap(({ recovery }) => (recovery.kind === "subagent" ? [recovery.childSessionID] : [])),
           )
           const marked = yield* db
             .selectDistinct({ sessionID: SessionInboxTable.session_id })
@@ -697,7 +705,7 @@ export const layer = (options?: Options) =>
                   dead = true
                   break
                 }
-                // A legacy marker can remain on a session that an ordinary subagent job now owns.
+                // An ordinary subagent job may reuse a legacy worker and still owe its parent a report after settling.
                 if (
                   !active.has(session.id) &&
                   !ordinaryChildren.has(session.id) &&
@@ -738,32 +746,6 @@ export const layer = (options?: Options) =>
           }
           for (const sessionID of candidates) {
             if (active.has(sessionID) || !(yield* isDeadWorkerTree(sessionID))) continue
-            const calls = (yield* SessionHistory.incompleteAssistants(db, sessionID).pipe(
-              Effect.orElseSucceed(() => []),
-            )).flatMap((message) =>
-              message.type === "assistant"
-                ? message.content.flatMap((part) =>
-                    part.type === "tool" && part.name === ShellTool.name && part.state.status === "running"
-                      ? [{ assistantMessageID: message.id, part }]
-                      : [],
-                  )
-                : [],
-            )
-            const shell = calls.length > 0 ? yield* shellOf(sessionID) : undefined
-            if (shell) {
-              yield* Effect.forEach(
-                calls,
-                (call) =>
-                  shell
-                    .byToolCall({ sessionID, assistantMessageID: call.assistantMessageID, callID: call.part.id })
-                    .pipe(
-                      Effect.flatMap((info) =>
-                        info ? shell.stop(info.id, "killed").pipe(Effect.ignore) : Effect.void,
-                      ),
-                    ),
-                { discard: true },
-              )
-            }
             yield* stopStaleChild(sessionID, abandoned)
           }
           for (const session of orphanedWorkers.values()) {

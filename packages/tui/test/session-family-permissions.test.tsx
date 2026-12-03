@@ -11,6 +11,7 @@ test.each([
   { kind: "auto", owner: "ses_sibling", width: 100 },
   { kind: "permission", owner: "ses_parent", width: 100 },
   { kind: "permission", owner: "ses_parent", width: 50 },
+  { kind: "required", owner: "ses_child", width: 100 },
   { kind: "form", owner: "ses_parent", width: 100 },
   { kind: "form", owner: "ses_parent", width: 50 },
 ])("family blockers while viewing a child: %j", async (input) => {
@@ -92,7 +93,13 @@ test.each([
         id: "evt_permission",
         created: 1,
         type: "permission.asked",
-        data: { id: "per_family", sessionID: input.owner, action: "bash", resources: ["bun test"] },
+        data: {
+          id: "per_family",
+          sessionID: input.owner,
+          action: "bash",
+          resources: ["bun test"],
+          ...(input.kind === "required" ? { metadata: { required: true } } : {}),
+        },
       })
     }
     ask()
@@ -112,7 +119,7 @@ test.each([
             id: "evt_cancelled",
             created: 2,
             type: "permission.cancelled",
-            data: { sessionID: parent.id, requestID: "per_family" },
+            data: { sessionID: input.owner, requestID: "per_family" },
           },
     )
     await setup.waitForFrame((frame) => !frame.includes("Parent is waiting for you"))

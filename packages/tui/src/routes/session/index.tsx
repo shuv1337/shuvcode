@@ -208,12 +208,12 @@ export function Session(props: {
   const familyPermissions = createMemo(() =>
     familySessionIDs().flatMap((sessionID) => data.session.permission.list(sessionID) ?? []),
   )
-  const permissions = createMemo(() => (session()?.parentID ? [] : familyPermissions()))
-  const promptedPermissions = createMemo(() =>
+  const promptedFamilyPermissions = createMemo(() =>
     local.permission.mode === "autoaccept"
-      ? permissions().filter((request) => request.metadata?.required === true)
-      : permissions(),
+      ? familyPermissions().filter((request) => request.metadata?.required === true)
+      : familyPermissions(),
   )
+  const promptedPermissions = createMemo(() => (session()?.parentID ? [] : promptedFamilyPermissions()))
   const familyForms = createMemo(() =>
     familySessionIDs().flatMap((sessionID) => data.session.form.list(sessionID) ?? []),
   )
@@ -228,9 +228,7 @@ export function Session(props: {
     return familyForms().concat(global)
   })
   const parentWaiting = createMemo(
-    () =>
-      !!session()?.parentID &&
-      ((local.permission.mode !== "autoaccept" && familyPermissions().length > 0) || familyForms().length > 0),
+    () => !!session()?.parentID && (promptedFamilyPermissions().length > 0 || familyForms().length > 0),
   )
   const pendingUsers = createMemo(() =>
     data.session.pending.list(route.sessionID).flatMap((item) => (item.type === "user" ? [item] : [])),
