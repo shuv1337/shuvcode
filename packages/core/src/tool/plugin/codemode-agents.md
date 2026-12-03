@@ -21,7 +21,7 @@ Options (anything else is an error):
 
 - `schema`: return a value checked against this schema instead of text. See Schemas.
 - `agent`: the subagent type, default `"general"`. Use `"explore"` for read-only research.
-- `model`: `"providerID/modelID"`, or `"providerID/modelID#variant"` to pick a variant (for example `#low` for fast mechanical workers). Look ids and variants up with `tools.opencode.models`. Omit it to use the agent's or the session's model.
+- `model`: `"providerID/modelID"`, or `"providerID/modelID#variant"` to pick a variant (for example `#low` for fast mechanical workers). Look ids and variants up with `tools.shuvcode.models`. Omit it to use the agent's or the session's model.
 - `label`: a short title for the child session and the progress row.
 - `retries`: 0 to 3 extra attempts after a failure that is not a usage or rate limit. Default 0.
 

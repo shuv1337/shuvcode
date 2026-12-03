@@ -7,6 +7,7 @@ import { useDialog } from "@opencode/ui/context/dialog"
 import { prefersReducedMotion } from "@opencode/ui/motion"
 import { Titlebar } from "@/shell/titlebar/titlebar"
 import { usePlatform } from "@/runtime/platform/platform"
+import { PRODUCT_NAME } from "@/runtime/platform/branding"
 import { ToastRegion } from "@/shell/notifications/toast"
 import { createTipToasts } from "@/tips/model"
 import { useDeepLinks } from "@/shell/deep-links/deep-links"
@@ -93,7 +94,7 @@ function SettingsWindowShell(props: ParentProps) {
         "--shell-bottom-inset": "8px",
       }}
     >
-      <Title>{`${language.t("sidebar.settings")} · OpenCode`}</Title>
+      <Title>{`${language.t("sidebar.settings")} · ${PRODUCT_NAME}`}</Title>
       <Show when={customTitlebar()}>
         <header
           data-slot="settings-window-titlebar"
