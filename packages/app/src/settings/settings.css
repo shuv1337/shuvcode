@@ -360,6 +360,14 @@
   fill: currentColor;
 }
 
+.settings-about-letter-muted {
+  color: var(--v2-icon-icon-muted);
+}
+
+.settings-about-letter-strong {
+  color: var(--v2-icon-icon-base);
+}
+
 .settings-about-letter-shadow {
   opacity: 0.3;
 }

@@ -147,12 +147,12 @@ export function undrawable(window: {
 }
 
 const causes: Record<Exclude<Undrawable, "stalled">, string> = {
-  minimized: "The OpenCode window is minimized, so the system does not draw this tab.",
-  hidden: "OpenCode is hidden, so the system does not draw this tab.",
+  minimized: "The Shuvcode window is minimized, so the system does not draw this tab.",
+  hidden: "Shuvcode is hidden, so the system does not draw this tab.",
 }
 
 export function undrawableMessage(reason: Undrawable, deadline = CAPTURE_DEADLINE_MS) {
   if (reason === "stalled") return `No fresh frame of this tab arrived within ${deadline / 1000} seconds. No cached screenshot was returned. Check that the page has finished navigating and is responsive before retrying.`
 
-  return `${causes[reason]} A screenshot needs the window restored. Ask the user to restore the OpenCode window, then take the screenshot again; do not repeat it before then. Clicks, typing and other browser actions still work.`
+  return `${causes[reason]} A screenshot needs the window restored. Ask the user to restore the Shuvcode window, then take the screenshot again; do not repeat it before then. Clicks, typing and other browser actions still work.`
 }

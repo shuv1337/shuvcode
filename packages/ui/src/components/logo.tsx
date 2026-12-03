@@ -44,14 +44,14 @@ export const Logo = (props: { class?: string }) => {
       classList={{ [props.class ?? ""]: !!props.class }}
     >
       <g>
-        <path d="M18 30H6V18H18V30Z" fill="var(--icon-weak-base)" />
-        <path d="M18 12H6V30H18V12ZM24 36H0V6H24V36Z" fill="var(--icon-base)" />
-        <path d="M48 30H36V18H48V30Z" fill="var(--icon-weak-base)" />
-        <path d="M36 30H48V12H36V30ZM54 36H36V42H30V6H54V36Z" fill="var(--icon-base)" />
-        <path d="M84 24V30H66V24H84Z" fill="var(--icon-weak-base)" />
-        <path d="M84 24H66V30H84V36H60V6H84V24ZM66 18H78V12H66V18Z" fill="var(--icon-base)" />
-        <path d="M108 36H96V18H108V36Z" fill="var(--icon-weak-base)" />
-        <path d="M108 12H96V36H90V6H108V12ZM114 36H108V12H114V36Z" fill="var(--icon-base)" />
+        <path d="M18 30H0V24H18V30Z" fill="var(--icon-weak-base)" />
+        <path d="M24 12H6V18H24V36H0V30H18V24H0V6H24V12Z" fill="var(--icon-base)" />
+        <path d="M48 36H36V18H48V36Z" fill="var(--icon-weak-base)" />
+        <path d="M36 6H54V36H48V12H36V36H30V0H36V6Z" fill="var(--icon-base)" />
+        <path d="M78 30H66V18H78V30Z" fill="var(--icon-weak-base)" />
+        <path d="M66 6V30H78V6H84V36H60V6H66Z" fill="var(--icon-base)" />
+        <path d="M108 30H96V18H108V30Z" fill="var(--icon-weak-base)" />
+        <path d="M90 6H96V30H90V6ZM108 6H114V30H108V6ZM96 30H108V36H96V30Z" fill="var(--icon-base)" />
         <path d="M144 30H126V18H144V30Z" fill="var(--icon-weak-base)" />
         <path d="M144 12H126V30H144V36H120V6H144V12Z" fill="var(--icon-strong-base)" />
         <path d="M168 30H156V18H168V30Z" fill="var(--icon-weak-base)" />

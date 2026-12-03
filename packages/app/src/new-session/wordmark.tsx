@@ -20,27 +20,27 @@ import "./wordmark.css"
 const LETTERS = [
   {
     cx: 12,
-    weak: "M18 30H6V18H18V30Z",
+    weak: "M18 30H0V24H18V30Z",
     fill: "var(--icon-base)",
-    stem: "M18 12H6V30H18V12ZM24 36H0V6H24V36Z",
+    stem: "M24 12H6V18H24V36H0V30H18V24H0V6H24V12Z",
   },
   {
     cx: 42,
-    weak: "M48 30H36V18H48V30Z",
+    weak: "M48 36H36V18H48V36Z",
     fill: "var(--icon-base)",
-    stem: "M36 30H48V12H36V30ZM54 36H36V42H30V6H54V36Z",
+    stem: "M36 6H54V36H48V12H36V36H30V0H36V6Z",
   },
   {
     cx: 72,
-    weak: "M84 24V30H66V24H84Z",
+    weak: "M78 30H66V18H78V30Z",
     fill: "var(--icon-base)",
-    stem: "M84 24H66V30H84V36H60V6H84V24ZM66 18H78V12H66V18Z",
+    stem: "M66 6V30H78V6H84V36H60V6H66Z",
   },
   {
     cx: 102,
-    weak: "M108 36H96V18H108V36Z",
+    weak: "M108 30H96V18H108V30Z",
     fill: "var(--icon-base)",
-    stem: "M108 12H96V36H90V6H108V12ZM114 36H108V12H114V36Z",
+    stem: "M90 6H96V30H90V6ZM108 6H114V30H108V6ZM96 30H108V36H96V30Z",
   },
   {
     cx: 132,
@@ -811,8 +811,8 @@ function mountLodger(
     { at: 1.14, run: () => blinkOnce() },
   ]
 
-  // Reverse sequence: the lodger hops into the "e" hole, grabs the corner pin, and reels all 800 pins
-  // from left ("o") back into the "e" before tucking itself back inside.
+  // Reverse sequence: the lodger hops into the "e" hole, grabs the corner pin, and reels all pins
+  // from left ("s") back into the "e" before tucking itself back inside.
   const pack = (t: number, cue: number) => {
     const reached = runCues(packCues, cue, t)
 
