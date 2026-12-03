@@ -4,6 +4,7 @@ import { app } from "electron"
 import type { Endpoint } from "@opencode/client/service"
 import { CHANNEL } from "../constants"
 import { CLI_VERSION_RESOURCE } from "../identity"
+import { serviceVersion } from "./cli-version"
 
 // The main thread idles between showing the first window and evaluating the main bundle, waiting
 // for the renderer's asset requests. That slot is long enough to find out whether a compatible
@@ -14,7 +15,8 @@ let probe: Promise<Endpoint | undefined> | undefined
 
 export function startSidecarProbe() {
   if (!app.isPackaged) return
-  const version = CHANNEL === "beta" ? undefined : bundledVersion()
+  const bundled = bundledVersion()
+  const version = serviceVersion({ channel: CHANNEL, isolated: false, mode: "initial", version: bundled })
 
   if (version === "") return
   probe = import("@opencode/client/service").then(({ Service }) => Service.discover({ version })).catch(() => undefined)

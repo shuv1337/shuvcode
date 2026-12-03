@@ -47,7 +47,7 @@ export const layer = Layer.effect(
     })
 
     // The service outlives the app unless the user turned that off. A relaunch or an update handoff keeps it either
-    // way: the next app adopts it, or replaces it when its version differs.
+    // way: the next app adopts it, or replaces it if it does not meet the version requirement.
     const remove = yield* shutdown.add({
       stop: Effect.suspend(() =>
         endsApp(lifecycle.state()) && !getKeepServiceRunning()
@@ -180,7 +180,7 @@ const adopt = Effect.fn("BackgroundService.adopt")(function* (
   )
 
   yield* Effect.logInfo("v2 CLI background service ready", {
-    version: setup.version,
+    version: setup.version === undefined ? undefined : setup.cli.version,
     runningVersion,
     probed,
     ...endpoint(url.origin),
