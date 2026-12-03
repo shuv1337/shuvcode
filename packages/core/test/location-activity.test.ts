@@ -27,9 +27,9 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { ToolActivity } from "@opencode/core/tool-activity"
 import { Tool } from "@opencode/core/tool"
 import { execute } from "@opencode/core/tool/runtime"
-import { createLLMEventPublisher } from "@opencode/core/session/runner/publish-llm-event"
+import { createStreamEventPublisher } from "@opencode/core/session/runner/publish-stream-event"
 import { Workspace } from "@opencode/core/workspace"
-import { LLMEvent } from "@opencode/ai"
+import { StreamEvent } from "@opencode/ai"
 import { Agent } from "@opencode/schema/agent"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -472,7 +472,7 @@ const toolLocations = Layer.effect(
                         return SessionRunner.DrainResult.Complete()
                       }
                       if (gate.mode === "hosted") {
-                        const publisher = createLLMEventPublisher({ publish: () => Effect.void } as never, {
+                        const publisher = createStreamEventPublisher({ publish: () => Effect.void } as never, {
                           sessionID,
                           assistantMessageID: SessionMessage.ID.make("msg_hosted"),
                           agent: Agent.ID.make("build"),
@@ -481,7 +481,7 @@ const toolLocations = Layer.effect(
                           started: 0,
                         })
                         yield* publisher.publish(
-                          LLMEvent.toolCall({
+                          StreamEvent.toolCall({
                             id: "call_hosted",
                             name: "web_search",
                             input: {},
@@ -495,7 +495,7 @@ const toolLocations = Layer.effect(
                           yield* publisher.failUnsettledTools({ type: "aborted", message: "stream ended" })
                         } else {
                           yield* publisher.publish(
-                            LLMEvent.toolResult({
+                            StreamEvent.toolResult({
                               id: "call_hosted",
                               name: "web_search",
                               providerExecuted: true,

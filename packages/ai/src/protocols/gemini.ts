@@ -13,7 +13,7 @@ import {
 import {
   AIError,
   InvalidProviderOutputError,
-  LLMEvent,
+  StreamEvent,
   Usage,
   type FinishReason,
   type LLMRequest,
@@ -570,7 +570,7 @@ const mapFinishReason = (finishReason: string | undefined, hasToolCalls: boolean
   return "unknown"
 }
 
-const finish = (state: ParserState): ReadonlyArray<LLMEvent> => {
+const finish = (state: ParserState): ReadonlyArray<StreamEvent> => {
   // `?? undefined` normalizes an explicit `null` blockReason back to absent so
   // the "nothing to finish" check below keeps its meaning.
   const promptBlockReason =
@@ -578,7 +578,7 @@ const finish = (state: ParserState): ReadonlyArray<LLMEvent> => {
   const finishReason = state.finishReason ?? promptBlockReason
   if (finishReason === undefined && state.usage === undefined && state.continuedUsage === undefined) return []
 
-  const events: LLMEvent[] = []
+  const events: StreamEvent[] = []
   let lifecycle = state.lifecycle
   if (state.reasoningId !== undefined)
     lifecycle = Lifecycle.reasoningEnd(
@@ -655,7 +655,7 @@ const step = (state: ParserState, event: GeminiEvent | NextRequest) => {
     )
   if (!candidate?.content) return Effect.succeed([nextState, []] as const)
 
-  const events: LLMEvent[] = []
+  const events: StreamEvent[] = []
   let hasToolCalls = nextState.hasToolCalls
   let lifecycle = nextState.lifecycle
   let reasoningSignature = nextState.reasoningSignature
@@ -704,7 +704,7 @@ const step = (state: ParserState, event: GeminiEvent | NextRequest) => {
     if ("inlineData" in part) {
       lifecycle = Lifecycle.start(lifecycle)
       events.push(
-        LLMEvent.media({
+        StreamEvent.media({
           media: Media.base64(part.inlineData.data, part.inlineData.mimeType),
           providerMetadata: signed(signature),
         }),
@@ -745,7 +745,7 @@ const step = (state: ParserState, event: GeminiEvent | NextRequest) => {
       endText()
       lifecycle = Lifecycle.start(lifecycle)
       events.push(
-        LLMEvent.toolCall({
+        StreamEvent.toolCall({
           id,
           name: part.functionCall.name,
           input,

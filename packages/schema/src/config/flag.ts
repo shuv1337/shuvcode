@@ -50,4 +50,4 @@ export const optInOnly: ReadonlySet<Key> = new Set(["todo"])
 export const defaultOn: ReadonlySet<Key> = new Set(["mcp_skills"])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
-export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])
+export const localOnly: ReadonlySet<Key> = new Set(["opencode_api", "google_ai_plan"])

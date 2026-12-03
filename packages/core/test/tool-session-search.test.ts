@@ -78,9 +78,9 @@ describe("SessionSearchTools", () => {
       const searchTool = listed.find((def) => def.name === "search")
       const readTool = listed.find((def) => def.name === "read")
       expect(searchTool?.options?.namespace).toBe("shuvcode.session")
-      expect(searchTool?.options?.codemode).toBe(true)
+      expect(searchTool?.options?.codemode).toEqual({ idempotent: true })
       expect(readTool?.options?.namespace).toBe("shuvcode.session")
-      expect(readTool?.options?.codemode).toBe(true)
+      expect(readTool?.options?.codemode).toEqual({ idempotent: true })
     }),
   )
 
