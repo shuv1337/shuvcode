@@ -1326,12 +1326,7 @@ export const layer = (options?: Options) =>
                 : "Execution stopped: a child tool outcome is ambiguous after restart.",
             },
           },
-          {
-            commit: (seq) =>
-              (abandoned ? SessionInbox.retireWakes(db, sessionID) : Effect.void).pipe(
-                Effect.andThen(store.release(sessionID, seq)),
-              ),
-          },
+          { commit: (seq) => store.release(sessionID, seq) },
         )
         return true
       })
@@ -1768,13 +1763,22 @@ export const layer = (options?: Options) =>
             }
             yield* jobs.completeBackground(background.notificationID)
           }
-          for (const sessionID of deadCandidates) {
-            if (active.has(sessionID) || abandoned.has(sessionID)) continue
-            const session = yield* store.get(sessionID)
-            // The resumed script still waits on this child: it already resumed as a living session, so keep its
-            // claim and in-flight work for that wait instead of cleaning it up as dead.
-            if (session && keptAgentChild(session)) continue
+          const dead = yield* Effect.filter(
+            deadCandidates,
+            Effect.fnUntraced(function* (sessionID) {
+              if (active.has(sessionID)) return false
+              const session = yield* store.get(sessionID)
+              // The resumed script still waits on this child: it already resumed as a living session, so keep its
+              // claim and in-flight work for that wait instead of cleaning it up as dead.
+              return !session || !keptAgentChild(session)
+            }),
+          )
+          // Keep all dead workers' call records available until the Code Mode sweep is done: a prepared
+          // parent's recursive cleanup can otherwise settle a descendant before we cancel its saved work.
+          for (const sessionID of dead) {
             yield* cleanupDeadWorker(sessionID, notices, interruptedCodeModeCalls)
+          }
+          for (const sessionID of dead) {
             yield* stopStaleChild(sessionID, abandoned)
           }
           for (const session of orphanedWorkers.values()) {

@@ -43,7 +43,7 @@ export const make = <const Name extends string>(input: {
             (controller) => Effect.sync(() => controller.abort()),
           )
           const fetch: StreamOptions["fetch"] = async (url, init) => {
-            const web = new Request(url, init)
+            const web = url instanceof Request ? new Request(url, init) : new Request(String(url), init)
             const exit = await Effect.runPromiseExitWith(context)(
               Effect.promise(() => fromWebRequest(web, undefined)).pipe(
                 Effect.flatMap(options.execute),

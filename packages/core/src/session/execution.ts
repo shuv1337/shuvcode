@@ -100,6 +100,8 @@ export const layer = Layer.effect(
     const holder: {
       coordinator?: SessionRunCoordinator.Coordinator<SessionSchema.ID, SessionRunner.RunError, InterruptReason>
     } = {}
+    const wake = (sessionID: SessionSchema.ID) =>
+      Effect.suspend(() => (holder.coordinator ? holder.coordinator.wake(sessionID) : Effect.void))
     const background = CodeModeJob.make(jobs, SessionSynthetic.make(store, inbox, wake), scope)
     const subagentReport = SubagentReport.make({
       store,
@@ -187,8 +189,6 @@ export const layer = Layer.effect(
           }),
         ),
     })
-    const wake = (sessionID: SessionSchema.ID) =>
-      Effect.suspend(() => (holder.coordinator ? holder.coordinator.wake(sessionID) : Effect.void))
     holder.coordinator = coordinator
 
     const stop = Effect.fnUntraced(function* (

@@ -53,7 +53,7 @@ const make = Effect.gen(function* () {
 
   return Service.of({
     start: (recovery, notificationID) =>
-      start(jobs, execution, recovery, notificationID).pipe(Effect.setContext(context)),
+      start(jobs, execution, recovery, { notificationID }).pipe(Effect.setContext(context)),
   })
 })
 

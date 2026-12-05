@@ -33,11 +33,6 @@ export type { AwaitOptions as GenerationAwaitOptions, Poll } from "./generation.
 export { ToolFailure, tool } from "./tool.js"
 export type { ToolExecute } from "./tool.js"
 export { ToolRuntime } from "./tool-runtime.js"
-export type { DispatchResult as ToolDispatchResult, ToolSettlement } from "./tool-runtime.js"
+export type { ToolSettlement } from "./tool-runtime.js"
 export type { HttpHandler, HttpMiddleware } from "./route/executor-service.js"
 export * from "./public.js"
-export * as LLM from "./llm.js"
-export type {
-  Definition as ProviderPackageDefinition,
-  Settings as ProviderPackageSettings,
-} from "./provider-package.js"
