@@ -172,7 +172,6 @@ function promptMetadataLayout(input: {
   const candidates: Layout[] = [
     { agent, auto: input.auto, model: input.model, provider, ...selection },
     { agent, model: input.model, provider, ...selection },
-    { agent, model: input.model, provider: provider.split(" / ").at(-1) ?? provider, ...selection },
     { agent, model: input.model, ...selection },
   ]
   const fit = candidates.find((candidate) => stringWidth(text(candidate)) <= input.width)

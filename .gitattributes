@@ -28,3 +28,5 @@ packages/core/src/plugin/skill/opencode/** text eol=lf
 packages/httpapi-codegen/test/generated/*.ts text eol=lf
 # The site tests compare source text and humans.txt byte for byte, so Windows checkouts keep LF.
 services/site/** text=auto eol=lf
+# Unified diffs prefix tab-indented vendor context with a space.
+patches/@modelcontextprotocol%2Fclient@2.4.0.patch whitespace=-space-before-tab

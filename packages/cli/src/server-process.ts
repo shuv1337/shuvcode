@@ -151,11 +151,6 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           // Bus treats a missing persist flag as false and then omits event rows.
           // Session log replay and restart recovery only see log.synced in that mode.
           events: { persist: true },
-          experimental: {
-            push: {
-              relays: process.env.OPENCODE_EXPERIMENTAL_PUSH_RELAYS?.split(","),
-            },
-          },
         },
         registrationFile === undefined
           ? undefined

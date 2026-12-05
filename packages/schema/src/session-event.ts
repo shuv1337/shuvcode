@@ -549,6 +549,20 @@ export namespace Tool {
   })
   export type SubagentPrepared = typeof SubagentPrepared.Type
 
+  /**
+   * A durable execute's data, saved as soon as its start returns. A restarted server waits on it and takes the call
+   * over as a background job.
+   */
+  export const Durable = Event.durable({
+    type: "session.tool.durable",
+    ...options,
+    schema: {
+      ...ToolBase,
+      data: Schema.Json,
+    },
+  })
+  export type Durable = typeof Durable.Type
+
   /** Live replacement metadata for a running tool. */
   export const Progress = Event.ephemeral({
     type: "session.tool.progress",
@@ -722,6 +736,7 @@ export const Definitions = Event.inventory(
   Tool.Input.Ended,
   Tool.Called,
   Tool.SubagentPrepared,
+  Tool.Durable,
   Tool.Progress,
   Tool.Success,
   Tool.Failed,

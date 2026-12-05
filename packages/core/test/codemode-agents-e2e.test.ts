@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test"
 import path from "path"
 import { AI, AIError, InvalidRequestError, LanguageModel } from "@opencode/ai/effect"
 import type { LLMRequest } from "@opencode/ai/effect"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { OpenAIChat } from "@opencode/ai/internal/protocols"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -108,7 +108,11 @@ const modelLayer = Layer.succeed(
     resolve: (_session, _available, request) =>
       Effect.succeed(
         SessionRunnerModel.resolved(
-          LanguageModel.make({ id: request.agent, provider: "test", route: OpenAIChat.route }),
+          LanguageModel.make({
+            id: request.agent,
+            provider: "test",
+            api: OpenAIChat.api.with({ baseURL: "https://api.openai.com/v1", metadataKey: "openai" }),
+          }),
           {
             capabilities: { tools: true, input: ["text"], output: ["text"] },
             cost: [],
@@ -289,6 +293,8 @@ describe("agent()", () => {
       expect(requests.filter((request) => request.model.id === "build").flatMap(toolNames)).not.toContain(
         "structured_output",
       )
+      // The registered plugin is what makes the parent get the guide.
+      expect(JSON.stringify(requests.find((request) => request.model.id === "build"))).toContain("llm() in Code Mode")
       const [session] = (yield* h.sessions.list({ parentID: h.parent.id })).data
       expect(session?.title).toBe("bug hunt")
       expect(session && CodeModeAgents.isClosedWorker(session.id, session.metadata)).toBe(true)
@@ -313,33 +319,47 @@ describe("agent()", () => {
     }),
   )
 
-  e2e.live("does not revive an abandoned agent() child on a second restart", () =>
+  e2e.live("releases durable and legacy agent() children and preserves a parked notice across restarts", () =>
     Effect.gen(function* () {
       const h = yield* harness()
-      const childID = Session.ID.create()
+      // A durable child and an older marker written before durable agent() both have nobody left to resume them.
+      const durableID = Session.ID.create()
+      const legacyID = Session.ID.create()
       yield* h.sessions.create({
-        id: childID,
+        id: durableID,
         parentID: h.parent.id,
         title: "orphan",
         agent: Agent.ID.make("reviewer"),
-        model: Model.Ref.make({ id: Model.ID.make("reviewer"), providerID: Provider.ID.make("test") }),
-        metadata: { [CodeModeAgents.METADATA_KEY]: { childID, structured: false } },
+        metadata: { [CodeModeAgents.METADATA_KEY]: { childID: durableID, structured: false, kind: "agent" } },
       })
-      yield* h.store.claim(childID)
-      const reportChild = yield* h.sessions.create({ parentID: childID })
-      const report = yield* h.recordSubagent(childID, reportChild.id, "completed")
+      yield* h.sessions.create({
+        id: legacyID,
+        parentID: h.parent.id,
+        title: "legacy orphan",
+        agent: Agent.ID.make("reviewer"),
+        metadata: { [CodeModeAgents.METADATA_KEY]: { childID: legacyID, structured: false } },
+      })
+      yield* h.store.claim(durableID)
+      yield* h.store.claim(legacyID)
+      const reportChild = yield* h.sessions.create({ parentID: legacyID })
+      const report = yield* h.recordSubagent(legacyID, reportChild.id, "completed")
       yield* SubagentCompletion.deliver(h.sessions, h.jobs, { ...report, resume: false })
-      expect(yield* h.store.listSuspended()).toContain(childID)
+      expect(yield* h.store.listSuspended()).toEqual(expect.arrayContaining([durableID, legacyID]))
 
       yield* h.restart.resumeSuspendedSessions
-      yield* h.sessions.wait(childID)
-      expect(yield* h.store.listSuspended()).not.toContain(childID)
+      yield* h.sessions.wait(legacyID)
+      expect(yield* h.store.listSuspended()).not.toContain(durableID)
+      expect(yield* h.store.listSuspended()).not.toContain(legacyID)
+      for (const id of [durableID, legacyID]) {
+        const session = yield* h.sessions.get(id)
+        expect(CodeModeAgents.isClosedWorker(id, session.metadata)).toBe(true)
+      }
       expect(yield* h.llm.requests()).toHaveLength(0)
 
       yield* h.restart.resumeSuspendedSessions
-      yield* h.sessions.wait(childID)
+      yield* h.sessions.wait(legacyID)
       expect(yield* h.llm.requests()).toHaveLength(0)
-      expect(yield* h.sessions.inbox(childID)).toMatchObject([{ id: report.notificationID, type: "synthetic" }])
+      expect(yield* h.sessions.inbox(legacyID)).toMatchObject([{ id: report.notificationID, type: "synthetic" }])
     }),
   )
 
@@ -886,6 +906,7 @@ describe("agent.start() worker handles", () => {
       const closed = yield* h.sessions.get(workerID)
       expect(CodeModeAgents.sessionMarker(workerID, closed.metadata)).toEqual({
         childID: workerID,
+        kind: "worker",
         structured: false,
         closed: true,
       })

@@ -1,8 +1,10 @@
 import fs from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { HttpServerRequest } from "effect/http"
+import { RequestSite } from "../src/request-site"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
@@ -76,6 +78,25 @@ it.live("rejects API navigations and calls from other sites while other clients 
     expect(opened.message).not.toBe(blocked)
   }),
 )
+
+test("RequestSite rejects duplicate slashes, case/percent-encoding variants, and traversal into artifact views without throwing", () => {
+  const crossSiteNav = {
+    "sec-fetch-site": "cross-site",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-dest": "document",
+  }
+  const check = (url: string, headers: Record<string, string> = crossSiteNav) =>
+    RequestSite.rejected({ url, headers } as unknown as HttpServerRequest.HttpServerRequest)
+
+  expect(check("//api/experimental/machine/file/read")).toBe(true)
+  expect(check("///api//path")).toBe(true)
+  expect(check("/API/path")).toBe(true)
+  expect(check("/%61pi/path")).toBe(true)
+  expect(check("/api;foo=1")).toBe(true)
+  expect(check("/api/fs/read/../../../api/experimental/artifacts/art_1/view/")).toBe(true)
+  expect(check("//a:b/api/info")).toBe(false)
+  expect(check("/api/experimental/artifacts/art_1/view/")).toBe(false)
+})
 
 // The router folds case, decodes percent escapes once and collapses duplicate slashes, so each of these reaches the API.
 const readPrefixes = ["/api", "/API", "/Api", "/%61pi", "/%41PI", "//api"]

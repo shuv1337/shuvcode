@@ -1,54 +1,32 @@
-import {
-  mergeTransport,
-  ProviderID,
-  type ModelID,
-  type ProviderOptions,
-  type TransportOptions,
-} from "../schema/index.js"
-import type { ProviderPackage } from "../provider-package.js"
-import { AuthOptions, type ProviderAuthOption } from "../route/auth-options.js"
 import { SystemOne } from "../protocols/system-one.js"
-import { toConfig } from "./settings.js"
+import { Provider } from "../provider.js"
+import { Auth } from "../route/auth.js"
+import type { HttpOptions, ModelID } from "../schema/index.js"
 import { typesafeEvaluation } from "./typesafe-evaluation.js"
 
-export const id = ProviderID.make("typesafe-ai")
 const baseURL = "https://api.typesafe.ai/v1"
+const auth = Auth.apiKey("TYPESAFE_API_KEY")
+export const typesafeAI = Provider.make({
+  id: "typesafe-ai",
+  baseURL,
+  auth,
+  metadataKey: "typesafe",
+  // Required for images; text-only requests are unchanged with it.
+  apis: { decision: SystemOne.api.with({ headers: { "TypeSafe-Danger-Zone-Images": "true" } }) },
+})
 
-export type Config = TransportOptions &
-  ProviderAuthOption<"optional"> & {
-    readonly baseURL?: string
-  }
+export type Settings = Provider.SettingsOf<typeof typesafeAI>
 
-export type Settings = ProviderPackage.Settings & { readonly apiKey?: string | false }
-
-export const configure = (input: Config = {}) => {
-  const route = SystemOne.route.with({
-    provider: id,
-    providerMetadataKey: "typesafe",
-    endpoint: { baseURL: input.baseURL ?? baseURL },
-    auth: AuthOptions.bearer(input, "TYPESAFE_API_KEY"),
-    // Required for images; text-only requests are unchanged with it.
-    ...mergeTransport({ http: { headers: { "TypeSafe-Danger-Zone-Images": "true" } } }, input),
+export const evaluation = (
+  modelID: string | ModelID,
+  settings?: Pick<Settings, "apiKey" | "baseURL"> & { readonly http?: HttpOptions },
+) =>
+  typesafeEvaluation({
+    id: modelID,
+    provider: "typesafe-ai",
+    auth: Auth.fromAuthentication(auth, settings?.apiKey),
+    baseURL: settings?.baseURL ?? baseURL,
+    http: settings?.http,
   })
-  const decision = (modelID: string | ModelID, providerOptions?: ProviderOptions) =>
-    route.model({ id: modelID, providerOptions })
-  const evaluation = (modelID: string | ModelID) =>
-    typesafeEvaluation({
-      id: modelID,
-      provider: id,
-      auth: AuthOptions.bearer(input, "TYPESAFE_API_KEY"),
-      baseURL: input.baseURL ?? baseURL,
-      http: input.http,
-    })
-  return { id, decision, experimental: { evaluation }, configure }
-}
-
-export const provider = configure()
-export const decision = provider.decision
-
-export const decisionModel = (modelID: string, settings?: Settings) => {
-  const input = toConfig(settings)
-  return configure(input).decision(modelID, input.providerOptions)
-}
 
 export * as TypeSafeAI from "./typesafe-ai.js"

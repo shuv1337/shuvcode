@@ -23,6 +23,7 @@ import type {
   SlotMap,
   SlotPath,
   Toast,
+  InlineMathRenderer,
 } from "@opencode/plugin/tui/context"
 import type { Placement, PlacementKind } from "./structure"
 import { infoStringToFiletype, type MarkdownCodeBlockRenderer } from "@opentui/core"
@@ -62,6 +63,11 @@ export type RegisteredSlot = {
 
 const placements = ["prepend", "append", "before", "after", "replace"] as const satisfies readonly PlacementKind[]
 
+export type RegistryKind = "routes" | "slots" | "markdown" | "inlineMath" | "autocomplete"
+
+/** The one name a plugin's inline math renderer registers under. */
+export const INLINE_MATH = "math"
+
 // The prompt owns these: "@" mentions files, agents, and references, and "/" runs commands.
 const RESERVED_PROMPT_TRIGGERS = new Set(["@", "/"])
 
@@ -79,13 +85,14 @@ export function promptTriggerError(trigger: string, taken: (trigger: string) => 
 // route/slot registration lands there, but ordering and lifecycle stay owned
 // by the provider.
 export type Registry = {
-  has(kind: "routes" | "slots" | "markdown" | "autocomplete", name: string): boolean
+  has(kind: RegistryKind, name: string): boolean
   taken(kind: "autocomplete", name: string): boolean
   set(kind: "routes", name: string, page: Page): void
   set(kind: "slots", name: string, claim: RegisteredSlot): void
   set(kind: "markdown", name: string, render: MarkdownCodeBlockRenderer): void
   set(kind: "autocomplete", name: string, provider: PromptAutocompleteProvider): void
-  remove(kind: "routes" | "slots" | "markdown" | "autocomplete", name: string): void
+  set(kind: "inlineMath", name: typeof INLINE_MATH, render: InlineMathRenderer): void
+  remove(kind: RegistryKind, name: string): void
   active(): boolean
 }
 
@@ -165,8 +172,8 @@ export function createPluginContext(input: {
     },
   }
   // Unregistering after deactivation is a no-op: deactivate already resets
-  // the registration's routes, slots, markdown, and autocomplete wholesale.
-  const registration = (kind: "routes" | "slots" | "markdown" | "autocomplete", name: string) => {
+  // every contribution in the registration.
+  const registration = (kind: RegistryKind, name: string) => {
     let registered = true
     const unregister = () => {
       if (!registered) return
@@ -208,6 +215,11 @@ export function createPluginContext(input: {
         }
         input.registry.set("markdown", name, render)
         return registration("markdown", name)
+      },
+      registerInlineMathRenderer(render) {
+        if (input.registry.has("inlineMath", INLINE_MATH)) throw new Error("Inline math renderer already registered")
+        input.registry.set("inlineMath", INLINE_MATH, render)
+        return registration("inlineMath", INLINE_MATH)
       },
     },
     keymap: {

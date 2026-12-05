@@ -249,7 +249,7 @@ describe("mini command", () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("--server string")
-    expect(result.stdout).toContain("--prompt string")
+    expect(result.stdout).toContain("--prompt, -p string")
     expect(result.stdout).toContain("--replay")
     expect(result.stdout).toContain("disable with --no-replay")
     expect(result.stdout).toContain("--replay-limit integer")
