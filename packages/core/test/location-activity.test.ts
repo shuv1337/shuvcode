@@ -398,16 +398,6 @@ type ToolGate = {
   readonly delivered: Deferred.Deferred<string>
 }
 
-const toolServices = LayerNode.compile(LayerNode.group([Tool.node, PluginHooks.node]), {
-  replacements: [
-    // Tool's flag service reads Config; this fixture supplies Location separately below.
-    Config.node.replace(Config.testLayer()),
-    Image.node.replace(Layer.mock(Image.Service, { normalize: () => Effect.die("unused") })),
-    // Tool.node gained Permission.node in v2.2.3; stub it so this fixture does not need Location.
-    Permission.node.replace(permissionLayer()),
-  ],
-})
-
 const gates = new Map<string, ToolGate>()
 
 const timeToLive = "5 seconds"
@@ -416,6 +406,16 @@ const sweepInterval = "1 second"
 const toolLocations = Layer.effect(
   LocationServiceMap.Service,
   Effect.gen(function* () {
+    const activity = yield* ToolActivity.Service
+    const toolServices = LayerNode.compile(LayerNode.group([Tool.node, PluginHooks.node]), {
+      replacements: [
+        Config.node.replace(Config.testLayer()),
+        Image.node.replace(Layer.mock(Image.Service, { normalize: () => Effect.die("unused") })),
+        Permission.node.replace(permissionLayer()),
+        // Match the real Location host: every tool registry shares the idle controller's process-wide leases.
+        ToolActivity.node.replace(Layer.succeed(ToolActivity.Service, activity)),
+      ],
+    })
     return yield* makeLocationServiceMap(
       (ref: Location.Ref) =>
         // The fixture only exercises Location, the runner, and the test gate.
@@ -578,7 +578,7 @@ const activityGraph = (beforeDecision?: Effect.Effect<void, never, ToolActivity.
         makeGlobalNode({
           service: LocationServiceMap.Service,
           layer: toolLocations,
-          deps: [],
+          deps: [ToolActivity.node],
         }),
       ),
       LocationActivity.node.replace(
