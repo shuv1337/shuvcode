@@ -44,7 +44,6 @@
     "@tsconfig/bun": "catalog:",
     "@types/bun": "catalog:",
     "@typescript/native": "catalog:",
-    "fast-check": "catalog:",
-    "immer": "11.1.4"
+    "fast-check": "catalog:"
   }
 }

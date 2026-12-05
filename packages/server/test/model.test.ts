@@ -62,15 +62,21 @@ it.live("lists configured models filtered by type", () =>
   }),
 )
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 it.live(
   "catalog routes redact model and provider secrets while Core keeps them",
   () =>
     Effect.gen(function* () {
       const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-model-redact-")))
+      const secrets = [
+        "provider-api-secret",
+        "provider-header-secret",
+        "model-api-secret",
+        "model-header-secret",
+        "model-body-secret",
+        "variant-settings-secret",
+        "variant-header-secret",
+        "variant-body-secret",
+      ]
       yield* Effect.promise(() =>
         fs.writeFile(
           path.join(tmp.path, "opencode.json"),
@@ -79,11 +85,11 @@ it.live(
             providers: {
               custom: {
                 package: "aisdk:@ai-sdk/openai-compatible",
-                settings: { apiKey: "sk-provider-secret" },
+                settings: { apiKey: "provider-api-secret" },
                 headers: { Authorization: "Bearer provider-header-secret" },
                 models: {
                   chat: {
-                    settings: { apiKey: "sk-model-secret" },
+                    settings: { apiKey: "model-api-secret" },
                     headers: { "X-Model": "model-header-secret" },
                     body: { token: "model-body-secret" },
                     variants: [
@@ -95,6 +101,7 @@ it.live(
                       },
                     ],
                   },
+                  inherit: {},
                 },
               },
             },
@@ -113,17 +120,7 @@ it.live(
       const response = yield* Effect.promise(() => server.fetch(url))
       expect(response.status).toBe(200)
       const text = yield* Effect.promise(() => response.clone().text())
-      for (const secret of [
-        "sk-provider-secret",
-        "sk-model-secret",
-        "provider-header-secret",
-        "model-header-secret",
-        "model-body-secret",
-        "variant-settings-secret",
-        "variant-header-secret",
-        "variant-body-secret",
-      ])
-        expect(text).not.toContain(secret)
+      for (const secret of secrets) expect(text).not.toContain(secret)
 
       const body = (yield* Effect.promise(() => response.json())) as {
         data: Array<{
@@ -148,13 +145,16 @@ it.live(
       expect(chat?.variants?.[0]?.headers).toEqual({ "X-Variant": "[redacted]" })
       expect(chat?.variants?.[0]?.body?.["token"]).toBe("[redacted]")
 
+      const inherit = body.data.find((model) => model.providerID === "custom" && model.id === "inherit")
+      expect(inherit?.settings?.["apiKey"]).toBe("[redacted]")
+      expect(inherit?.headers).toEqual({ Authorization: "[redacted]" })
+
       const defaultUrl = new URL("/api/model/default", "http://opencode.local")
       defaultUrl.searchParams.set("location[directory]", tmp.path)
       const defaultResponse = yield* Effect.promise(() => server.fetch(defaultUrl))
       expect(defaultResponse.status).toBe(200)
       const defaultText = yield* Effect.promise(() => defaultResponse.clone().text())
-      expect(defaultText).not.toContain("sk-provider-secret")
-      expect(defaultText).not.toContain("sk-model-secret")
+      for (const secret of secrets) expect(defaultText).not.toContain(secret)
       const defaultBody = (yield* Effect.promise(() => defaultResponse.json())) as {
         data?: { id: string; providerID: string; settings?: Record<string, unknown> }
       }
@@ -165,10 +165,18 @@ it.live(
       const ref = LocationServiceMap.canonical(Location.Ref.make({ directory: AbsolutePath.make(tmp.path) }))
       const models = yield* Model.Service.pipe(Effect.provide(locations.get(ref)))
       const core = yield* models.get(Provider.ID.make("custom"), Model.ID.make("chat"))
-      expect(core?.settings?.apiKey).toBe("sk-model-secret")
+      expect(core?.settings?.apiKey).toBe("model-api-secret")
       expect(core?.headers?.["X-Model"]).toBe("model-header-secret")
       expect(core?.body?.["token"]).toBe("model-body-secret")
       expect(core?.variants[0]?.settings?.accessKey).toBe("variant-settings-secret")
+
+      const coreInherit = yield* models.get(Provider.ID.make("custom"), Model.ID.make("inherit"))
+      expect(coreInherit?.settings?.apiKey).toBe("provider-api-secret")
+      expect(coreInherit?.headers?.["Authorization"]).toBe("Bearer provider-header-secret")
     }),
   15_000,
 )
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
