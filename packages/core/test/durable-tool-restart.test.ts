@@ -9,6 +9,7 @@ import { OpenAIChat } from "@opencode/ai/internal/protocols"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { App } from "@opencode/core/app"
+import { Bus } from "@opencode/core/bus"
 import { CodeModeAgents } from "@opencode/core/codemode/agents"
 import { CodeModeSnapshotFile } from "@opencode/core/codemode/snapshot-file"
 import { CodeModeSnapshots } from "@opencode/core/codemode/snapshots"
@@ -27,12 +28,16 @@ import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionEvent } from "@opencode/core/session/event"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
+import { SessionInbox } from "@opencode/core/session/inbox"
 import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionStore } from "@opencode/core/session/store"
 import { Shell } from "@opencode/core/shell"
 import { Snapshot } from "@opencode/core/snapshot"
 import { Tool } from "@opencode/core/tool"
+import { ToolActivity } from "@opencode/core/tool-activity"
 import { durable } from "@opencode/schema/tool"
 import { Environment } from "@opencode/core/environment/index"
 import { Flag } from "@opencode/core/flag"
@@ -109,13 +114,17 @@ const makeWorld = (fullCodemode = true) =>
         Layer.provide(
           AppNodeBuilder.build(
             LayerNode.group([
+              Bus.node,
               ServerHandoff.node,
               PersistentPty.node,
               Shell.daemonNode,
               Session.node,
+              SessionInbox.node,
               LocationServiceMap.node,
               SessionRestart.node,
+              SessionStore.node,
               Job.node,
+              ToolActivity.node,
             ]),
             [
               Global.node.replace(global),
@@ -860,6 +869,257 @@ describe("Code Mode scripts across a graceful restart", () => {
       if (registerTool) yield* tool.register(located, second)
       return { app, sessions, services: located }
     })
+
+  const agentFlags = "full_codemode,codemode_agents"
+  const agentPrompt = "Inspect the handoff"
+  const isAgentChild = (request: LLMRequest) =>
+    JSON.stringify(request.messages).includes("You are a subagent started by a Code Mode script")
+
+  const handOffAgent = Effect.fnUntraced(function* (
+    built: Effect.Success<typeof world>,
+    childTool?: ReturnType<typeof fakeSlow>,
+  ) {
+    const childStarted = yield* Deferred.make<void>()
+    let offered = false
+    yield* built.llm.serve((request) => {
+      if (isAgentChild(request))
+        return Stream.fromEffect(Deferred.succeed(childStarted, undefined)).pipe(
+          Stream.flatMap(() =>
+            childTool
+              ? Stream.fromIterable(
+                  TestLLM.toolCall("call-child-script", "execute", { code: "return await tools.fake_slow({})" }),
+                )
+              : Stream.never,
+          ),
+        )
+      if (offered || !request.tools.some((item) => item.name === "execute")) return TestLLM.text("Done", "done")
+      offered = true
+      return TestLLM.toolCall("call-parent-script", "execute", {
+        code: `return await agent(${JSON.stringify(agentPrompt)}, { agent: "general" })`,
+      })
+    })
+    const first = yield* Scope.make()
+    yield* Effect.addFinalizer(() => Scope.close(first, Exit.void))
+    const store = yield* built.snapshots(first)
+    const app = yield* built.server(first, true, undefined, undefined, agentFlags)
+    const sessions = Context.get(app, Session.Service)
+    const parent = yield* create(sessions, built.project)
+    const located = Context.get(app, LocationServiceMap.Service).get(parent.location)
+    yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(located))
+    if (childTool) yield* childTool.register(located, first)
+    yield* sessions.prompt({ sessionID: parent.id, text: "Run the agent" })
+    yield* Deferred.await(childStarted)
+    if (childTool) yield* until(() => childTool.waits.length === 1)
+    const [child] = (yield* sessions.list({ parentID: parent.id })).data
+    if (!child) return yield* Effect.die("The script did not create its agent child")
+    const parentRun = CodeModeAgents.sessionMarker(child.id, child.metadata)?.runID
+    if (!parentRun) return yield* Effect.die("The agent child has no run ID")
+    const childRun = (yield* toolParts(sessions, child.id)).find((part) => part.id === "call-child-script")
+    const childData = childRun?.state.status === "running" ? childRun.state.data : undefined
+    const childRunID = Schema.decodeUnknownOption(Schema.Struct({ runID: Schema.String }))(childData).pipe(
+      Option.map((data) => data.runID),
+    )
+    expect(yield* Context.get(app, PersistentPty.Service).handoff()).not.toBeNull()
+    for (const runID of [parentRun, ...Option.toArray(childRunID)]) {
+      yield* waitFor(() =>
+        CodeModeTool.suspend(runID).pipe(
+          Effect.provideService(CodeModeSnapshots.Service, store),
+          Effect.catchTag("SuspendError", () => Effect.succeed(false)),
+        ),
+      )
+    }
+    yield* Scope.close(first, Exit.void)
+
+    const second = yield* Scope.make()
+    yield* Effect.addFinalizer(() => Scope.close(second, Exit.void))
+    const next = yield* built.server(second, true, undefined, undefined, agentFlags)
+    const services = Context.get(next, LocationServiceMap.Service).get(parent.location)
+    yield* Plugin.Service.use((plugins) => plugins.awaitActivation).pipe(Effect.provide(services))
+    if (childTool) yield* childTool.register(services, second)
+    return { parent, child, childRunID, app: next, sessions: Context.get(next, Session.Service) }
+  })
+
+  it.live("classifies a kept child's ambiguous tool before the resumed agent script can drain it", () =>
+    Effect.gen(function* () {
+      const built = yield* world
+      const { app, parent, child, sessions } = yield* handOffAgent(built)
+      yield* built.llm.serve(() => TestLLM.text("Done", "done"))
+      const bus = Context.get(app, Bus.Service)
+      const assistantMessageID = SessionMessage.ID.create()
+      const callID = "call-ambiguous"
+      const ambiguous = "Tool outcome is ambiguous after restart: non_durable"
+      const order: string[] = []
+      const leases = Context.get(app, ToolActivity.Service)
+      const leasesAtClassification: number[] = []
+      yield* bus.project(SessionEvent.Tool.Failed, (event) => {
+        if (event.data.id !== callID) return Effect.void
+        // The resumed execute acquires its parent's tool lease before it can wait on the child.
+        return leases.count(parent.id).pipe(
+          Effect.tap((count) =>
+            Effect.sync(() => {
+              leasesAtClassification.push(count)
+              order.push(event.data.error.message)
+            }),
+          ),
+        )
+      })
+      yield* bus.project(SessionEvent.Execution.Started, (event) =>
+        Effect.sync(() => {
+          if (event.data.sessionID === child.id) order.push("drain started")
+        }),
+      )
+      yield* bus.publish(SessionEvent.Step.Started, {
+        sessionID: child.id,
+        assistantMessageID,
+        agent: Agent.ID.make("general"),
+        model: Model.Ref.parse("test/restart"),
+        started: 0,
+      })
+      yield* bus.publish(SessionEvent.Tool.Input.Started, {
+        sessionID: child.id,
+        assistantMessageID,
+        id: callID,
+        name: "non_durable",
+      })
+      yield* bus.publish(SessionEvent.Tool.Called, {
+        sessionID: child.id,
+        assistantMessageID,
+        id: callID,
+        input: {},
+        executed: false,
+      })
+
+      yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
+
+      expect(leasesAtClassification).toEqual([0])
+      expect(order[0]).toBe(ambiguous)
+      expect((yield* toolParts(sessions, child.id)).find((part) => part.id === callID)?.state).toMatchObject({
+        status: "error",
+        error: { message: ambiguous },
+      })
+    }),
+  )
+
+  it.live("recovers an ordinary subagent job below an adopted agent child", () =>
+    Effect.gen(function* () {
+      const built = yield* world
+      const { app, child, sessions } = yield* handOffAgent(built)
+      const grandchild = yield* sessions.create({ parentID: child.id })
+      const bus = Context.get(app, Bus.Service)
+      const notificationID = SessionMessage.ID.create()
+      const prompt = "Continue the ordinary grandchild"
+      const notices: SessionMessage.ID[] = []
+      yield* bus.project(SessionEvent.InboxEnqueued, (event) =>
+        Effect.sync(() => {
+          if (event.data.sessionID === child.id && event.data.item.type === "synthetic")
+            notices.push(event.data.inboxID)
+        }),
+      )
+      yield* sessions.prompt({ sessionID: grandchild.id, text: prompt, resume: false })
+      yield* SessionInbox.promote(built.db, bus, grandchild.id, "input").pipe(
+        Effect.provideService(SessionInbox.Service, Context.get(app, SessionInbox.Service)),
+      )
+      yield* Context.get(app, SessionStore.Service).claim(grandchild.id)
+      yield* built.db
+        .insert(JobTable)
+        .values({
+          notification_id: notificationID,
+          id: grandchild.id,
+          session_id: child.id,
+          child_session_id: grandchild.id,
+          kind: "subagent",
+          title: prompt,
+          status: "running",
+          recovery: {
+            kind: "subagent",
+            parentSessionID: child.id,
+            childSessionID: grandchild.id,
+            agent: "general",
+            description: prompt,
+          },
+        })
+        .run()
+        .pipe(Effect.orDie)
+      const grandchildStarted = yield* Deferred.make<void>()
+      yield* built.llm.serve((request) =>
+        request.messages.some(
+          (message) =>
+            message.role === "user" && message.content.some((part) => part.type === "text" && part.text === prompt),
+        )
+          ? Stream.fromEffect(Deferred.succeed(grandchildStarted, undefined)).pipe(
+              Stream.flatMap(() => Stream.fromIterable(TestLLM.text("grandchild done", "grandchild-done"))),
+            )
+          : Stream.never,
+      )
+
+      yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
+
+      yield* Deferred.await(grandchildStarted).pipe(Effect.timeout("5 seconds"))
+      yield* waitNoJobRow(built.db, grandchild.id)
+      expect((yield* sessions.get(grandchild.id)).outcome).toBe("succeeded")
+      expect(notices).toEqual([notificationID])
+    }),
+  )
+
+  it.live("schedules a kept child's saved execute once when its job and running part both survive", () =>
+    Effect.gen(function* () {
+      const built = yield* world
+      const gate = yield* Deferred.make<void>()
+      const tool = fakeSlow(gate)
+      const { app, child, childRunID } = yield* handOffAgent(built, tool)
+      if (Option.isNone(childRunID)) return yield* Effect.die("The child script did not save a run ID")
+      yield* insertRecoveryRow(built.db, child.id, childRunID.value)
+      yield* built.llm.serve(() => Stream.never)
+      const backgrounded: string[] = []
+      yield* Context.get(app, Bus.Service).project(SessionEvent.Tool.Success, (event) =>
+        Effect.sync(() => {
+          if (event.data.sessionID === child.id && event.data.id === "call-child-script")
+            backgrounded.push(event.data.id)
+        }),
+      )
+
+      yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
+
+      expect(backgrounded).toEqual(["call-child-script"])
+      yield* until(() => tool.waits.length >= 2)
+      expect(tool.waits).toEqual([{ token: "work-1" }, { token: "work-1" }])
+      expect(tool.starts).toEqual(["work-1"])
+      expect(tool.cancels).toEqual([])
+    }),
+  )
+
+  for (const withJob of [false, true]) {
+    it.live(
+      `discards a dead worker's execute snapshot ${withJob ? "from its job row" : "from its running part"} with Code Mode off`,
+      () =>
+        Effect.gen(function* () {
+          const built = yield* world
+          const gate = yield* Deferred.make<void>()
+          const { tool, session, calls, store } = yield* bootScript(built, gate, undefined, undefined, true)
+          const call = calls[0]!
+          expect(Option.isSome(yield* store.read(call.runID))).toBe(true)
+          if (withJob) {
+            yield* built.db
+              .delete(SessionPartTable)
+              .where(eq(SessionPartTable.call_id, call.callID))
+              .run()
+              .pipe(Effect.orDie)
+            yield* insertRecoveryRow(built.db, session.id, call.runID)
+          }
+          const { app, sessions, services } = yield* bootNext(built, session, tool, undefined, false)
+          const available = yield* Tool.Service.use((registry) => registry.list()).pipe(Effect.provide(services))
+          expect(available.map((tool) => tool.id)).not.toContain("execute")
+
+          yield* Context.get(app, SessionRestart.Service).resumeSuspendedSessions
+
+          expect(Option.isNone(yield* store.read(call.runID))).toBe(true)
+          expect(tool.cancels).toEqual([{ token: "work-1" }])
+          expect(tool.waits).toHaveLength(1)
+          expect(CodeModeAgents.isClosedWorker(session.id, (yield* sessions.get(session.id)).metadata)).toBe(true)
+          yield* waitNoJobRow(built.db, call.runID)
+        }),
+    )
+  }
 
   // The handoff ends the foreground job before its row is written, leaving only the running call and its snapshot.
   it.live("resumes a running execute call as its job and delivers its result once", () =>

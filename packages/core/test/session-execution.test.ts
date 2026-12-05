@@ -1225,7 +1225,7 @@ describe("SessionRestart background recovery", () => {
     }),
   )
 
-  it.live("cancels an orphaned worker's saved execute run and settles its call at boot", () =>
+  it.live("settles an orphaned worker's execute call and stops its shell at boot", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const store = yield* SessionStore.Service
@@ -1247,19 +1247,6 @@ describe("SessionRestart background recovery", () => {
       })
       yield* jobs.background(runID)
 
-      const cancels: string[] = []
-      const executeTool: Tool.Info & { readonly id: string } = {
-        id: "execute",
-        name: "execute",
-        description: "Records its cancel.",
-        input: Schema.Struct({}),
-        execute: Tool.durable<{}, undefined, { runID: string }>({
-          start: () => Effect.die("unused"),
-          wait: () => Effect.die("unused"),
-          cancel: (data) => Effect.sync(() => void cancels.push(data.runID)),
-        }),
-      }
-
       const daemon = yield* daemonShells()
       const command = yield* daemon.withShell("/project", (shell) =>
         shell.create({
@@ -1279,15 +1266,9 @@ describe("SessionRestart background recovery", () => {
         undefined,
         undefined,
         shell,
-        Layer.mock(Tool.Service, {
-          list: () => Effect.succeed([executeTool]),
-          transform: () => Effect.die("unused"),
-        }),
       )
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
 
-      // Boot runs the execute tool's cancel with the saved run ID, settles the part once, and stops the shell.
-      expect(cancels).toEqual([runID])
       const parts = (yield* store.context(worker)).flatMap((message) =>
         message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : [],
       )
@@ -1307,7 +1288,7 @@ describe("SessionRestart background recovery", () => {
     }),
   )
 
-  it.live("discards a saved run whose worker call settled before the restart", () =>
+  it.live("drops a dead worker's script job without reporting its settled call again", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const jobs = yield* Job.Service
@@ -1334,35 +1315,13 @@ describe("SessionRestart background recovery", () => {
       })
       yield* jobs.background(runID)
 
-      const cancels: string[] = []
-      const executeTool: Tool.Info & { readonly id: string } = {
-        id: "execute",
-        name: "execute",
-        description: "Discards its saved run.",
-        input: Schema.Struct({}),
-        execute: Tool.durable<{}, undefined, { runID: string }>({
-          start: () => Effect.die("unused"),
-          wait: () => Effect.die("unused"),
-          cancel: (data) => Effect.sync(() => void cancels.push(data.runID)),
-        }),
-      }
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const context = yield* buildExecution(
-        scope,
-        ({ sessionID }) => SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
-        undefined,
-        undefined,
-        undefined,
-        Layer.mock(Tool.Service, {
-          list: () => Effect.succeed([executeTool]),
-          transform: () => Effect.die("unused"),
-        }),
+      const context = yield* buildExecution(scope, ({ sessionID }) =>
+        SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
       )
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
 
-      // The script job names the run even though its call is no longer running, so boot still cancels it.
-      expect(cancels).toEqual([runID])
       expect(yield* SessionInbox.list(database.db, worker)).toEqual([])
       expect(yield* jobs.pendingBackground).toEqual([])
     }),

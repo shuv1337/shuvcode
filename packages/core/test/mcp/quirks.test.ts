@@ -293,7 +293,7 @@ const quirks: ReadonlyArray<{
                   _tag: "Failure",
                   failure: {
                     message:
-                      'MCP tool "echo" on server "fixture" lost its reply before it finished. It may already have run, and OpenCode did not repeat it. Check before calling it again.',
+                      'MCP tool "echo" on server "fixture" lost its reply before it finished. It may already have run, and Shuvcode did not repeat it. Check before calling it again.',
                   },
                 },
           )

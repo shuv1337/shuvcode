@@ -1134,7 +1134,10 @@ export const layer = (options?: Options) =>
         const saved = messages.flatMap((message) =>
           message.type === "assistant"
             ? message.content.flatMap((part) =>
-                part.type === "tool" && part.state.status === "running" && part.state.data !== undefined
+                part.type === "tool" &&
+                part.name !== "execute" &&
+                part.state.status === "running" &&
+                part.state.data !== undefined
                   ? [
                       {
                         assistantMessageID: message.id,
@@ -1155,6 +1158,7 @@ export const layer = (options?: Options) =>
           const key = `${sessionID}\0${call.callID}`
           if (settled.has(key)) continue
           settled.add(key)
+          yield* discardCodeModeRun(session, sessionID, call.runID, call)
           yield* settleInterruptedCodeModeCall({ sessionID, call, notices })
         }
         const shell = calls.length > 0 ? yield* shellOf(sessionID) : undefined
@@ -1471,6 +1475,7 @@ export const layer = (options?: Options) =>
           // descendants: drop their jobs, stop their daemon shells, settle their calls and retire their wakes.
           const orphanedWorkers = new Map<SessionSchema.ID, SessionSchema.Info>()
           const deadWorkerCache = new Map<SessionSchema.ID, boolean>()
+          const adoptedWorkers = new Set<SessionSchema.ID>()
           const isDeadWorkerTree = Effect.fnUntraced(function* (
             sessionID: SessionSchema.ID,
           ): Effect.fn.Return<boolean> {
@@ -1495,6 +1500,8 @@ export const layer = (options?: Options) =>
                   dead = true
                   break
                 }
+                // This worker's resumed script owns it, so its ordinary descendants are live too.
+                if (adoptedWorkers.has(session.id)) break
                 // An ordinary subagent job may reuse a legacy worker and still owe its parent a report after settling.
                 if (
                   !active.has(session.id) &&
@@ -1516,13 +1523,16 @@ export const layer = (options?: Options) =>
           // and what it could not resume is what the dead-worker sweep settles.
           const pending: Job.Background[] = []
           const deadPending: Job.Background[] = []
-          for (const background of allPending) {
+          const isDeadJob = Effect.fnUntraced(function* (background: Job.Background) {
             const recovery = background.recovery
             const owner = recovery.kind === "subagent" ? recovery.parentSessionID : recovery.sessionID
-            const dead =
+            return (
               (yield* isDeadWorkerTree(owner)) ||
               (recovery.kind === "subagent" && (yield* isDeadWorkerTree(recovery.childSessionID)))
-            if (dead) deadPending.push(background)
+            )
+          })
+          for (const background of allPending) {
+            if (yield* isDeadJob(background)) deadPending.push(background)
             else pending.push(background)
           }
           // Suspended sessions a dead worker owns: none of their calls can resume, so Code Mode recovery skips them
@@ -1548,12 +1558,17 @@ export const layer = (options?: Options) =>
           // Job.cancel persists the cancellation before interrupting the execution. A crash
           // in between leaves its claim behind. Settlement writes an error to the
           // outbox atomically with release; such an older report can coexist with a new claim.
-          for (const { status, recovery, error } of pending) {
-            if (status !== "cancelled" || recovery.kind !== "subagent" || error !== undefined) continue
-            if (!active.has(recovery.childSessionID) && !children.has(recovery.childSessionID)) {
-              yield* store.release(recovery.childSessionID)
-            }
-          }
+          const releaseCancelledChildren = (backgrounds: Iterable<Job.Background>) =>
+            Effect.forEach(
+              backgrounds,
+              Effect.fnUntraced(function* ({ status, recovery, error }: Job.Background) {
+                if (status !== "cancelled" || recovery.kind !== "subagent" || error !== undefined) return
+                if (active.has(recovery.childSessionID) || children.has(recovery.childSessionID)) return
+                yield* store.release(recovery.childSessionID)
+                return recovery.childSessionID
+              }),
+            )
+          yield* releaseCancelledChildren(pending)
           // Early notices wait for recovery's accounting, including Sessions that exhaust their budget. Dead workers
           // are left out: their calls are cleaned below, never resumed.
           const suspended = new Set(
@@ -1677,48 +1692,49 @@ export const layer = (options?: Options) =>
               const session = yield* store.get(sessionID)
               if (session) candidates.set(sessionID, session)
             }
-            for (const session of orphanedWorkers.values()) {
-              if (!suspended.has(session.id)) candidates.set(session.id, session)
-            }
+            for (const session of orphanedWorkers.values()) candidates.set(session.id, session)
             const adopted = [...candidates.values()].filter(keptAgentChild)
             if (adopted.length === 0) break
-            const adoptedIDs = new Set(adopted.map((session) => session.id))
+            const revived = new Set<SessionSchema.ID>()
             for (const session of adopted) {
-              deadSessions.delete(session.id)
-              deadMarked.delete(session.id)
-              suspended.add(session.id)
+              adoptedWorkers.add(session.id)
+              orphanedWorkers.delete(session.id)
+              revived.add(session.id)
             }
-            yield* recoverCodeModeSession(adoptedIDs)
+            deadWorkerCache.clear()
+            for (const sessionID of deadSessions) {
+              if (yield* isDeadWorkerTree(sessionID)) continue
+              deadSessions.delete(sessionID)
+              revived.add(sessionID)
+            }
             const moved: Job.Background[] = []
             for (let index = deadPending.length - 1; index >= 0; index--) {
               const background = deadPending[index]!
-              const recovery = background.recovery
-              const owner = recovery.kind === "subagent" ? recovery.parentSessionID : recovery.sessionID
-              if (!adoptedIDs.has(owner)) continue
+              if (yield* isDeadJob(background)) continue
               deadPending.splice(index, 1)
               pending.push(background)
               pendingIDs.add(background.id)
               moved.push(background)
+              if (background.status === "running" && background.recovery.kind === "subagent") {
+                children.add(background.recovery.childSessionID)
+                if (!active.has(background.recovery.childSessionID)) revived.add(background.recovery.childSessionID)
+              }
             }
+            for (const sessionID of yield* releaseCancelledChildren(moved)) {
+              if (sessionID !== undefined && !adoptedWorkers.has(sessionID)) revived.delete(sessionID)
+            }
+            for (const sessionID of revived) {
+              suspended.add(sessionID)
+              wakes.delete(sessionID)
+            }
+            for (const sessionID of deadMarked) {
+              if (yield* isDeadWorkerTree(sessionID)) continue
+              deadMarked.delete(sessionID)
+              if (!suspended.has(sessionID)) wakes.add(sessionID)
+            }
+            // Index revived job rows first; a running execute part can name the very same run.
             yield* recoverCodeModeJobs(moved)
-            // The kept child's own foreground calls settle before its parent's wait resumes the turn.
-            yield* Effect.forEach(
-              adoptedIDs,
-              (sessionID) =>
-                Effect.all([
-                  settleBackgroundedCalls(sessionID, notices, reattached).pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning("failed to settle backgrounded shell calls", { sessionID, error }),
-                    ),
-                  ),
-                  recoverDurableCalls(sessionID, notices).pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning("failed to take over durable tool calls", { sessionID, error }),
-                    ),
-                  ),
-                ]),
-              { discard: true },
-            )
+            yield* recoverCodeModeSession(revived)
           }
           // Dead-worker and shell cleanup now that recovery has taken over what it could.
           const interruptedCodeModeCalls = new Set<string>()
@@ -1730,30 +1746,16 @@ export const layer = (options?: Options) =>
             if (recovery.kind === "subagent" && (yield* isDeadWorkerTree(recovery.childSessionID)))
               deadCandidates.add(recovery.childSessionID)
             if (active.has(owner)) continue
-            const ownerSession = yield* store.get(owner)
-            if (ownerSession && keptAgentChild(ownerSession)) continue
             if (recovery.kind === "codemode") {
               // The worker's script job names the run its saved call left behind, even when the call's part was
-              // already settled at shutdown. Discard it through the execute cancel like a dead session's saved calls.
-              const session = yield* store.get(recovery.sessionID)
+              // already settled at shutdown. The registry has no standalone execute entry, even with the flag on.
               const call = yield* codeModeCallForRun(recovery.sessionID, background.id)
-              if (session) {
-                yield* cancelSavedCalls({
-                  session,
-                  calls: [
-                    {
-                      assistantMessageID: call?.messageID ?? SessionMessage.ID.create(),
-                      callID: call?.callID ?? background.id,
-                      name: "execute",
-                      data: { runID: background.id },
-                    },
-                  ],
-                })
-                const key = `${recovery.sessionID}\0${call?.callID}`
-                if (call?.running && !interruptedCodeModeCalls.has(key)) {
-                  interruptedCodeModeCalls.add(key)
-                  yield* settleInterruptedCodeModeCall({ sessionID: recovery.sessionID, call, notices })
-                }
+              const session = yield* store.get(recovery.sessionID)
+              yield* discardCodeModeRun(session, recovery.sessionID, background.id, call)
+              const key = `${recovery.sessionID}\0${call?.callID}`
+              if (call?.running && !interruptedCodeModeCalls.has(key)) {
+                interruptedCodeModeCalls.add(key)
+                yield* settleInterruptedCodeModeCall({ sessionID: recovery.sessionID, call, notices })
               }
             }
             if (recovery.kind === "shell" && background.status === "running") {
@@ -1793,9 +1795,11 @@ export const layer = (options?: Options) =>
               })
               .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
           }
-          // Every script and child is classified: a resumed script may now wait on its agent() children. Start the
-          // deepest children first (recovery appends them after the parent that kept them), so a kept child's call is
-          // settled before its parent's wait resumes that child.
+          // Register the jobs now to protect their calls in the shell sweep, but hold their waits until the
+          // restart sweep has settled ambiguous calls and installed the prepared and ordinary subagent owners.
+          const scriptsReady = yield* Deferred.make<void>()
+          // If the sweep aborts, release the waiters without starting scripts against partially recovered sessions.
+          yield* Effect.addFinalizer(() => Deferred.interrupt(scriptsReady))
           yield* Effect.forEach(
             [...resumableScripts].reverse(),
             (script) =>
@@ -1808,7 +1812,7 @@ export const layer = (options?: Options) =>
                 sessionID: script.sessionID,
                 worker: script.worker,
                 closed: script.closed,
-                execute: script.execute,
+                execute: Deferred.await(scriptsReady).pipe(Effect.andThen(script.execute)),
                 started: script.started,
               }),
             { discard: true },
@@ -2116,6 +2120,7 @@ export const layer = (options?: Options) =>
             }),
             { discard: true },
           )
+          yield* Deferred.succeed(scriptsReady, undefined)
         }).pipe(Effect.scoped),
       })
     }),
