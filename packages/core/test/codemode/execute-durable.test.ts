@@ -454,7 +454,9 @@ describe("execute as a durable tool", () => {
       store,
       "2.0.0",
     )
-    expect(Exit.isFailure(other) && Option.getOrUndefined(Exit.findErrorOption(other))?.message).toContain("was lost")
+    expect(Exit.isFailure(other) && Option.getOrUndefined(Exit.findErrorOption(other))?.message).toContain(
+      "another Shuvcode build",
+    )
   })
 
   test("a wait registers the resumed run before removing its snapshot", async () => {

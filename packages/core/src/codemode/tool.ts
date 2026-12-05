@@ -310,7 +310,7 @@ const fingerprint = Effect.map(Effect.serviceOption(App.Service), (app) =>
 )
 
 const lost = (runID: string) =>
-  new ToolError({ message: `Script ${runID} was lost: its saved state is gone or from another OpenCode build.` })
+  new ToolError({ message: `Script ${runID} was lost: its saved state is gone or from another Shuvcode build.` })
 
 /** A saved run this build can resume. */
 export type Resumable = {
