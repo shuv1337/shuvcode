@@ -1,6 +1,7 @@
 import { define } from "@opencode/plugin/effect/plugin"
 import { Effect, Stream } from "effect"
 import { hooks } from "./hooks.js"
+import { keepSavedLoginsFresh } from "./keepalive.js"
 import { authorizeURL, exchange, integrationID, isSubscription, methodID, pkce, refresh } from "./oauth.js"
 import type { Options } from "./oauth.js"
 
@@ -66,6 +67,8 @@ export function createPlugin(options: Options = {}) {
         Stream.runForEach(() => load.pipe(Effect.andThen(ctx.model.reload()))),
         Effect.forkScoped({ startImmediately: true }),
       )
+      // Only the active login refreshes on use; keep the other saved accounts usable too.
+      yield* keepSavedLoginsFresh(ctx.integration)
     }),
   })
 }
