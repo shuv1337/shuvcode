@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
 import { response } from "../location"
+import { redactModel } from "../redact"
 
 export const ModelHandler = HttpApiBuilder.group(Api, "server.model", (handlers) =>
   Effect.gen(function* () {
@@ -11,14 +12,14 @@ export const ModelHandler = HttpApiBuilder.group(Api, "server.model", (handlers)
         "model.list",
         Effect.fnUntraced(function* (ctx) {
           const models = yield* Model.Service
-          return yield* response(models.available(ctx.query.types))
+          return yield* response(models.available(ctx.query.types).pipe(Effect.map((list) => list.map(redactModel))))
         }),
       )
       .handle(
         "model.default",
         Effect.fnUntraced(function* () {
           const models = yield* Model.Service
-          return yield* response(models.default())
+          return yield* response(models.default().pipe(Effect.map((model) => model && redactModel(model))))
         }),
       )
   }),
