@@ -171,6 +171,8 @@ export interface Open extends Configuration {
   readonly environment?: Layer.Layer<Environment.Service>
   /** Wraps the Location's KV service, for ordering and failure probes. */
   readonly kv?: (real: KV.Interface) => KV.Interface
+  /** The client identity the Mcp service announces to servers, as the app's version sets it. */
+  readonly clientInfo?: Mcp.Options["clientInfo"]
 }
 
 /**
@@ -230,6 +232,7 @@ const makeWorld = (options?: { readonly database?: string }) =>
           ]),
           [
             database,
+            Mcp.node.replace(Mcp.configured({ clientInfo: input.clientInfo })),
             KV.node.replace(Layer.succeed(KV.Service, input.kv ? input.kv(kv) : kv)),
             Permission.node.replace(input.permission ?? permissionLayer()),
             Image.node.replace(imagePassthrough),

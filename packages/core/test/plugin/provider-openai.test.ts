@@ -1,9 +1,10 @@
 import { Money } from "@opencode/schema/money"
 import { Agent } from "@opencode/schema/agent"
 import { Session } from "@opencode/core/session"
-import { OpenAIResponses } from "@opencode/ai/protocols/openai-responses"
 import { ai } from "@opencode/ai/effect"
 import { compileRequest } from "@opencode/ai/testing"
+import { LanguageModel } from "@opencode/ai/effect"
+import { OpenAIResponses } from "@opencode/ai/internal/protocols"
 import { describe, expect } from "bun:test"
 import { DateTime, Effect } from "effect"
 import { Credential } from "@opencode/core/credential"
@@ -538,18 +539,18 @@ describe("OpenAIPlugin", () => {
       })
       const sessionID = Session.ID.make("ses_websocket_hooks")
       const agentID = Agent.ID.make("build")
-      const route = OpenAIResponses.route.with({
-        id: "deployment-responses",
-        provider: Provider.ID.azure,
-      })
+      const api = OpenAIResponses.api.with({ baseURL: "https://api.openai.com/v1" })
       const prepare = (preference?: Provider.Transport) =>
         Effect.gen(function* () {
-          const model = SessionRunnerModel.resolved(route.model({ id: "gpt-5.5" }), {
-            capabilities: { tools: true, input: ["text"], output: ["text"] },
-            cost: [],
-            limit: { context: 200_000, output: 32_000 },
-            transport: preference,
-          })
+          const model = SessionRunnerModel.resolved(
+            LanguageModel.make({ id: "gpt-5.5", provider: Provider.ID.azure, api }),
+            {
+              capabilities: { tools: true, input: ["text"], output: ["text"] },
+              cost: [],
+              limit: { context: 200_000, output: 32_000 },
+              transport: preference,
+            },
+          )
           const requests = yield* SessionModelRequest.Service
           return yield* requests.primary({
             session: Session.Info.make({

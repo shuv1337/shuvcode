@@ -104,7 +104,7 @@ export const Plugin = {
                 source: { type: "tool", messageID: context.messageID, id: context.id },
               })
               const response = yield* Evaluation.run({
-                model: TypeSafeAI.configure({ apiKey: Redacted.make(credential.key) }).experimental.evaluation(model),
+                model: TypeSafeAI.evaluation(model, { apiKey: Redacted.make(credential.key) }),
                 state: input.state,
                 questions: input.questions,
               }).pipe(

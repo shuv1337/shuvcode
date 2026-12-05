@@ -24,12 +24,13 @@ export interface Interface {
   /** Checks process-local ownership, including interruption cleanup and terminal settlement. */
   readonly isActive: (sessionID: SessionSchema.ID) => Effect.Effect<boolean>
   /**
-   * Starts execution while idle or joins the active execution. `prepare` runs under a started
-   * execution's ownership before its first drain, so wakes during it wait; joining ignores it.
+   * Starts execution while idle or joins the active execution. `continued` picks up a turn a
+   * restart interrupted, so queued prompts keep waiting until that turn ends.
+   * `prepare` runs under a started execution's ownership before its first drain; joining ignores it.
    */
   readonly resume: (
     sessionID: SessionSchema.ID,
-    prepare?: Effect.Effect<void, SessionRunner.RunError>,
+    options?: { readonly continued?: boolean; readonly prepare?: Effect.Effect<void, SessionRunner.RunError> },
   ) => Effect.Effect<void, SessionRunner.RunError>
   /** Registers newly recorded work. Repeated wakeups may coalesce. */
   readonly wake: (sessionID: SessionSchema.ID) => Effect.Effect<void>
@@ -126,6 +127,7 @@ export const layer = Layer.effect(
           at,
           promotable,
           interruption: () => interruption(sessionID),
+          stopReason: (reason) => stop(sessionID, reason).pipe(Effect.asVoid),
         }),
       ).pipe(
         Effect.provideServiceEffect(CodeModeJob.Current, background),
@@ -161,7 +163,8 @@ export const layer = Layer.effect(
             })
           }),
         ),
-      drain: (sessionID, force, promotable) => drain(sessionID, { _tag: "Fresh", forced: force }, promotable),
+      drain: (sessionID, force, promotable, continued) =>
+        drain(sessionID, continued ? { _tag: "Continue", step: 1 } : { _tag: "Fresh", forced: force }, promotable),
       // One terminal observation per busy period, covering every coalesced drain.
       settled: (sessionID, exit, reason) =>
         reportLifecycle(
@@ -188,30 +191,35 @@ export const layer = Layer.effect(
     })
     holder.coordinator = coordinator
 
+    const stop = Effect.fnUntraced(function* (
+      sessionID: SessionSchema.ID,
+      reason: "user" | "inactivity",
+      awaitSettlement?: boolean,
+    ) {
+      if (reason === "inactivity") return yield* coordinator.interrupt(sessionID, reason, { awaitSettlement })
+      // Retire doorbells in the report acknowledgement transaction. Wait for the captured
+      // execution outside the transaction, since settlement itself needs SQLite.
+      const stopped = yield* db
+        .transaction(() =>
+          Effect.gen(function* () {
+            if ((yield* coordinator.isActive(sessionID)) && !coordinator.interruption(sessionID))
+              yield* SessionInbox.retireWakes(db, sessionID)
+            const settled = awaitSettlement ? coordinator.settlement(sessionID) : Effect.void
+            return { interrupted: yield* coordinator.interrupt(sessionID, reason), settled }
+          }),
+        )
+        .pipe(Effect.orDie)
+      yield* stopped.settled
+      return stopped.interrupted
+    })
+
     interruption = coordinator.interruption
     return Service.of({
       active: coordinator.active,
       isActive: coordinator.isActive,
       interrupt: (sessionID, options) =>
         Effect.gen(function* () {
-          const reason = options?.reason ?? "user"
-          // The user stops pending doorbells along with the current execution. Serialize
-          // their retirement with report acknowledgement; later notices get fresh wakes.
-          const stopped =
-            reason === "user"
-              ? yield* db
-                  .transaction(() =>
-                    Effect.gen(function* () {
-                      if ((yield* coordinator.isActive(sessionID)) && !coordinator.interruption(sessionID))
-                        yield* SessionInbox.retireWakes(db, sessionID)
-                      const settled = options?.awaitSettlement ? coordinator.settlement(sessionID) : Effect.void
-                      return { interrupted: yield* coordinator.interrupt(sessionID, reason), settled }
-                    }),
-                  )
-                  .pipe(Effect.orDie)
-              : { interrupted: yield* coordinator.interrupt(sessionID, reason, options), settled: Effect.void }
-          yield* stopped.settled
-          const interrupted = stopped.interrupted
+          const interrupted = yield* stop(sessionID, options?.reason ?? "user", options?.awaitSettlement)
           if (!options?.resume) return interrupted
           // Resume steering input and between-turn control work from the interrupted
           // intent. Queued next-turn prompts stay parked: a steer-scoped drain never
