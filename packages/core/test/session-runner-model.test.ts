@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { LanguageModel } from "@opencode/ai"
-import { OpenAIChat } from "@opencode/ai/protocols"
+import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { ID, Info, Ref, VariantID } from "@opencode/core/model"
@@ -40,7 +40,7 @@ const available = () => Effect.succeed([fallback, agentModel, sessionModel])
 
 const resolvedFor = (model: Info, variant?: VariantID) =>
   SessionRunnerModel.resolved(
-    LanguageModel.make({ id: model.id, provider: model.providerID, route: OpenAIChat.route }),
+    LanguageModel.make({ id: model.id, provider: model.providerID, api: ChatCompletions }),
     { capabilities: model.capabilities, cost: model.cost, limit: model.limit, variant },
   )
 

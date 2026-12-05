@@ -504,8 +504,8 @@ const layer = Layer.unwrap(
         }
         let coordinator: SessionRunCoordinator.Coordinator<Session.ID, SessionRunner.RunError, "user">
         coordinator = yield* SessionRunCoordinator.make<Session.ID, SessionRunner.RunError, "user">({
-          drain: (sessionID, force) =>
-            drain(sessionID, { _tag: "Fresh", forced: force }, (reason) =>
+          drain: (sessionID, force, _scope, continued) =>
+            drain(sessionID, continued ? { _tag: "Continue", step: 1 } : { _tag: "Fresh", forced: force }, (reason) =>
               coordinator.interrupt(sessionID, reason).pipe(Effect.asVoid),
             ),
           settled: (sessionID, exit, reason) =>

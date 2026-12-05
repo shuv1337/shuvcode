@@ -1,6 +1,5 @@
 import { expect } from "bun:test"
-import { isRetryable } from "@opencode/ai"
-import { RequestExecutor } from "@opencode/ai/route"
+import { RequestExecutor } from "@opencode/ai/internal"
 import { Agent } from "@opencode/schema/agent"
 import { Session } from "@opencode/schema/session"
 import { Credential } from "@opencode/core/credential"
@@ -106,7 +105,7 @@ for (const scenario of [
         responseBody: scenario.body,
       })
       expect(error.reason._tag).toBe(scenario.tag)
-      expect(isRetryable(error)).toBe(scenario.retryable)
+      expect(error.isRetryable).toBe(scenario.retryable)
       expect(error.reason.http?.status).toBe(scenario.status)
     }),
   )

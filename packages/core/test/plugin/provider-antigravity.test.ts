@@ -2,9 +2,10 @@ import { expect } from "bun:test"
 import { Effect, Schema, Stream } from "effect"
 import { HttpClientResponse } from "effect/http"
 import { Message, ToolDefinition } from "@opencode/ai"
-import { AI, LLM } from "@opencode/ai/effect"
-import { RequestExecutor } from "@opencode/ai/route"
-import { Gemini } from "@opencode/ai/protocols"
+import { ai, AI } from "@opencode/ai/effect"
+import { RequestExecutor } from "@opencode/ai/internal"
+import { Google } from "@opencode/ai/providers/google"
+import { compileRequest } from "@opencode/ai/testing"
 import { Agent } from "@opencode/schema/agent"
 import { Document, Info } from "@opencode/schema/config"
 import { Bus } from "@opencode/core/bus"
@@ -443,7 +444,7 @@ it.effect(
       yield* credentials.create({ integrationID: Integration.ID.make("google"), value: importedSolstice })
       yield* addPlugin()
 
-      const routeModel = Gemini.route.model({ id: "gemini-4-neon" })
+      const routeModel = Google.google({ apiKey: "fake" }).model("gemini-4-neon")
       const tool = ToolDefinition.make({
         name: "echo",
         description: "Echo text back",
@@ -454,16 +455,14 @@ it.effect(
         },
       })
 
-      const step1Body = yield* Gemini.protocol.body.from(
-        LLM.request({
-          model: routeModel,
-          system: "Be concise.",
-          prompt: "Call echo.",
-          tools: [tool],
-          providerOptions: { thinkingConfig: { thinkingLevel: "high" } },
-        }),
-      )
-      const step1Payload = JSON.stringify(step1Body)
+      const step1Request = ai.request({
+        model: routeModel,
+        system: "Be concise.",
+        prompt: "Call echo.",
+        tools: [tool],
+        native: { thinkingConfig: { thinkingLevel: "high" } },
+      })
+      const step1Payload = JSON.stringify((yield* compileRequest(step1Request)).body)
       const step1Event = yield* hooks.trigger("session", "http.request", {
         ...identity,
         request: new Request(
@@ -537,30 +536,25 @@ it.effect(
       })
 
       let hops = 0
-      const step1Request = LLM.request({
-        model: routeModel,
-        system: "Be concise.",
-        prompt: "Call echo.",
-        tools: [tool],
-        providerOptions: { thinkingConfig: { thinkingLevel: "high" } },
-      })
-      yield* AI.stream(step1Request, {
-        http: (req) => {
-          hops += 1
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              req,
-              new Response(hops === 1 ? hop1SSE : hop2SSE, {
-                status: 200,
-                headers: { "content-type": "text/event-stream" },
-              }),
-            ),
-          )
-        },
-      }).pipe(
-        Stream.runForEach((event) => publisher.publish(event)),
-        Effect.provide(AI.layerWith(RequestExecutor.layer)),
-      )
+      yield* ai
+        .stream(step1Request, {
+          http: (req) => {
+            hops += 1
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                req,
+                new Response(hops === 1 ? hop1SSE : hop2SSE, {
+                  status: 200,
+                  headers: { "content-type": "text/event-stream" },
+                }),
+              ),
+            )
+          },
+        })
+        .pipe(
+          Stream.runForEach((event) => publisher.publish(event)),
+          Effect.provide(AI.layerWith(RequestExecutor.layer)),
+        )
       expect(hops).toBe(2)
 
       yield* publisher.toolExecution("call_solstice_1", "echo", {
@@ -594,13 +588,13 @@ it.effect(
         },
       ])
 
-      const step2Body = yield* Gemini.protocol.body.from(
-        LLM.request({
+      const step2 = yield* compileRequest(
+        ai.request({
           model: routeModel,
           system: "Be concise.",
           messages: [Message.user("Call echo."), ...toLLMMessages(projectedHistory, identity.model, "google")],
           tools: [tool],
-          providerOptions: { thinkingConfig: { thinkingLevel: "high" } },
+          native: { thinkingConfig: { thinkingLevel: "high" } },
         }),
       )
       const step2Event = yield* hooks.trigger("session", "http.request", {
@@ -609,7 +603,7 @@ it.effect(
           "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse",
           {
             method: "POST",
-            body: JSON.stringify(step2Body),
+            body: JSON.stringify(step2.body),
           },
         ),
       })
