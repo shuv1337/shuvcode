@@ -119,7 +119,7 @@ it.live("the defect log redacts credentials in the request's query", () =>
     yield* server.db.run("CREATE TEMP TABLE session_v2 (shadow text)").pipe(Effect.orDie)
     const response = yield* Effect.promise(() =>
       server.handler(
-        new Request(`http://opencode.local/api/session/${session.id}?ticket=1.secret&auth_token=b3BlbmNvZGU6c2VjcmV0`),
+        new Request(`http://opencode.local/api/session/${session.id}?ticket=1.fake&auth_token=fake`),
         Context.make(Logger.CurrentLoggers, new Set([logger])),
       ),
     )
