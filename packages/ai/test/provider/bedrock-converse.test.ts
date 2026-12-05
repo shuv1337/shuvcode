@@ -911,7 +911,7 @@ describe("Bedrock Converse route", () => {
       for (const id of [model.id, "us.amazon.nova-pro-v1:0"]) {
         const prepared = yield* compileRequest(
           ai.request({
-            model: AmazonBedrock.configure({ baseURL: "https://bedrock-runtime.test", apiKey: "test-bearer" }).model(
+            model: AmazonBedrock.amazonBedrock({ baseURL: "https://bedrock-runtime.test", apiKey: "test-bearer" }).model(
               id,
             ),
             cache: "none",
@@ -994,7 +994,7 @@ describe("Bedrock Converse route", () => {
     Effect.gen(function* () {
       const prepared = yield* compileRequest(
         ai.request({
-          model: AmazonBedrock.configure({ baseURL: "https://bedrock-runtime.test", apiKey: "test-bearer" }).model(
+          model: AmazonBedrock.amazonBedrock({ baseURL: "https://bedrock-runtime.test", apiKey: "test-bearer" }).model(
             "global.openai.gpt-6-sol",
           ),
           cache: "none",
