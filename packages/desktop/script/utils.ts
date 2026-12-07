@@ -16,15 +16,15 @@ export type LinuxTarget = (typeof LINUX_TARGETS)[number]
 
 const CHANNEL_TAIL_BYTES = 2 * 1024 * 1024
 
-const CHANNEL_SCAN_OVERLAP = 512
-
 const MAX_CHANNEL_LENGTH = 256
 
 const USER_AGENT_MARKER = "--user-agent=opencode/"
 
-const Manifest = Schema.fromJsonString(
-  Schema.Struct({ version: Schema.NonEmptyString, channel: Schema.optional(Schema.NonEmptyString) }),
-)
+const ManifestJson = Schema.fromJsonString(Schema.Unknown)
+
+const ManifestVersion = Schema.Struct({ version: Schema.NonEmptyString })
+
+const ManifestChannel = Schema.Struct({ channel: Schema.optional(Schema.NonEmptyString) })
 
 export type Channel = "dev" | "beta" | "prod"
 
@@ -70,19 +70,23 @@ export function parsePreviewChannel(version: string): string | undefined {
 // execArgv string. Anchor on the version so channels that contain `/` still parse.
 export function extractBinaryChannel(text: string, version: string): string | undefined {
   const anchor = `/${version}/cli`
-  const anchorIndex = text.lastIndexOf(anchor)
+  let anchorIndex = text.lastIndexOf(anchor)
 
-  if (anchorIndex === -1) return
+  // A binary can hold several copies of the user agent, and only some are preceded by the marker.
+  // Walk earlier anchors so an unrelated trailing occurrence cannot hide the real one.
+  while (anchorIndex !== -1) {
+    const markerIndex = text.lastIndexOf(USER_AGENT_MARKER, anchorIndex)
 
-  const markerIndex = text.lastIndexOf(USER_AGENT_MARKER, anchorIndex)
+    if (markerIndex !== -1) {
+      const channel = text.slice(markerIndex + USER_AGENT_MARKER.length, anchorIndex)
 
-  if (markerIndex === -1) return
+      if (channel.length > 0 && channel.length <= MAX_CHANNEL_LENGTH && !/[\s\0]/.test(channel)) return channel
+    }
 
-  const channel = text.slice(markerIndex + USER_AGENT_MARKER.length, anchorIndex)
+    anchorIndex = text.lastIndexOf(anchor, anchorIndex - 1)
+  }
 
-  if (channel.length === 0 || channel.length > MAX_CHANNEL_LENGTH || /[\s\0]/.test(channel)) return
-
-  return channel
+  return
 }
 
 // Never executes the binary, so cross-compiling for another platform works. The execArgv string lives
@@ -98,8 +102,11 @@ export async function readBinaryChannel(binaryPath: string, version: string): Pr
 
   if (size <= CHANNEL_TAIL_BYTES) return
 
+  // Keep enough overlap that a full user-agent string split across two reads is still contiguous.
+  const overlap = USER_AGENT_MARKER.length + MAX_CHANNEL_LENGTH + `/${version}/cli`.length
+
   const reader = file
-    .slice(0, tailOffset + CHANNEL_SCAN_OVERLAP)
+    .slice(0, tailOffset + overlap)
     .stream()
     .getReader()
 
@@ -119,7 +126,7 @@ export async function readBinaryChannel(binaryPath: string, version: string): Pr
       return channel
     }
 
-    carry = text.slice(-CHANNEL_SCAN_OVERLAP)
+    carry = text.slice(-overlap)
   }
 
   return extractBinaryChannel(carry, version)
@@ -129,26 +136,34 @@ export function assertBundledCliChannel(pkg: string, version: string, channel: s
   if (channel !== undefined && !SHARED_SERVICE_CHANNELS.some((shared) => shared === channel)) {
     const service = `service-${channel.replace(/[^a-zA-Z0-9._-]/g, "-")}.json`
     throw new Error(
-      `Bundled CLI in ${pkg} was built for the "${channel}" channel, which registers ${service} instead of service.json and cannot share the desktop's service. Rebuild it with OPENCODE_CHANNEL=dev (or beta, latest, next), for example: OPENCODE_CHANNEL=dev bun run --cwd packages/cli build --single`,
+      `Bundled CLI in ${pkg} was built for the "${channel}" channel, which registers ${service} instead of service.json and cannot share the desktop's service. Rebuild it with OPENCODE_CHANNEL=dev (or beta, latest, next), for example: OPENCODE_CHANNEL=dev bun run --cwd packages/cli build --single --baseline`,
     )
   }
 
   if (channel === undefined && version.startsWith("0.0.0-")) {
     throw new Error(
-      `Bundled CLI in ${pkg} has preview version "${version}" but records no usable build channel. Rebuild it with OPENCODE_CHANNEL=dev (or beta, latest, next), for example: OPENCODE_CHANNEL=dev bun run --cwd packages/cli build --single`,
+      `Bundled CLI in ${pkg} has preview version "${version}" but records no usable build channel. Rebuild it with OPENCODE_CHANNEL=dev (or beta, latest, next), for example: OPENCODE_CHANNEL=dev bun run --cwd packages/cli build --single --baseline`,
     )
   }
 }
 
 export async function validateBundledCliPackage(pkg: string, binaryPath: string) {
-  const manifest = Schema.decodeUnknownOption(Manifest)(await Bun.file(join(pkg, "package.json")).text())
+  const parsed = Schema.decodeUnknownOption(ManifestJson)(await Bun.file(join(pkg, "package.json")).text())
 
-  if (Option.isNone(manifest)) throw new Error(`Bundled CLI package has no version: ${pkg}`)
+  if (Option.isNone(parsed)) throw new Error(`Bundled CLI package has invalid JSON: ${pkg}`)
 
-  const version = manifest.value.version
+  const manifestVersion = Schema.decodeUnknownOption(ManifestVersion)(parsed.value)
+
+  if (Option.isNone(manifestVersion)) throw new Error(`Bundled CLI package has no version: ${pkg}`)
+
+  const manifestChannel = Schema.decodeUnknownOption(ManifestChannel)(parsed.value)
+
+  if (Option.isNone(manifestChannel)) throw new Error(`Bundled CLI package has an invalid channel: ${pkg}`)
+
+  const version = manifestVersion.value.version
 
   const channel =
-    manifest.value.channel ?? (await readBinaryChannel(binaryPath, version)) ?? parsePreviewChannel(version)
+    manifestChannel.value.channel ?? (await readBinaryChannel(binaryPath, version)) ?? parsePreviewChannel(version)
 
   assertBundledCliChannel(pkg, version, channel)
 

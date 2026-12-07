@@ -3,7 +3,7 @@ import { $ } from "bun"
 import { cp, mkdir, readdir, rm } from "node:fs/promises"
 import path from "node:path"
 import { DESKTOP_ARTIFACT } from "../src/main/identity"
-import { getCurrentCli, LINUX_TARGETS, resolveChannel, resolveLinuxTargets } from "./utils"
+import { getCurrentCli, resolveChannel, resolveLinuxTargets } from "./utils"
 
 // Packages the built app (out/) for OPENCODE_TARGET into dist/desktop at the repository root, unsigned:
 // macOS: the .app as a tarball. Windows: the unpacked app in app/, or with OPENCODE_DESKTOP_APP, the NSIS
@@ -22,8 +22,9 @@ const os =
 
 const app = process.env.OPENCODE_DESKTOP_APP
 
-// Resolve before deleting dist so an invalid override fails without removing existing artifacts.
-const linuxTargets = !app && os === "linux" ? resolveLinuxTargets() : undefined
+// Validate the shared target list before deleting dist so an invalid override fails on every
+// platform without removing existing artifacts.
+const linuxTargets = resolveLinuxTargets()
 
 const flags = [`--${os}`, `--${cli.cpu}`, "--publish", "never", "--config", "electron-builder.config.ts"]
 
@@ -45,11 +46,10 @@ if (app) {
 
 if (!app && os === "linux") {
   await $`bunx electron-builder ${flags}`
-  const expected = linuxTargets ?? LINUX_TARGETS
-  const files = (await readdir("dist")).filter((file) => expected.some((target) => file.endsWith(`.${target}`)))
+  const files = (await readdir("dist")).filter((file) => linuxTargets.some((target) => file.endsWith(`.${target}`)))
+  const missing = linuxTargets.filter((target) => !files.some((file) => file.endsWith(`.${target}`)))
 
-  if (files.length === 0)
-    throw new Error(`electron-builder produced no Linux artifacts for ${expected.join(", ")} in dist`)
+  if (missing.length > 0) throw new Error(`electron-builder produced no ${missing.join(", ")} artifact in dist`)
 
   await Promise.all(files.map((file) => cp(path.join("dist", file), path.join(out, file))))
 }

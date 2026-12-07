@@ -23,7 +23,7 @@ Both read the same environment as every other release package:
 
 | Variable                         | Meaning                                                                                                         |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `OPENCODE_CHANNEL`               | `dev` (default), `beta`, `latest` (production), or `next`. Picks the app identity, icons and bundled CLI.       |
+| `OPENCODE_CHANNEL`               | `dev` (default), `beta`, or `latest`/`prod`. Picks the app identity, icons and bundled CLI.                     |
 | `OPENCODE_VERSION`               | Version stamped into the app and its packages.                                                                  |
 | `OPENCODE_TARGET`                | `darwin-arm64`, `darwin-x64`, `windows-arm64`, `windows-x64`, `linux-x64`, `linux-arm64`. Defaults to the host. |
 | `OPENCODE_DESKTOP_LINUX_TARGETS` | Comma-separated subset of `AppImage`, `deb`, `rpm` to package on Linux. Defaults to all three.                  |
@@ -34,7 +34,7 @@ Otherwise `dev` and `beta` download the latest published Shuvcode CLI from npm. 
 
 The bundled CLI must be built for a shared service channel: `dev`, `beta`, `latest`, or `next`. Those register
 `service.json`, the registration the desktop reads. Build one locally with
-`OPENCODE_CHANNEL=dev bun run --cwd packages/cli build --single` (or `beta`, `latest`, `next`; use
+`OPENCODE_CHANNEL=dev bun run --cwd packages/cli build --single --baseline` (or `beta`, `latest`, `next`; use
 `OPENCODE_CHANNEL=latest` for a production CLI build, not `prod`). A branch channel such as `integration-v2`, or an
 unset `OPENCODE_CHANNEL` on a feature branch, registers `service-<channel>.json`, and `bun run build` rejects that CLI
 instead of bundling it.

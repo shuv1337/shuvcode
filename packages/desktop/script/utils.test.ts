@@ -20,15 +20,21 @@ const cli = getCurrentCli()
 
 afterAll(() => rm(base, { recursive: true, force: true }))
 
-async function fixture(version: string, channel?: string, binary = "", name = cli.package) {
+const binaryName = cli.os === "win32" ? `${CLI_NAME}.exe` : CLI_NAME
+
+async function fixtureWithManifest(manifest: string, binary = "", name = cli.package) {
   const parent = await mkdtemp(path.join(base, `${randomUUID()}-`))
   const directory = path.join(parent, name)
-  const binaryPath = path.join(directory, "bin", CLI_NAME)
+  const binaryPath = path.join(directory, "bin", binaryName)
   await mkdir(path.dirname(binaryPath), { recursive: true })
   await Bun.write(binaryPath, binary)
-  await Bun.write(path.join(directory, "package.json"), JSON.stringify({ version, channel }))
+  await Bun.write(path.join(directory, "package.json"), manifest)
 
   return { parent, directory, binaryPath }
+}
+
+async function fixture(version: string, channel?: string, binary = "", name = cli.package) {
+  return fixtureWithManifest(JSON.stringify({ version, channel }), binary, name)
 }
 
 test.each([
@@ -57,6 +63,11 @@ test("extractBinaryChannel rejects an overlong channel", () => {
   expect(
     extractBinaryChannel(`--user-agent=opencode/${"a".repeat(257)}/2.4.5-shuv.1/cli`, "2.4.5-shuv.1"),
   ).toBeUndefined()
+})
+
+test("extractBinaryChannel falls back to an earlier occurrence", () => {
+  const text = "--user-agent=opencode/dev/2.4.5-shuv.1/cli trailing /2.4.5-shuv.1/cli"
+  expect(extractBinaryChannel(text, "2.4.5-shuv.1")).toBe("dev")
 })
 
 test("readBinaryChannel finds the channel in the tail", async () => {
@@ -89,6 +100,18 @@ test("validateBundledCliPackage accepts a release tarball without a channel", as
     version: "2.4.5-shuv.1",
     channel: undefined,
   })
+})
+
+test.each([
+  ["not json", "invalid JSON"],
+  ["{}", "no version"],
+  [JSON.stringify({ version: "" }), "no version"],
+  [JSON.stringify({ version: 12 }), "no version"],
+  [JSON.stringify({ version: "2.4.5-shuv.1", channel: "" }), "invalid channel"],
+  [JSON.stringify({ version: "2.4.5-shuv.1", channel: 12 }), "invalid channel"],
+] as const)("validateBundledCliPackage rejects malformed manifest %s", async (manifest, message) => {
+  const { directory, binaryPath } = await fixtureWithManifest(manifest)
+  await expect(validateBundledCliPackage(directory, binaryPath)).rejects.toThrow(message)
 })
 
 test.each(["integration-v2", "feat-foo", "local", "prod"] as const)(
@@ -135,13 +158,17 @@ test("validateBundledCliPackage parses a preview channel from the version", asyn
   expect(await validateBundledCliPackage(directory, binaryPath)).toEqual({ version: "0.0.0-dev-1", channel: "dev" })
 })
 
-test("copyBuiltCliToResources rejects before creating destination files", async () => {
+test("copyBuiltCliToResources leaves an existing destination untouched when it rejects", async () => {
   const { parent } = await fixture("0.0.0-integration-v2-1", "integration-v2")
   const dest = path.join(parent, "resources", cliResource(cli.os))
+  const versionPath = cliVersionPath(dest)
+  await mkdir(path.dirname(dest), { recursive: true })
+  await Bun.write(dest, "existing cli")
+  await Bun.write(versionPath, "2.4.5-shuv.1")
 
   await expect(copyBuiltCliToResources(parent, dest)).rejects.toThrow("integration-v2")
-  expect(await Bun.file(dest).exists()).toBe(false)
-  expect(await Bun.file(cliVersionPath(dest)).exists()).toBe(false)
+  expect(await Bun.file(dest).text()).toBe("existing cli")
+  expect(await Bun.file(versionPath).text()).toBe("2.4.5-shuv.1")
 })
 
 test("resolveLinuxTargets defaults to every target", () => {
