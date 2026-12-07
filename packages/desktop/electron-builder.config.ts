@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { Arch, type Configuration } from "electron-builder"
 import { NativeArch } from "../../script/native-arch"
 import { DESKTOP_NATIVE_ENGLISH } from "@opencode/app/i18n/desktop-native"
-import { CLI_BINARIES, getCurrentCli, nodePtyPackage, resolveChannel } from "./script/utils"
+import { CLI_BINARIES, getCurrentCli, nodePtyPackage, resolveChannel, resolveLinuxTargets } from "./script/utils"
 import { previewBinding, verifyPreviewBinding } from "./script/preview-binding"
 import {
   CLI_NAME,
@@ -209,7 +209,7 @@ const getBase = (appId: string): Configuration => {
           StartupWMClass: appId,
         },
       },
-      target: ["AppImage", "deb", "rpm"],
+      target: resolveLinuxTargets(),
     },
   }
 }

@@ -245,6 +245,7 @@ export default { path: file, sha256: ${JSON.stringify(ripgrep.sha256)} }`
       {
         name,
         version: Script.version,
+        channel: Script.channel,
         license: "MIT",
         repository: { type: "git", url: "git+https://github.com/shuv1337/shuvcode.git" },
         os: [item.os],

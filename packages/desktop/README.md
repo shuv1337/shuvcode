@@ -21,15 +21,28 @@ bun run build && bun run pack
 
 Both read the same environment as every other release package:
 
-| Variable           | Meaning                                                                                                         |
-| ------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `OPENCODE_CHANNEL` | `dev` (default), `beta`, or `latest`/`prod`. Picks the app identity, icons and bundled CLI.                     |
-| `OPENCODE_VERSION` | Version stamped into the app and its packages.                                                                  |
-| `OPENCODE_TARGET`  | `darwin-arm64`, `darwin-x64`, `windows-arm64`, `windows-x64`, `linux-x64`, `linux-arm64`. Defaults to the host. |
+| Variable                         | Meaning                                                                                                         |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `OPENCODE_CHANNEL`               | `dev` (default), `beta`, `latest` (production), or `next`. Picks the app identity, icons and bundled CLI.       |
+| `OPENCODE_VERSION`               | Version stamped into the app and its packages.                                                                  |
+| `OPENCODE_TARGET`                | `darwin-arm64`, `darwin-x64`, `windows-arm64`, `windows-x64`, `linux-x64`, `linux-arm64`. Defaults to the host. |
+| `OPENCODE_DESKTOP_LINUX_TARGETS` | Comma-separated subset of `AppImage`, `deb`, `rpm` to package on Linux. Defaults to all three.                  |
 
 The CLI is placed outside `app.asar` in the application's resources directory, and packaging fails if it is missing.
 `bun run build` uses `packages/cli/dist` (or `OPENCODE_CLI_DIST`) when that holds the target's Shuvcode CLI.
 Otherwise `dev` and `beta` download the latest published Shuvcode CLI from npm. `prod` and `latest` require a local CLI build.
+
+The bundled CLI must be built for a shared service channel: `dev`, `beta`, `latest`, or `next`. Those register
+`service.json`, the registration the desktop reads. Build one locally with
+`OPENCODE_CHANNEL=dev bun run --cwd packages/cli build --single` (or `beta`, `latest`, `next`; use
+`OPENCODE_CHANNEL=latest` for a production CLI build, not `prod`). A branch channel such as `integration-v2`, or an
+unset `OPENCODE_CHANNEL` on a feature branch, registers `service-<channel>.json`, and `bun run build` rejects that CLI
+instead of bundling it.
+
+On Linux, `OPENCODE_DESKTOP_LINUX_TARGETS` selects which packages `bun run pack` builds: a comma-separated subset of
+`AppImage`, `deb`, and `rpm`, defaulting to all three. On Arch Linux and Arch Linux ARM, electron-builder's bundled
+`fpm` needs `libcrypt.so.1` for the `.deb` and `.rpm` targets; install it with `pacman -S libxcrypt-compat`, or build
+only the AppImage with `OPENCODE_DESKTOP_LINUX_TARGETS=AppImage bun run pack`.
 
 `bun dev` is separate from packaging: it uses local renderer/server mode, the dev app identity, and the CLI source by
 default. `bun dev --download-server <version>` instead downloads that CLI version for local development.

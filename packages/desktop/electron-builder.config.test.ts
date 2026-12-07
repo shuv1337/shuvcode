@@ -37,23 +37,30 @@ const channels = [
   },
 ] as const
 
-function load(channel: string, target?: string): Configuration {
+function load(channel: string, target?: string, linuxTargets?: string): Configuration {
   const previous = process.env.OPENCODE_CHANNEL
   const previousTarget = process.env.OPENCODE_TARGET
+  const previousLinuxTargets = process.env.OPENCODE_DESKTOP_LINUX_TARGETS
   process.env.OPENCODE_CHANNEL = channel
 
   if (target !== undefined) process.env.OPENCODE_TARGET = target
   else delete process.env.OPENCODE_TARGET
+
+  if (linuxTargets !== undefined) process.env.OPENCODE_DESKTOP_LINUX_TARGETS = linuxTargets
+  else delete process.env.OPENCODE_DESKTOP_LINUX_TARGETS
 
   try {
     return getConfig()
   } finally {
     delete process.env.OPENCODE_CHANNEL
     delete process.env.OPENCODE_TARGET
+    delete process.env.OPENCODE_DESKTOP_LINUX_TARGETS
 
     if (previous !== undefined) process.env.OPENCODE_CHANNEL = previous
 
     if (previousTarget !== undefined) process.env.OPENCODE_TARGET = previousTarget
+
+    if (previousLinuxTargets !== undefined) process.env.OPENCODE_DESKTOP_LINUX_TARGETS = previousLinuxTargets
   }
 }
 
@@ -157,6 +164,21 @@ test("shared packaging defaults", async () => {
   })
 })
 
+test("Linux targets default to every package", () => {
+  expect(load("dev", "linux-x64").linux?.target).toEqual(["AppImage", "deb", "rpm"])
+})
+
+test.each([
+  ["AppImage", ["AppImage"]],
+  ["AppImage, deb", ["AppImage", "deb"]],
+] as const)("Linux targets honor %s", (override, expected) => {
+  expect(load("dev", "linux-x64", override).linux?.target).toEqual(expected)
+})
+
+test("an invalid Linux target override fails config", () => {
+  expect(() => load("dev", "linux-x64", "snap")).toThrow("AppImage, deb, rpm")
+})
+
 test("trims external dependencies without excluding runtime files", () => {
   const fileStats = statSync(import.meta.filename)
   const dirStats = statSync(import.meta.dirname)
@@ -226,39 +248,48 @@ test("trims external dependencies without excluding runtime files", () => {
 
 // The loader finds its binding beside it or, as an isolated install may lay it out, nested under it.
 test.each([
-  ["darwin", "arm64", "darwin-arm64", "beside"], ["darwin", "x64", "darwin-x64", "beside"],
-  ["win32", "arm64", "win32-arm64-msvc", "beside"], ["win32", "x64", "win32-x64-msvc", "beside"],
-  ["win32", "x64", "win32-x64-msvc", "nested"], ["darwin", "arm64", "darwin-arm64", "nested"],
-] as const)("packaging %s/%s requires its unpacked preview addon, %s the loader", async (platform, arch, binding, layout) => {
-  const resources = await realpath(await mkdtemp(path.join(os.tmpdir(), "preview-pack-")))
-  const modules = path.join(resources, "app.asar.unpacked/node_modules")
-  const name = `@yuuang/ffi-rs-${binding}`
-  const pkg = path.join(layout === "nested" ? path.join(modules, "ffi-rs/node_modules") : modules, name)
-  const addon = `ffi-rs.${binding}.node`
+  ["darwin", "arm64", "darwin-arm64", "beside"],
+  ["darwin", "x64", "darwin-x64", "beside"],
+  ["win32", "arm64", "win32-arm64-msvc", "beside"],
+  ["win32", "x64", "win32-x64-msvc", "beside"],
+  ["win32", "x64", "win32-x64-msvc", "nested"],
+  ["darwin", "arm64", "darwin-arm64", "nested"],
+] as const)(
+  "packaging %s/%s requires its unpacked preview addon, %s the loader",
+  async (platform, arch, binding, layout) => {
+    const resources = await realpath(await mkdtemp(path.join(os.tmpdir(), "preview-pack-")))
+    const modules = path.join(resources, "app.asar.unpacked/node_modules")
+    const name = `@yuuang/ffi-rs-${binding}`
+    const pkg = path.join(layout === "nested" ? path.join(modules, "ffi-rs/node_modules") : modules, name)
+    const addon = `ffi-rs.${binding}.node`
 
-  try {
-    await Bun.write(path.join(modules, "ffi-rs/package.json"), JSON.stringify({ main: "index.js", optionalDependencies: { [name]: "1.3.7" } }))
-    await Bun.write(path.join(modules, "ffi-rs/index.js"), "module.exports = {}")
-    await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
-
-    if (platform === process.platform && arch === process.arch) {
-      const source = createRequire(import.meta.resolve("ffi-rs")).resolve(name)
-      await cp(source, path.join(pkg, addon))
-      await verifyPreviewBinding(resources, platform, arch)
-      // A binding of another version than the loader declares is not the one it was built against.
-      await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.2" }))
-      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+    try {
+      await Bun.write(
+        path.join(modules, "ffi-rs/package.json"),
+        JSON.stringify({ main: "index.js", optionalDependencies: { [name]: "1.3.7" } }),
+      )
+      await Bun.write(path.join(modules, "ffi-rs/index.js"), "module.exports = {}")
       await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
-      await rm(path.join(pkg, addon))
-    }
 
-    await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
-    await Bun.write(path.join(pkg, addon), "not a native library")
-    await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
-  } finally {
-    await rm(resources, { recursive: true, force: true })
-  }
-})
+      if (platform === process.platform && arch === process.arch) {
+        const source = createRequire(import.meta.resolve("ffi-rs")).resolve(name)
+        await cp(source, path.join(pkg, addon))
+        await verifyPreviewBinding(resources, platform, arch)
+        // A binding of another version than the loader declares is not the one it was built against.
+        await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.2" }))
+        await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+        await Bun.write(path.join(pkg, "package.json"), JSON.stringify({ main: addon, version: "1.3.7" }))
+        await rm(path.join(pkg, addon))
+      }
+
+      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+      await Bun.write(path.join(pkg, addon), "not a native library")
+      await expect(verifyPreviewBinding(resources, platform, arch)).rejects.toThrow(addon)
+    } finally {
+      await rm(resources, { recursive: true, force: true })
+    }
+  },
+)
 
 // Linux names an open file through /proc, so a Linux package loads no binding and needs none.
 test.each(["arm64", "x64"] as const)("packaging linux/%s needs no preview addon", async (arch) => {
