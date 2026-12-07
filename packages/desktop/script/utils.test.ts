@@ -54,6 +54,8 @@ test.each([
   ["--user-agent=opencode//2.4.5-shuv.1/cli", "2.4.5-shuv.1", undefined],
   ["--user-agent=opencode/dev 2/2.4.5-shuv.1/cli", "2.4.5-shuv.1", undefined],
   ["--user-agent=opencode/dev\u00002/2.4.5-shuv.1/cli", "2.4.5-shuv.1", undefined],
+  ["/2.4.5-shuv.1/cli", "2.4.5-shuv.1", undefined],
+  ["/2.4.5-shuv.1/cli trailing", "2.4.5-shuv.1", undefined],
   ["no channel here", "2.4.5-shuv.1", undefined],
 ] as const)("extractBinaryChannel reads %s", (text, version, expected) => {
   expect(extractBinaryChannel(text, version)).toBe(expected)

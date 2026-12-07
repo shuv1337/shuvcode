@@ -74,7 +74,7 @@ export function extractBinaryChannel(text: string, version: string): string | un
 
   // A binary can hold several copies of the user agent, and only some are preceded by the marker.
   // Walk earlier anchors so an unrelated trailing occurrence cannot hide the real one.
-  while (anchorIndex !== -1) {
+  while (anchorIndex > USER_AGENT_MARKER.length) {
     const markerIndex = text.lastIndexOf(USER_AGENT_MARKER, anchorIndex)
 
     if (markerIndex !== -1) {
