@@ -109,7 +109,6 @@ import { CommandPaletteDialog } from "./component/command-palette"
 import { COMMAND_PALETTE_COMMAND, Keymap, type KeymapCommand } from "./context/keymap"
 
 import { DialogVariant } from "./component/dialog-variant"
-import { DialogSpeed } from "./component/dialog-speed"
 import { destroyRenderer, setTerminalTitle } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
 import { AttentionProvider } from "./context/attention"
@@ -119,6 +118,8 @@ import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
+
+import { MediaHost, MediaProvider } from "./context/media"
 
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
 
@@ -167,8 +168,6 @@ const appBindingCommands = [
   "agent.cycle.reverse",
   "variant.cycle",
   "variant.list",
-  "speed.cycle",
-  "speed.list",
   "provider.connect",
   "opencode.settings",
   "opencode.status",
@@ -216,6 +215,7 @@ export type TuiInput = {
       }
     | undefined
   >
+  reconnectDelay?: number
   log?: LogSink
 }
 
@@ -240,6 +240,7 @@ function* runTui(input: TuiInput) {
   )
   const directory = location.directory
   const pluginDirectories = yield* Effect.promise(() => localPluginDirectories(process.cwd(), global.config))
+  const mediaDirectory = path.join(global.cache, "media")
   const handoff = input.terminalHandoff ? yield* Effect.promise(input.terminalHandoff) : undefined
   const managed = input.server.service
   const service = managed
@@ -285,6 +286,8 @@ function* runTui(input: TuiInput) {
         autoFocus: false,
         openConsoleOnError: false,
         useMouse: config.mouse,
+        // Kitty frames pass through files in TMPDIR, which on a disk costs writes; the runtime directory is in memory.
+        environment: process.env.XDG_RUNTIME_DIR ? { TMPDIR: process.env.XDG_RUNTIME_DIR } : undefined,
         consoleOptions: {
           keyBindings: [{ name: "y", ctrl: true, action: "copy-selection" }],
         },
@@ -452,6 +455,7 @@ function* runTui(input: TuiInput) {
                                               url={input.server.endpoint.url}
                                               headers={headers}
                                               service={service}
+                                              reconnectDelay={input.reconnectDelay}
                                             >
                                               <PermissionProvider>
                                                 <DataProvider directory={directory}>
@@ -476,15 +480,17 @@ function* runTui(input: TuiInput) {
                                                                             updater={input.updater}
                                                                           >
                                                                             <PanelProvider>
-                                                                              <PluginProvider
-                                                                                packages={input.packages}
-                                                                                directories={pluginDirectories}
-                                                                              >
-                                                                                <App onTerminalResume={resume.reemit} />
-                                                                                {input.resume && (
-                                                                                  <ProgramResume reporter={resume} />
-                                                                                )}
-                                                                              </PluginProvider>
+                                                                              <MediaProvider directory={mediaDirectory}>
+                                                                                <PluginProvider
+                                                                                  packages={input.packages}
+                                                                                  directories={pluginDirectories}
+                                                                                >
+                                                                                  <App onTerminalResume={resume.reemit} />
+                                                                                  {input.resume && (
+                                                                                    <ProgramResume reporter={resume} />
+                                                                                  )}
+                                                                                </PluginProvider>
+                                                                              </MediaProvider>
                                                                             </PanelProvider>
                                                                           </UpdateNotificationProvider>
                                                                         </AttentionProvider>
@@ -1095,28 +1101,6 @@ function App(props: { onTerminalResume: () => void }) {
           dialog.replace(() => <DialogVariant />)
         },
       },
-      // Only for a model that has other speeds, so nothing about speeds shows for the rest.
-      ...(local.model.speed.list().length > 0
-        ? [
-            {
-              name: "speed.cycle",
-              title: "Speed cycle",
-              category: "Agent",
-              run: () => {
-                local.model.speed.cycle()
-              },
-            },
-            {
-              name: "speed.list",
-              title: "Switch model speed",
-              category: "Agent",
-              slash: { name: "speed", aliases: ["fast"] },
-              run: () => {
-                dialog.replace(() => <DialogSpeed />)
-              },
-            },
-          ]
-        : []),
       {
         name: "agent.cycle.reverse",
         title: "Agent cycle reverse",
@@ -1589,6 +1573,7 @@ function App(props: { onTerminalResume: () => void }) {
       <Show when={showReconnecting()}>
         <Reconnecting managed={client.restart !== undefined} />
       </Show>
+      <MediaHost />
       <MigrationOverlay />
       <Toast />
     </box>

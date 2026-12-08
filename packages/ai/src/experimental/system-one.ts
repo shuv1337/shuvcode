@@ -19,7 +19,7 @@ import {
   InvalidProviderOutputError,
   InvalidRequestError,
   ModelID,
-  ProviderMetadata,
+  NativeMetadata,
   Usage,
   mergeJsonRecords,
 } from "../schema/index.js"
@@ -85,7 +85,7 @@ const Response = Schema.Struct({
   usage: Schema.optional(NativeUsage),
   id: Schema.optional(Schema.String),
   provider: Schema.optional(Schema.String),
-  provider_metadata: Schema.optional(ProviderMetadata),
+  provider_metadata: Schema.optional(NativeMetadata),
 })
 
 export interface ModelInput {
@@ -189,7 +189,7 @@ export const model = <Options extends EvaluationOptions = EvaluationOptions>(cfg
                     data.usage.output_tokens,
                     undefined,
                   ),
-                  providerMetadata: { [cfg.providerMetadataKey]: data.usage },
+                  native: { [cfg.providerMetadataKey]: data.usage },
                 })
               : undefined,
             rounding: new EvaluationRounding({ probabilityDecimals: 2, scoreDecimals: 2 }),

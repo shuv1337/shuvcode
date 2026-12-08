@@ -4,8 +4,8 @@ import {
   AIError,
   type HttpOptions,
   ModelID,
+  NativeMetadata,
   ProviderID,
-  ProviderMetadata,
   RequestEncoding,
   Usage,
 } from "../schema/index.js"
@@ -207,7 +207,7 @@ export class EvaluationResponse extends Schema.Class<EvaluationResponse>("Evalua
   answers: Schema.Record(Schema.String, EvaluationAnswer),
   usage: Schema.optional(Usage),
   rounding: Schema.optional(EvaluationRounding),
-  providerMetadata: Schema.optional(ProviderMetadata),
+  providerMetadata: Schema.optional(NativeMetadata),
 }) {}
 
 export type EvaluationResponseFor<Questions extends EvaluationQuestions> = Omit<EvaluationResponse, "answers"> & {

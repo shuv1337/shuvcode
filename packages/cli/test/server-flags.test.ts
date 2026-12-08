@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test"
+import { NodeServices } from "@effect/platform-node"
+import { Console, Effect } from "effect"
+import { Command } from "effect/cli"
 import fs from "node:fs/promises"
 import path from "node:path"
+import { Commands, PrintLogs } from "../src/commands/commands"
+import type { Spec } from "../src/framework/spec"
 import { cleanProcessEnv } from "./fixture/clean-env"
+import { ServerFlags } from "../src/services/server-flags"
 import { ServiceConfig } from "../src/services/service-config"
 import { OPENCODE_VERSION } from "../src/version"
 
@@ -213,6 +219,82 @@ describe("global server flags", () => {
       await fs.rm(root, { recursive: true, force: true })
     }
   }, 45_000)
+
+  test("infers --server schemes and rejects non-http(s) values at parse time", async () => {
+    const captured: Array<{
+      readonly path: string
+      readonly server: string | undefined
+      readonly standalone: boolean
+    }> = []
+
+    function bindTree(
+      node: Spec.Any,
+      prefix: ReadonlyArray<string> = [],
+    ): Command.Command<string, unknown, unknown, unknown, never> {
+      const currentPath = [...prefix, node.name].join(" ")
+      const withHandler = node.spec.pipe(
+        Command.withHandler(() =>
+          Effect.gen(function* () {
+            const flags = yield* ServerFlags.read()
+            captured.push({
+              path: currentPath,
+              server: flags.server,
+              standalone: flags.standalone,
+            })
+          }),
+        ),
+      ) as Command.Command<string, unknown, unknown, unknown, never>
+      const children = Object.values(node.commands)
+      if (children.length === 0) return withHandler
+      return withHandler.pipe(
+        Command.withSubcommands(children.map((child) => bindTree(child, [...prefix, node.name]))),
+      ) as Command.Command<string, unknown, unknown, unknown, never>
+    }
+
+    const silentConsole: Console.Console = Object.assign(Object.create(console), {
+      log: () => {},
+      error: () => {},
+    })
+
+    const runArgs = (args: ReadonlyArray<string>) =>
+      Effect.runPromise(
+        Command.runWith(
+          bindTree(Commands).pipe(
+            Command.withGlobalFlags([PrintLogs, ServerFlags.StandaloneSetting, ServerFlags.ServerSetting]),
+          ),
+          {
+            version: OPENCODE_VERSION,
+            renderErrors: false,
+          },
+        )(args).pipe(Effect.provideService(Console.Console, silentConsole), Effect.provide(NodeServices.layer)),
+      )
+
+    const inferred = [
+      ["example.com", "https://example.com"],
+      ["example.com:8443/base", "https://example.com:8443/base"],
+      ["localhost:4096", "http://localhost:4096"],
+      ["127.0.0.1:4096", "http://127.0.0.1:4096"],
+      ["[::1]:4096", "http://[::1]:4096"],
+      ["http://example.com", "http://example.com"],
+    ]
+    for (const [server, expected] of inferred) {
+      captured.length = 0
+      await runArgs(["--server", server, "session", "list"])
+      expect(captured).toEqual([{ path: "shuvcode session list", server: expected, standalone: false }])
+    }
+
+    for (const server of ["ftp://example.com", "exa mple.com"]) {
+      captured.length = 0
+      await expect(runArgs(["--server", server, "session", "list"])).rejects.toMatchObject({
+        errors: [
+          {
+            message: `Invalid value for flag --server: "${server}". Expected an http(s) server URL or a host such as example.com`,
+          },
+        ],
+      })
+      expect(captured).toEqual([])
+    }
+  })
 })
 
 function placements(args: string[], flags: string[]) {

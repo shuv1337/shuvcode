@@ -81,7 +81,7 @@ test("strips the token before child processes and omits it from forwarded sessio
         import { Env } from "./src/env"
         import { spawnSync } from "node:child_process"
         const local = Object.hasOwn(process.env, "OSC7577_TOKEN")
-        const child = spawnSync(process.execPath, ["-p", 'Object.hasOwn(process.env, "OSC7577_TOKEN")'], { encoding: "utf8" })
+        const child = spawnSync(process.execPath, ["-e", 'process.stdout.write(String(Object.hasOwn(process.env, "OSC7577_TOKEN")))'], { encoding: "utf8" })
         if (child.status !== 0) throw new Error(child.stderr)
         process.env.OSC7577_TOKEN = "reintroduced-token"
         console.log(JSON.stringify({ local, child: child.stdout.trim(), forwarded: Object.hasOwn(Env.session(), "OSC7577_TOKEN") }))

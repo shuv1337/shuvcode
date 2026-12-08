@@ -477,7 +477,7 @@ const toolLocations = Layer.effect(
                           assistantMessageID: SessionMessage.ID.make("msg_hosted"),
                           agent: Agent.ID.make("build"),
                           model: { id: Model.ID.make("test"), providerID: Provider.ID.opencode },
-                          providerMetadataKey: "openai",
+                          metadataKey: "openai",
                           started: 0,
                         })
                         yield* publisher.publish(

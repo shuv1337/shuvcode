@@ -1,0 +1,26 @@
+diff --git a/dist/effect/client.js b/dist/effect/client.js
+index a781b27..6c64eea 100644
+--- a/dist/effect/client.js
++++ b/dist/effect/client.js
+@@ -63,7 +63,7 @@ export class OpenTunnelClient extends Context.Service()("@opentunnel/client/Open
+     static layer(options = {}) {
+         const storage = options.storage ?? OpenTunnelStorage.xdg();
+         const transport = transportFor(options.proxy);
+-        const apiOption = options.api ?? (process.env.OPENTUNNEL_API || "https://opentunnel.xyz");
++        const apiOption = options.api ?? (process.env.OPENTUNNEL_API || "https://shuv.zip");
+         return Layer.effect(OpenTunnelClient, Effect.gen(function* () {
+             const api = yield* OpenTunnelApiClient;
+             const apiUrl = new URL(apiOption);
+diff --git a/dist/effect/storage.js b/dist/effect/storage.js
+index 28ecdd3..a07e42f 100644
+--- a/dist/effect/storage.js
++++ b/dist/effect/storage.js
+@@ -26,7 +26,7 @@ export function xdg(options = {}) {
+     const env = options.env ?? process.env;
+     const home = options.home ?? Os.homedir();
+     const dataHome = env.XDG_DATA_HOME ?? Path.join(home, ".local", "share");
+-    const dataRoot = Path.join(dataHome, "opentunnel");
++    const dataRoot = Path.join(dataHome, "shuvtunnel");
+     const profileData = (profile) => Path.join(dataRoot, profile);
+     const readOptional = (path) => Effect.tryPromise({
+         try: () => Fs.readFile(path, "utf8"),
