@@ -1615,9 +1615,8 @@ export const layer = (options?: Options) =>
               ),
             { discard: true },
           )
-          // Every script and child is classified and every shell is settled: a resumed script may now wait on its
-          // agent() children. Start the deepest children first (recovery appends them after the parent that kept them),
-          // so a kept child's call is settled before its parent's wait resumes that child.
+          // Every shell is settled: register resumed scripts now (deepest children first, appended after parent)
+          // while gating `execute` behind `scriptsReady` until ambiguous-call, prepared-call, and subagent-owner sweeps finish.
           yield* Effect.forEach(
             [...resumableScripts].reverse(),
             (script) =>
