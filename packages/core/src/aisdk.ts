@@ -22,7 +22,7 @@ import {
   StreamEvent,
   AIError,
   LanguageModel,
-  ProviderMetadata,
+  NativeMetadata,
   TransportError,
   ToolResultValue,
   type ContentPart,
@@ -390,7 +390,6 @@ function modelFromLanguage(info: RuntimeInfo, language: LanguageModelV3) {
       namespaces: true,
       sanitizer: "none",
       body: {
-        schema: Schema.Unknown,
         from: (request) =>
           Effect.try({
             try: () => callOptions(request, packageName, info.modelID ?? info.id, optionKey),
@@ -572,7 +571,7 @@ function toolMessage(input: ToolMessage) {
     if (blocks === undefined) return toolResultPart(part)
     const kept = blocks.filter((item) => {
       if (item.type !== "file") return true
-      if (!item.mime.startsWith("image/") && item.mime !== "application/pdf") return true
+      if (!/^(image|audio|video)\//.test(item.mime) && item.mime !== "application/pdf") return true
       media.push({
         type: "file",
         mediaType: item.mime,
@@ -626,11 +625,11 @@ function assistantPart(part: ContentPart): AssistantContent {
         message: "AI SDK routes cannot replay native provider compaction state",
       })
     case "text":
-      return [{ type: "text", text: part.text, providerOptions: metadataProviderOptions(part.providerMetadata) }]
+      return [{ type: "text", text: part.text, providerOptions: metadataProviderOptions(part.native) }]
     case "media":
       return [{ type: "file", mediaType: part.media.mediaType, data: fileData(part.media), filename: part.filename }]
     case "reasoning":
-      return [{ type: "reasoning", text: part.text, providerOptions: metadataProviderOptions(part.providerMetadata) }]
+      return [{ type: "reasoning", text: part.text, providerOptions: metadataProviderOptions(part.native) }]
     case "tool-call":
       return [
         {
@@ -639,7 +638,7 @@ function assistantPart(part: ContentPart): AssistantContent {
           toolName: part.name,
           input: part.input,
           providerExecuted: part.providerExecuted,
-          providerOptions: metadataProviderOptions(part.providerMetadata),
+          providerOptions: metadataProviderOptions(part.native),
         },
       ]
     case "tool-result":
@@ -674,7 +673,7 @@ function toolResultPart(part: ContentPart): ToolResultContent[] {
       toolCallId: part.id,
       toolName: part.name,
       output: toolOutput(part.result),
-      providerOptions: metadataProviderOptions(part.providerMetadata),
+      providerOptions: metadataProviderOptions(part.native),
     },
   ]
 }
@@ -732,7 +731,7 @@ function requestProviderOptions(
   return { [optionKey]: options }
 }
 
-function metadataProviderOptions(input: ProviderMetadata | undefined): SharedV3ProviderOptions | undefined {
+function metadataProviderOptions(input: NativeMetadata | undefined): SharedV3ProviderOptions | undefined {
   if (!input) return undefined
   return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, jsonObject(value)]))
 }
@@ -781,31 +780,31 @@ function streamPartEvents(
     case "tool-approval-request":
       return Effect.succeed([])
     case "text-start":
-      return Effect.succeed(openFragment(state, "text", event.id, providerMetadata(event.providerMetadata)))
+      return Effect.succeed(openFragment(state, "text", event.id, nativeMetadata(event.providerMetadata)))
     case "text-delta":
       return Effect.succeed([
         ...openFragment(state, "text", event.id),
         StreamEvent.textDelta({
           id: event.id,
           text: event.delta,
-          providerMetadata: providerMetadata(event.providerMetadata),
+          native: nativeMetadata(event.providerMetadata),
         }),
       ])
     case "text-end":
-      return Effect.succeed(closeFragment(state, "text", event.id, providerMetadata(event.providerMetadata)))
+      return Effect.succeed(closeFragment(state, "text", event.id, nativeMetadata(event.providerMetadata)))
     case "reasoning-start":
-      return Effect.succeed(openFragment(state, "reasoning", event.id, providerMetadata(event.providerMetadata)))
+      return Effect.succeed(openFragment(state, "reasoning", event.id, nativeMetadata(event.providerMetadata)))
     case "reasoning-delta":
       return Effect.succeed([
         ...openFragment(state, "reasoning", event.id),
         StreamEvent.reasoningDelta({
           id: event.id,
           text: event.delta,
-          providerMetadata: providerMetadata(event.providerMetadata),
+          native: nativeMetadata(event.providerMetadata),
         }),
       ])
     case "reasoning-end":
-      return Effect.succeed(closeFragment(state, "reasoning", event.id, providerMetadata(event.providerMetadata)))
+      return Effect.succeed(closeFragment(state, "reasoning", event.id, nativeMetadata(event.providerMetadata)))
     case "tool-input-start":
       state.toolNames[event.id] = event.toolName
       return Effect.succeed([
@@ -813,7 +812,7 @@ function streamPartEvents(
           id: event.id,
           name: event.toolName,
           providerExecuted: event.providerExecuted,
-          providerMetadata: providerMetadata(event.providerMetadata),
+          native: nativeMetadata(event.providerMetadata),
         }),
       ])
     case "tool-input-delta":
@@ -825,7 +824,7 @@ function streamPartEvents(
         StreamEvent.toolInputEnd({
           id: event.id,
           name: state.toolNames[event.id] ?? "unknown",
-          providerMetadata: providerMetadata(event.providerMetadata),
+          native: nativeMetadata(event.providerMetadata),
         }),
       ])
     case "tool-call":
@@ -837,7 +836,7 @@ function streamPartEvents(
             name: event.toolName,
             input,
             providerExecuted: event.providerExecuted,
-            providerMetadata: providerMetadata(event.providerMetadata),
+            native: nativeMetadata(event.providerMetadata),
           }),
         ]),
         Effect.catch((error) =>
@@ -860,7 +859,7 @@ function streamPartEvents(
           name: event.toolName,
           result: ToolResultValue.make(event.result, event.isError ? "error" : "json"),
           providerExecuted: true,
-          providerMetadata: providerMetadata(event.providerMetadata),
+          native: nativeMetadata(event.providerMetadata),
         }),
       ])
     case "finish":
@@ -869,7 +868,7 @@ function streamPartEvents(
           reason: finishReason(event.finishReason),
           raw: event.finishReason.raw,
           usage: usage(event.usage),
-          providerMetadata: providerMetadata(event.providerMetadata),
+          native: nativeMetadata(event.providerMetadata),
         }),
       ])
     case "error":
@@ -880,28 +879,23 @@ function streamPartEvents(
 // Session persists one open text and one open reasoning fragment at a time, while AI SDK providers may overlap,
 // repeat, or omit fragment boundaries. Like the native protocol lifecycles, a start or delta for another fragment
 // closes the open one, repeated starts are ignored, and ends for fragments that are not open are dropped.
-function openFragment(state: StreamState, kind: Fragment, id: string, providerMetadata?: ProviderMetadata) {
+function openFragment(state: StreamState, kind: Fragment, id: string, native?: NativeMetadata) {
   const open = state.open[kind]
   if (open === id) return []
   state.open[kind] = id
-  const start =
-    kind === "text"
-      ? StreamEvent.textStart({ id, providerMetadata })
-      : StreamEvent.reasoningStart({ id, providerMetadata })
+  const start = kind === "text" ? StreamEvent.textStart({ id, native }) : StreamEvent.reasoningStart({ id, native })
   if (open === undefined) return [start]
   return [fragmentEnd(kind, open), start]
 }
 
-function closeFragment(state: StreamState, kind: Fragment, id: string, providerMetadata?: ProviderMetadata) {
+function closeFragment(state: StreamState, kind: Fragment, id: string, native?: NativeMetadata) {
   if (state.open[kind] !== id) return []
   state.open[kind] = undefined
-  return [fragmentEnd(kind, id, providerMetadata)]
+  return [fragmentEnd(kind, id, native)]
 }
 
-function fragmentEnd(kind: Fragment, id: string, providerMetadata?: ProviderMetadata) {
-  return kind === "text"
-    ? StreamEvent.textEnd({ id, providerMetadata })
-    : StreamEvent.reasoningEnd({ id, providerMetadata })
+function fragmentEnd(kind: Fragment, id: string, native?: NativeMetadata) {
+  return kind === "text" ? StreamEvent.textEnd({ id, native }) : StreamEvent.reasoningEnd({ id, native })
 }
 
 function usage(input: Extract<LanguageModelV3StreamPart, { type: "finish" }>["usage"]): UsageInput | undefined {
@@ -924,8 +918,8 @@ function finishReason(value: LanguageModelV3FinishReason): FinishReason {
   return value.unified === "other" ? "unknown" : value.unified
 }
 
-function providerMetadata(value: unknown) {
-  return Schema.is(ProviderMetadata)(value) ? value : undefined
+function nativeMetadata(value: unknown) {
+  return Schema.is(NativeMetadata)(value) ? value : undefined
 }
 
 function jsonObject(input: Record<string, unknown>) {

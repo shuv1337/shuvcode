@@ -139,6 +139,9 @@ export const Info = Schema.Struct({
       image_preview: Schema.optional(Schema.Boolean).annotate({
         description: "Show image attachment previews above the prompt input",
       }),
+      hints: Schema.optional(Schema.Boolean).annotate({
+        description: "Show the agent and command palette shortcut hints under the prompt input",
+      }),
     }),
   ).annotate({ description: "Prompt input behavior" }),
   session: Schema.optional(

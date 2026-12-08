@@ -93,6 +93,7 @@ export const Options = Schema.Struct({
   claude: Schema.optional(Schema.Boolean),
   file: Schema.optional(Schema.String),
   content: Schema.optional(Schema.String),
+  debounce: Schema.optional(Schema.DurationFromString),
 })
 export type Options = typeof Options.Type
 
@@ -535,7 +536,7 @@ export const layer = (options?: Options) =>
       // Subscribe eagerly so synchronous watch readiness isn't dropped.
       const pendingReloads = yield* PubSub.subscribe(reloads)
       yield* Stream.fromSubscription(pendingReloads).pipe(
-        Stream.debounce("100 millis"),
+        Stream.debounce(options?.debounce ?? "100 millis"),
         Stream.runForEach(() =>
           reload().pipe(Effect.catchCause((cause) => Effect.logError("failed to reload config", { cause }))),
         ),

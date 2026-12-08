@@ -12,12 +12,12 @@ pub fn server_info() -> Call<ServerInfoOutput> {
 
 /// `POST /api/pair` (`pair`)
 pub fn server_pair() -> Call<ServerPairOutput> {
-    Call::new("POST", "/api/pair".to_owned(), Reply::Json, 200, &[400, 401])
+    Call::new("POST", "/api/pair".to_owned(), Reply::Json, 200, &[400, 401, 403])
 }
 
 /// `GET /auth/connect/:code` (`connect`)
 pub fn server_connect(input: &ServerConnectInput) -> Call<ServerConnectOutput> {
-    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401]);
+    let mut call = Call::new("GET", String::new(), Reply::Json, 200, &[400, 401, 403]);
     call.path = format!("/auth/connect/{}", call.param(&input.code));
     call
 }
@@ -1755,6 +1755,9 @@ pub fn experimental_artifacts_create(
     if let Some(value) = &input.provider {
         call.field("provider", value);
     }
+    if let Some(value) = &input.visibility {
+        call.field("visibility", value);
+    }
     if let Some(value) = &input.session_id {
         call.field("sessionID", value);
     }
@@ -3258,6 +3261,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 files: field(input, "files")?,
                 entry: field(input, "entry")?,
                 provider: field(input, "provider")?,
+                visibility: field(input, "visibility")?,
                 session_id: field(input, "sessionID")?,
             })
             .cast())

@@ -317,13 +317,10 @@ describe("OpenAIPlugin", () => {
             model.body = { service_tier: "ultrafast" }
             model.cost = paidCost
           })
-          // A catalog speed variant sets the service tier through model settings.
+          // A catalog variant sets the service tier through model settings.
           catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-6.2-sol-ultrafast"), (model) => {
             model.modelID = Model.ID.make("gpt-6.2-sol")
             model.settings = { serviceTier: "ultrafast" }
-            model.experimental = {
-              speed: { base: Model.ID.make("gpt-6.2-sol"), id: "ultrafast", faster: true },
-            }
             model.cost = paidCost
           })
           // Negative cases
@@ -342,9 +339,6 @@ describe("OpenAIPlugin", () => {
           catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-6.2-sol-flex"), (model) => {
             model.modelID = Model.ID.make("gpt-6.2-sol")
             model.settings = { serviceTier: "flex" }
-            model.experimental = {
-              speed: { base: Model.ID.make("gpt-6.2-sol"), id: "flex", faster: false },
-            }
           })
           catalog.models.update(Provider.ID.openai, Model.ID.make("gpt-7-ultrafast"), (model) => {
             model.modelID = Model.ID.make("gpt-7")

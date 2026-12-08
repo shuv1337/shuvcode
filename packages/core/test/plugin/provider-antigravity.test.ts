@@ -531,7 +531,7 @@ it.effect(
         assistantMessageID,
         agent: identity.agent,
         model: identity.model,
-        providerMetadataKey: "google",
+        metadataKey: "google",
         started: 0,
       })
 

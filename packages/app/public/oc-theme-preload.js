@@ -16,7 +16,10 @@
 
   // S2Code Dark is the default theme; its deep background is checked against the theme file in theme-preload.test.ts.
   var s2 = themeId === "s2-dark"
-  var background = s2 ? (isDark ? "#121923" : "#eff2f9") : isDark ? "#080808" : "#fafafa"
+  var fallback = s2 ? (isDark ? "#121923" : "#eff2f9") : isDark ? "#080808" : "#fafafa"
+  // A custom theme's cached background, so the page keeps its colour until the bundle applies the theme.
+  var cachedBg = themeId === "oc-2" || s2 ? null : read("opencode-theme-bg-" + mode)
+  var background = cachedBg || fallback
 
   document.documentElement.dataset.theme = themeId
   document.documentElement.dataset.colorScheme = mode

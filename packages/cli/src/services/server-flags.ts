@@ -1,5 +1,6 @@
 import { Effect, Option } from "effect"
 import { Flag, GlobalFlag } from "effect/cli"
+import { inferServerURL } from "./service-urls"
 
 export const StandaloneSetting = GlobalFlag.Setting("standalone")({
   flag: Flag.Boolean("standalone").pipe(
@@ -15,6 +16,7 @@ export const ServerSetting = GlobalFlag.Setting("server")({
     Flag.withDescription(
       "Connect client commands to a server URL; unsupported by service, pair, acp, serve, mcp add, and plugin add/update/remove",
     ),
+    Flag.mapTryCatch(inferServerURL, () => "Expected an http(s) server URL or a host such as example.com"),
     Flag.optional,
   ),
 })

@@ -105,7 +105,7 @@ shuvcode service restart
 shuvcode service status
 ```
 
-## [API](https://opencode.ai/docs/api)
+## [API](https://opencode.ai/docs/build/api)
 
 The server exposes an HTTP API described at `/openapi.json` (and published at
 <https://opencode.ai/docs/openapi.json>).

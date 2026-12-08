@@ -1,3 +1,4 @@
+import { internal } from "../../src/api-internal.js"
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
 import { HttpClientRequest } from "effect/http"
@@ -121,7 +122,7 @@ describe("Anthropic Messages route", () => {
             Message.assistant([{ type: "reasoning", text: "" }]),
             Message.assistant([
               { type: "text", text: "" },
-              { type: "reasoning", text: "", providerMetadata: { anthropic: { signature: "sig_1" } } },
+              { type: "reasoning", text: "", native: { anthropic: { signature: "sig_1" } } },
             ]),
           ],
           cache: "none",
@@ -242,7 +243,7 @@ describe("Anthropic Messages route", () => {
     Effect.gen(function* () {
       const fast = { ...request, native: { speed: "fast" } }
       const compiled = yield* compileRequest(fast)
-      const prepared = yield* prepareTransport(compiled.model.api, compiled.body, fast)
+      const prepared = yield* prepareTransport(internal(compiled.model.api), compiled.body, fast)
 
       expect(compiled.body.speed).toBe("fast")
       expect(prepared.request.headers["anthropic-beta"]).toBe("interleaved-thinking-2025-05-14,fast-mode-2026-02-01")
@@ -1058,17 +1059,17 @@ describe("Anthropic Messages route", () => {
           model,
           prompt: [
             MediaPart.make(Media.base64("AQID", "image/png"), {
-              providerMetadata: {
+              native: {
                 anthropic: { file_id: "file_img", transformations: { oversized_image: "downsize" } },
               },
             }),
             MediaPart.make(Media.url("https://example.com/report.pdf", { mediaType: "application/pdf" }), {
               filename: "report.pdf",
-              providerMetadata: { anthropic: { context: "Q3", citations: { enabled: true } } },
+              native: { anthropic: { context: "Q3", citations: { enabled: true } } },
             }),
             MediaPart.make(Media.base64("aGk=", "text/plain"), {
               filename: "notes.txt",
-              providerMetadata: { anthropic: { title: "Notes" } },
+              native: { anthropic: { title: "Notes" } },
             }),
           ],
           cache: "none",
@@ -1100,7 +1101,7 @@ describe("Anthropic Messages route", () => {
           model,
           prompt: [
             MediaPart.make(Media.base64("AQID", "image/png"), {
-              providerMetadata: { anthropic: { transformations: { oversized_image: "shrink" } } },
+              native: { anthropic: { transformations: { oversized_image: "shrink" } } },
             }),
           ],
         }),
@@ -1267,9 +1268,7 @@ describe("Anthropic Messages route", () => {
         ai.request({
           model,
           messages: [
-            Message.assistant([
-              { type: "reasoning", text: "thinking", providerMetadata: { anthropic: { signature: "sig_1" } } },
-            ]),
+            Message.assistant([{ type: "reasoning", text: "thinking", native: { anthropic: { signature: "sig_1" } } }]),
           ],
         }),
       )
@@ -1370,7 +1369,7 @@ describe("Anthropic Messages route", () => {
             Effect.provide(fixedResponse(body)),
           )
           expect(response.message.content).toEqual([
-            { type: "reasoning", text: "Reasoning.", providerMetadata: { "custom-gateway": { signature } } },
+            { type: "reasoning", text: "Reasoning.", native: { "custom-gateway": { signature } } },
           ])
           return yield* compileRequest(ai.request({ model: glm, messages: [response.message], cache: "none" }))
         })
@@ -1392,7 +1391,7 @@ describe("Anthropic Messages route", () => {
           model: LanguageModel.make({ ...glm, compatibility: { requireSignature: true } }),
           messages: [
             Message.assistant([
-              { type: "reasoning", text: "Reasoning.", providerMetadata: { "custom-gateway": { signature: "" } } },
+              { type: "reasoning", text: "Reasoning.", native: { "custom-gateway": { signature: "" } } },
             ]),
           ],
           cache: "none",
@@ -1409,8 +1408,8 @@ describe("Anthropic Messages route", () => {
           model,
           messages: [
             Message.assistant([
-              { type: "reasoning", text: "", providerMetadata: { anthropic: { redactedData: "opaque_1" } } },
-              { type: "reasoning", text: "visible", providerMetadata: { anthropic: { signature: "sig_1" } } },
+              { type: "reasoning", text: "", native: { anthropic: { redactedData: "opaque_1" } } },
+              { type: "reasoning", text: "visible", native: { anthropic: { signature: "sig_1" } } },
             ]),
           ],
         }),
@@ -1497,20 +1496,20 @@ describe("Anthropic Messages route", () => {
       )
 
       expect(response.message.content).toMatchObject([
-        { type: "reasoning", text: "Thinking.", providerMetadata: { "custom-anthropic": { signature: "custom_sig" } } },
-        { type: "reasoning", text: "", providerMetadata: { "custom-anthropic": { redactedData: "custom_redacted" } } },
+        { type: "reasoning", text: "Thinking.", native: { "custom-anthropic": { signature: "custom_sig" } } },
+        { type: "reasoning", text: "", native: { "custom-anthropic": { redactedData: "custom_redacted" } } },
         { type: "tool-call", id: "custom_tool", providerExecuted: true },
         {
           type: "tool-result",
           providerExecuted: true,
-          providerMetadata: { "custom-anthropic": { blockType: "web_search_tool_result", result } },
+          native: { "custom-anthropic": { blockType: "web_search_tool_result", result } },
         },
       ])
-      expect(response.usage?.providerMetadata).toEqual({
+      expect(response.usage?.native).toEqual({
         "custom-anthropic": { input_tokens: 5, custom_start: true, output_tokens: 2, custom_terminal: true },
       })
       expect(response.events.at(-1)).toMatchObject({
-        providerMetadata: { "custom-anthropic": { stopSequence: "custom_stop" } },
+        native: { "custom-anthropic": { stopSequence: "custom_stop" } },
       })
 
       const prepared = yield* compileRequest(
@@ -1566,13 +1565,13 @@ describe("Anthropic Messages route", () => {
       const reasoningEnds = response.events.filter((event) => event.type === "reasoning-end")
       expect(reasoningEnds).toHaveLength(1)
       expect(reasoningEnds[0]).toMatchObject({
-        providerMetadata: { "custom-anthropic": { signature: "sig_1" } },
+        native: { "custom-anthropic": { signature: "sig_1" } },
       })
       expect(response.message.content).toEqual([
         {
           type: "reasoning",
           text: "Reasoning.",
-          providerMetadata: { "custom-anthropic": { signature: "sig_1" } },
+          native: { "custom-anthropic": { signature: "sig_1" } },
         },
       ])
 
@@ -1616,19 +1615,19 @@ describe("Anthropic Messages route", () => {
         totalTokens: 8,
       })
       expect(response.events.find((event) => event.type === "reasoning-end")).toMatchObject({
-        providerMetadata: { anthropic: { signature: "sig_1" } },
+        native: { anthropic: { signature: "sig_1" } },
       })
       expect(response.events.filter((event) => event.type === "reasoning-end")).toHaveLength(1)
       expect(response.events.find((event) => event.type === "reasoning-delta" && event.text === "")).toBeUndefined()
       expect(response.message.content).toEqual([
         { type: "text", text: "Hello!" },
-        { type: "reasoning", text: "thinking", providerMetadata: { anthropic: { signature: "sig_1" } } },
+        { type: "reasoning", text: "thinking", native: { anthropic: { signature: "sig_1" } } },
       ])
       expect(response.events.at(-1)).toMatchObject({
         type: "finish",
         reason: "stop",
         raw: "end_turn",
-        providerMetadata: { anthropic: { stopSequence: "\n\nHuman:" } },
+        native: { anthropic: { stopSequence: "\n\nHuman:" } },
       })
     }),
   )
@@ -1651,7 +1650,7 @@ describe("Anthropic Messages route", () => {
         ),
       )
 
-      expect(response.usage).toMatchObject({ inputTokens: 5, outputTokens: 2, cost: 0 })
+      expect(response.usage).toMatchObject({ inputTokens: 5, outputTokens: 2, cost: { usd: 0, source: "provider" } })
     }),
   )
 
@@ -1674,7 +1673,11 @@ describe("Anthropic Messages route", () => {
         ),
       )
 
-      expect(response.usage).toMatchObject({ inputTokens: 5, outputTokens: 2, cost: 0.04473525 })
+      expect(response.usage).toMatchObject({
+        inputTokens: 5,
+        outputTokens: 2,
+        cost: { usd: 0.04473525, source: "provider" },
+      })
     }),
   )
 
@@ -1704,7 +1707,7 @@ describe("Anthropic Messages route", () => {
         reason: "stop",
         raw: "end_turn",
         usage: { inputTokens: 5, outputTokens: 10, totalTokens: 15 },
-        providerMetadata: { anthropic: { stopSequence: "X" } },
+        native: { anthropic: { stopSequence: "X" } },
       })
     }),
   )
@@ -1931,7 +1934,7 @@ describe("Anthropic Messages route", () => {
         outputTokens: 8,
         reasoningTokens: 3,
         totalTokens: 15,
-        providerMetadata: {
+        native: {
           anthropic: {
             input_tokens: null,
             cache_read_input_tokens: 2,
@@ -1973,7 +1976,7 @@ describe("Anthropic Messages route", () => {
       )
 
       expect(response.message.content).toEqual([
-        { type: "reasoning", text: "", providerMetadata: { anthropic: { signature: "sig_1" } } },
+        { type: "reasoning", text: "", native: { anthropic: { signature: "sig_1" } } },
       ])
 
       const prepared = yield* compileRequest(ai.request({ model, messages: [response.message], cache: "none" }))
@@ -2004,10 +2007,10 @@ describe("Anthropic Messages route", () => {
       )
 
       expect(response.message.content).toEqual([
-        { type: "reasoning", text: "", providerMetadata: { anthropic: { signature: "sig_1" } } },
+        { type: "reasoning", text: "", native: { anthropic: { signature: "sig_1" } } },
       ])
       expect(response.events.find((event) => event.type === "reasoning-end")).toMatchObject({
-        providerMetadata: { anthropic: { signature: "sig_1" } },
+        native: { anthropic: { signature: "sig_1" } },
       })
     }),
   )
@@ -2071,10 +2074,10 @@ describe("Anthropic Messages route", () => {
       const response = yield* generateResponse(request).pipe(Effect.provide(fixedResponse(body)))
 
       expect(response.events.find((event) => event.type === "reasoning-start")).toMatchObject({
-        providerMetadata: { anthropic: { redactedData: "opaque_1" } },
+        native: { anthropic: { redactedData: "opaque_1" } },
       })
       expect(response.message.content).toEqual([
-        { type: "reasoning", text: "", providerMetadata: { anthropic: { redactedData: "opaque_1" } } },
+        { type: "reasoning", text: "", native: { anthropic: { redactedData: "opaque_1" } } },
         { type: "text", text: "Hello" },
       ])
     }),
@@ -2260,7 +2263,7 @@ describe("Anthropic Messages route", () => {
         cacheReadInputTokens: undefined,
         cacheWriteInputTokens: undefined,
         totalTokens: 6,
-        providerMetadata: { anthropic: { input_tokens: 5, output_tokens: 1 } },
+        native: { anthropic: { input_tokens: 5, output_tokens: 1 } },
       })
 
       expect(response.toolCalls).toEqual([
@@ -2270,7 +2273,7 @@ describe("Anthropic Messages route", () => {
           name: "lookup",
           input: { query: "weather" },
           providerExecuted: undefined,
-          providerMetadata: undefined,
+          native: undefined,
         },
       ])
       expect(response.events).toEqual([
@@ -2283,20 +2286,20 @@ describe("Anthropic Messages route", () => {
           text: ':"weather"}',
           input: { query: "weather" },
         },
-        { type: "tool-input-end", id: "call_1", name: "lookup", providerMetadata: undefined },
+        { type: "tool-input-end", id: "call_1", name: "lookup", native: undefined },
         {
           type: "tool-call",
           id: "call_1",
           name: "lookup",
           input: { query: "weather" },
           providerExecuted: undefined,
-          providerMetadata: undefined,
+          native: undefined,
         },
         {
           type: "finish",
           reason: "tool-calls",
           raw: "tool_use",
-          providerMetadata: undefined,
+          native: undefined,
           usage,
         },
       ])
@@ -2593,7 +2596,7 @@ describe("Anthropic Messages route", () => {
         providerExecuted: true,
         // The complete payload rides in provider metadata as irreducible replay
         // state for later stateless requests.
-        providerMetadata: {
+        native: {
           anthropic: {
             blockType: "web_search_tool_result",
             result: [{ type: "web_search_result", url: "https://example.com", title: "Example" }],

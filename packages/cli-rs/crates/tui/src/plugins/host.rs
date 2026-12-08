@@ -22,6 +22,7 @@ use opencode_store::location::{Catalog, Location, LocationData};
 use opencode_ui::dialog::DialogKeymap;
 use opencode_ui::markdown::CodeBlockRenderers;
 
+use crate::dialogs::experiments::EXPERIMENTS;
 use crate::features::attention::focus::When;
 use crate::features::attention::notify::{self, Request, Sound};
 use crate::prelude::*;
@@ -164,14 +165,17 @@ impl Host for Tui {
 
     fn slow(&self, id: &str, cost: &str) {
         // A failed or disabled plugin already has its own report.
-        if !self.plugins.entries().iter().any(|entry| entry.id == id && entry.status == Status::Active) {
+        let entries = self.plugins.entries();
+        let Some(entry) = entries.iter().find(|entry| entry.id == id && entry.status == Status::Active) else { return };
+        tell_plugins(self);
+        // A slow built-in is ours to fix, and a stalled machine can cause it: the log and `/plugins` say so.
+        if entry.source == opencode_plugin::Source::Builtin {
             return;
         }
         let options = ToastOptions::new(Variant::Warning, format!("{cost}. Run /plugins for details."))
             .title(format!("Plugin is slow: {id}"))
             .keep();
-        tell_plugins(self);
-        // Keep the manager available to reopen `/plugins`.
+        // Keep the manager available to reopen `/plugins`, also one that replaces ours.
         if id == super::manager::ID {
             return self.toasts.show(options);
         }
@@ -448,10 +452,14 @@ impl Host for Tui {
     }
 
     fn read(&self, f: &mut dyn FnMut(&dyn abi::Read)) {
+        self.read_by(None, f);
+    }
+
+    fn read_by(&self, built_in: Option<&str>, f: &mut dyn FnMut(&dyn abi::Read)) {
         // One store snapshot for every read within `f`, a whole plugin call, which reads again and again: the reads
         // nest in this one, and a batch that arrives meanwhile applies once the call returns. Every read is pure, so
-        // nothing writes the store inside it.
-        self.data.read(|_| f(&Reader { tui: self, theme: OnceCell::new() }));
+        // nothing writes the store inside it, apart from the footer's ring image below.
+        self.data.read(|_| f(&Reader { tui: self, theme: OnceCell::new(), built_in }));
     }
 
     fn local_revision(&self) -> Option<u64> {
@@ -574,6 +582,13 @@ impl Host for Tui {
             drop(push);
         }))
     }
+}
+
+/// Has every mounted claim render again as after a resize.
+pub(crate) fn tell_size(tui: &Tui) {
+    let watchers: Vec<Rc<Push>> = tui.reads.watchers.borrow().iter().filter_map(Weak::upgrade).collect();
+    watchers.iter().for_each(|push| push(&abi::Changed { size: true, ..abi::Changed::default() }));
+    tui.app.request_redraw();
 }
 
 /// Advance the shared local revision before notifying watchers, once per change.
@@ -792,6 +807,8 @@ impl Reads {
 struct Reader<'a> {
     tui: &'a Tui,
     theme: OnceCell<Theme>,
+    /// The built-in plugin whose call reads, in process; `None` for any other plugin.
+    built_in: Option<&'a str>,
 }
 
 impl Reader<'_> {
@@ -1041,6 +1058,34 @@ impl abi::Read for Reader<'_> {
     }
 
     fn setting(&self, name: &str) -> Option<Value> {
+        // The experiments read as `experimental.<id>`, so the built-in footer follows `quiet-chrome`; no plugin sets them.
+        let experiment =
+            name.strip_prefix("experimental.").filter(|id| EXPERIMENTS.iter().any(|known| known.id == *id));
+        if let Some(id) = experiment {
+            return Some(Value::Bool(self.tui.settings.experiment(id)));
+        }
+        // The setting that shows the session's cost in the quiet footer. A constant, so the event-name scan
+        // (`api-types/tests/event_names.rs`) does not read the comparison as an event.
+        const FOOTER_COST: &str = "session.footer_cost";
+        if name == FOOTER_COST {
+            return Some(Value::Bool(crate::frame::session_cost(self.tui)));
+        }
+        // How the footer draws its context ring, resolved to what this terminal can show; a constant for the same scan.
+        const CONTEXT_RING: &str = "session.context_ring";
+        if name == CONTEXT_RING {
+            return Some(crate::frame::ring::context_ring(self.tui));
+        }
+        // The id of the ring's image at a percent in a colour, `session.context_ring.image.<percent>.<#rrggbbaa>`,
+        // which the host sends to the terminal for its Unicode placeholder. Only the built-in footer gets it: the read
+        // sends image data, which no other plugin may make the host do.
+        if let Some(image) = name.strip_prefix("session.context_ring.image.") {
+            if self.built_in != Some(super::prompt_footer::ID) {
+                return None;
+            }
+            let (percent, color) = image.split_once('.')?;
+            let id = crate::frame::ring::image(self.tui, percent.parse().ok()?, abi::Rgba::parse(color)?)?;
+            return Some(Value::from(id));
+        }
         let path = setting_path(name)?;
         let config = self.tui.settings.info().to_value();
         path.iter().try_fold(&config, |value, key| value.get(key)).filter(|value| !value.is_null()).cloned()

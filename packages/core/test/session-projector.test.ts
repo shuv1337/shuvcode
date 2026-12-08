@@ -45,6 +45,8 @@ import { testEffect } from "./lib/effect"
 import { makeDurableObjectStorage } from "./fixture/durable-object-storage"
 import { Snapshot } from "@opencode/core/snapshot"
 
+import { SessionMessageUpdater } from "@opencode/core/session/message-updater"
+
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([Database.node, Bus.node, SessionProjector.node, SessionInbox.node, SessionStore.node]),
@@ -2957,6 +2959,39 @@ describe("SessionProjector", () => {
       ).toEqual([[0, 1, 2], [0]])
       for (const row of yield* messageRows(db, sessionID))
         if (row.type === "assistant") expect(row.data).toMatchObject({ content: [] })
+    }),
+  )
+
+  it.effect("returns Effect.void from SessionMessageUpdater.update on non-message durable events", () =>
+    Effect.gen(function* () {
+      yield* seedSession()
+      const bus = yield* Bus.Service
+      const event = yield* bus.publish(SessionEvent.Created, {
+        sessionID: Session.ID.make("ses_updater_noop"),
+        projectID: Project.ID.global,
+        location: { directory: AbsolutePath.make("/project") },
+        slug: "updater-noop",
+        version: "test",
+      })
+      const fail = () => Effect.die(new Error("unexpected adapter call"))
+      const adapter: SessionMessageUpdater.Adapter = {
+        getAgent: fail,
+        getModel: fail,
+        getLocation: fail,
+        getCurrentAssistant: fail,
+        getLatestAssistant: fail,
+        getAssistant: fail,
+        getShell: fail,
+        getCompaction: fail,
+        updateAssistant: fail,
+        appendAssistantPart: fail,
+        updateAssistantPart: fail,
+        replaceAssistantParts: fail,
+        updateShell: fail,
+        updateCompaction: fail,
+        appendMessage: fail,
+      }
+      expect(yield* SessionMessageUpdater.update(adapter, event)).toBeUndefined()
     }),
   )
 })

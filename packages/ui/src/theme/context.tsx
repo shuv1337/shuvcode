@@ -34,6 +34,8 @@ const STORAGE_KEYS = {
   COLOR_SCHEME: "opencode-color-scheme",
   THEME_CSS_LIGHT: "opencode-theme-css-light",
   THEME_CSS_DARK: "opencode-theme-css-dark",
+  THEME_BG_LIGHT: "opencode-theme-bg-light",
+  THEME_BG_DARK: "opencode-theme-bg-dark",
 } as const
 
 const THEME_STYLE_ID = "oc-theme"
@@ -158,6 +160,8 @@ function drop(key: string) {
 function clear() {
   drop(STORAGE_KEYS.THEME_CSS_LIGHT)
   drop(STORAGE_KEYS.THEME_CSS_DARK)
+  drop(STORAGE_KEYS.THEME_BG_LIGHT)
+  drop(STORAGE_KEYS.THEME_BG_DARK)
 }
 
 function ensureThemeStyleElement(): HTMLStyleElement {
@@ -272,6 +276,7 @@ function applyThemeCss(theme: DesktopTheme, themeId: string, mode: ResolvedMode)
   if (meta) meta.setAttribute("content", rootBg)
 }
 
+// The preload script restores these on the next start, before the bundle runs.
 function cacheThemeVariants(theme: DesktopTheme) {
   for (const mode of ["light", "dark"] as const) {
     const isDark = mode === "dark"
@@ -280,6 +285,7 @@ function cacheThemeVariants(theme: DesktopTheme) {
     const css = themeToCss(tokens)
     const v2 = themeV2ToCss(resolveThemeVariantV2(variant, isDark))
     write(isDark ? STORAGE_KEYS.THEME_CSS_DARK : STORAGE_KEYS.THEME_CSS_LIGHT, `${css}\n  ${v2}`)
+    write(isDark ? STORAGE_KEYS.THEME_BG_DARK : STORAGE_KEYS.THEME_BG_LIGHT, getThemeCss(theme, mode).rootBg)
   }
 }
 

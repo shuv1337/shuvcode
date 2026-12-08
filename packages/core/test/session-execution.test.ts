@@ -21,7 +21,9 @@ import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { ToolActivity } from "@opencode/core/tool-activity"
 import { execute } from "@opencode/core/tool/runtime"
+import { CodeModeRepl } from "@opencode/core/codemode/repl"
 import { CodeModeSnapshotFile } from "@opencode/core/codemode/snapshot-file"
+import { CodeModeSnapshots } from "@opencode/core/codemode/snapshots"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
 import { SubagentJob } from "@opencode/core/session/subagent-job"
 import { SessionEvent } from "@opencode/core/session/event"
@@ -52,7 +54,21 @@ import { ID } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
 import { daemonShells } from "./fixture/shell-daemon"
 import { CallID } from "@opencode/schema/tool"
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Logger, Schedule, Schema, Scope, Stream } from "effect"
+import {
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Logger,
+  Option,
+  Schedule,
+  Schema,
+  Scope,
+  Stream,
+} from "effect"
 import { eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 import { noToolCalls } from "./lib/tool"
@@ -66,6 +82,7 @@ const it = testEffect(
       SessionInbox.node,
       Job.node,
       KV.node,
+      CodeModeRepl.node,
       CodeModeSnapshotFile.node,
       Session.node,
     ]),
@@ -1148,7 +1165,7 @@ describe("SessionRestart background recovery", () => {
     }),
   )
 
-  it.live("stops and releases a dead worker's Code Mode shells and cancels its saved durable calls", () =>
+  it.live("stops and releases a dead worker's Code Mode shells", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const store = yield* SessionStore.Service
@@ -1160,7 +1177,6 @@ describe("SessionRestart background recovery", () => {
         metadata: { [CodeModeAgents.METADATA_KEY]: { childID: worker, structured: false, closed: true } },
       })
       const execute = yield* seedToolCall(bus, worker, "call-execute", "execute")
-      yield* seedToolCall(bus, worker, "call-durable", "fake_durable", { token: "work-1" })
 
       const daemon = yield* daemonShells()
       const [command, backgrounded] = yield* daemon.withShell("/project", (shell) =>
@@ -1185,18 +1201,6 @@ describe("SessionRestart background recovery", () => {
       // Only the background job knows this command: the shell job sweep alone must stop and release it.
       yield* seedBackground(jobs, worker, [{ id: "call-background", shellID: backgrounded.id, command: "sleep 60" }])
 
-      const cancels: Array<{ token: string }> = []
-      const durable: Tool.Info & { readonly id: string } = {
-        id: "fake_durable",
-        name: "fake_durable",
-        description: "Records its cancel.",
-        input: Schema.Struct({}),
-        execute: Tool.durable<{}, undefined, { token: string }>({
-          start: () => Effect.succeed({ token: "new" }),
-          wait: () => Effect.die("unused"),
-          cancel: (data) => Effect.sync(() => void cancels.push(data)),
-        }),
-      }
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
       const shell = yield* daemon.openShell("/project")
@@ -1206,14 +1210,9 @@ describe("SessionRestart background recovery", () => {
         undefined,
         undefined,
         shell,
-        Layer.mock(Tool.Service, {
-          list: () => Effect.succeed([durable]),
-          transform: () => Effect.die("unused"),
-        }),
       )
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
 
-      expect(cancels).toEqual([{ token: "work-1" }])
       const processOf = (id: string) => daemon.daemon.processes.find((item) => item.pipe?.metadata.id === id)
       for (const shell of [command, backgrounded]) {
         const process = processOf(shell.id)
@@ -1273,12 +1272,8 @@ describe("SessionRestart background recovery", () => {
         message.type === "assistant" ? message.content.filter((part) => part.type === "tool") : [],
       )
       expect(parts).toMatchObject([{ id: "call-execute", state: { status: "error", error: { type: "aborted" } } }])
-      // The worker has no turn left to promote the notice: it stays in its inbox, admitted once.
-      const notices = (yield* SessionInbox.list(database.db, worker)).filter(
-        (item) => item.type === "synthetic" && item.payload.metadata?.source === "codemode",
-      )
-      expect(notices).toHaveLength(1)
-      expect(notices[0]).toMatchObject({ payload: { metadata: { jobID: runID, state: "cancelled" } } })
+      // A dead worker is never told its script was interrupted: no notice is admitted to wake it.
+      expect(yield* SessionInbox.list(database.db, worker)).toEqual([])
 
       const process = daemon.daemon.processes.find((item) => item.pipe?.metadata.id === command.id)
       expect(process && daemon.signals(process.id)).toContain("SIGTERM")
@@ -1288,25 +1283,22 @@ describe("SessionRestart background recovery", () => {
     }),
   )
 
-  it.live("drops a dead worker's script job without reporting its settled call again", () =>
+  // A dead worker's script is discarded and its running part failed, but no notice is admitted: one would wake the
+  // worker for a turn nobody waits on.
+  it.live("does not wake a dead worker for its interrupted Code Mode call", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
+      const store = yield* SessionStore.Service
       const jobs = yield* Job.Service
       const bus = yield* Bus.Service
-      const worker = Session.ID.make("ses_orphaned_worker_settled_call")
-      const runID = "cm_orphaned_settled_run"
+      const snapshots = yield* CodeModeSnapshots.Service
+      const worker = Session.ID.make("ses_dead_worker_silent")
       yield* seedSessions(database, [worker], {
-        metadata: { [CodeModeAgents.METADATA_KEY]: { childID: worker, structured: false } },
+        time_suspended: Date.now(),
+        metadata: { [CodeModeAgents.METADATA_KEY]: { childID: worker, structured: false, closed: true } },
       })
-      // The shutdown settled the worker's call as interrupted but left its snapshot and the script's job row.
-      const execute = yield* seedToolCall(bus, worker, "call-execute", "execute", { runID })
-      yield* bus.publish(SessionEvent.Tool.Failed, {
-        sessionID: worker,
-        assistantMessageID: execute.assistantMessageID,
-        id: execute.callID,
-        error: { type: "aborted", message: "Tool execution interrupted" },
-        executed: false,
-      })
+      const runID = "cm_dead_worker_silent"
+      yield* seedToolCall(bus, worker, "call-execute", "execute", { runID })
       yield* jobs.start({
         id: runID,
         type: "codemode",
@@ -1314,186 +1306,29 @@ describe("SessionRestart background recovery", () => {
         run: Effect.never,
       })
       yield* jobs.background(runID)
+      yield* snapshots.write(runID, { fingerprint: "test", runID, sessionID: worker, state: {} }, new Uint8Array())
 
+      const drained: Session.ID[] = []
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const context = yield* buildExecution(scope, ({ sessionID }) =>
-        SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
-      )
+      const context = yield* buildExecution(scope, ({ sessionID }) => Effect.sync(() => void drained.push(sessionID)))
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
 
+      // The worker stays asleep even though its script was interrupted: no notice sits in its inbox to wake it.
       expect(yield* SessionInbox.list(database.db, worker)).toEqual([])
-      expect(yield* jobs.pendingBackground).toEqual([])
-    }),
-  )
-
-  it.live("stops a dead worker's shells without releasing them with full_codemode off", () =>
-    Effect.gen(function* () {
-      const database = yield* Database.Service
-      const store = yield* SessionStore.Service
-      const jobs = yield* Job.Service
-      const bus = yield* Bus.Service
-      const worker = Session.ID.make("ses_dead_worker_shells_flag_off")
-      yield* seedSessions(database, [worker], {
-        time_suspended: Date.now(),
-        metadata: { [CodeModeAgents.METADATA_KEY]: { childID: worker, structured: false, closed: true } },
+      yield* Effect.sleep(50)
+      expect(drained).toEqual([])
+      expect(yield* shellCallState(store, worker)).toMatchObject({
+        status: "error",
+        error: { type: "aborted", message: "Interrupted by server restart." },
       })
-      // A plain shell call and a backgrounded shell job are the two boot paths that stop a dead worker's commands.
-      const assistantMessageID = yield* seedShellCall(bus, worker, "call-shell-plain")
-      const daemon = yield* daemonShells()
-      const [direct, backgrounded] = yield* daemon.withShell("/project", (shell) =>
-        Effect.all([
-          shell.create({
-            shell: "/bin/sh",
-            command: "sleep 60",
-            cwd: "/tmp",
-            retain: true,
-            toolCall: { sessionID: worker, assistantMessageID, callID: "call-shell-plain" },
-          }),
-          shell.create({
-            shell: "/bin/sh",
-            command: "sleep 60",
-            cwd: "/tmp",
-            retain: true,
-          }),
-        ]),
-      )
-      yield* seedBackground(jobs, worker, [{ id: "call-background", shellID: backgrounded.id, command: "sleep 60" }])
-
-      const scope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const shell = yield* daemon.openShell("/project")
-      const context = yield* buildExecution(
-        scope,
-        ({ sessionID }) => SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
-        undefined,
-        undefined,
-        shell,
-        undefined,
-        { flagOverrides: "-full_codemode" },
-      )
-      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
-
-      const processOf = (id: string) => daemon.daemon.processes.find((item) => item.pipe?.metadata.id === id)
-      for (const command of [direct, backgrounded]) {
-        const process = processOf(command.id)
-        expect(process && daemon.signals(process.id)).toContain("SIGTERM")
-        // Without full_codemode no shell is retained for Code Mode, so the boot does not release it either.
-        expect(process?.pipe?.metadata).toHaveProperty("retain", true)
-      }
+      expect(Option.isNone(yield* snapshots.read(runID))).toBe(true)
       expect(yield* store.listSuspended()).toEqual([])
+      expect((yield* jobs.pendingBackground).map((item) => item.id)).toEqual([])
     }),
   )
 
-  it.live("releases a Code Mode shell whose execute call ended but leaves a running script's alone", () =>
-    Effect.gen(function* () {
-      const database = yield* Database.Service
-      const bus = yield* Bus.Service
-      const sessionID = Session.ID.make("ses_codemode_shells")
-      yield* seedSessions(database, [sessionID], { time_suspended: Date.now() })
-      const finished = yield* seedToolCall(bus, sessionID, "call-execute-finished", "execute")
-      yield* bus.publish(SessionEvent.Tool.Success, {
-        sessionID,
-        assistantMessageID: finished.assistantMessageID,
-        id: finished.callID,
-        content: [{ type: "text", text: "done" }],
-        executed: false,
-      })
-      yield* seedToolCall(bus, sessionID, "call-execute-running", "execute")
-      yield* seedShellCall(bus, sessionID, "call-shell-plain")
-
-      const daemon = yield* daemonShells()
-      const [ended, running, plain] = yield* daemon.withShell("/project", (shell) =>
-        Effect.all(
-          ["call-execute-finished", "call-execute-running", "call-shell-plain"].map((callID) =>
-            shell.create({
-              shell: "/bin/sh",
-              command: "sleep 60",
-              cwd: "/tmp",
-              retain: true,
-              metadata: { sessionID, callID },
-            }),
-          ),
-        ),
-      )
-      const scope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const shell = yield* daemon.openShell("/project")
-      const context = yield* buildExecution(
-        scope,
-        ({ sessionID }) => SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
-        undefined,
-        undefined,
-        shell,
-      )
-      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
-
-      const processOf = (id: string) => daemon.daemon.processes.find((item) => item.pipe?.metadata.id === id)
-      expect(daemon.signals(processOf(ended.id)?.id ?? 0)).toContain("SIGTERM")
-      expect(processOf(ended.id)?.pipe?.metadata).not.toHaveProperty("retain")
-      for (const untouched of [running, plain]) {
-        expect(daemon.signals(processOf(untouched.id)?.id ?? 0)).toEqual([])
-        expect(processOf(untouched.id)?.pipe?.metadata).toHaveProperty("retain", true)
-        expect(processOf(untouched.id)?.lifecycle.status).toBe("running")
-      }
-    }),
-  )
-
-  it.live("leaves a Code Mode shell alone while its script job may resume", () =>
-    Effect.gen(function* () {
-      const database = yield* Database.Service
-      const jobs = yield* Job.Service
-      const bus = yield* Bus.Service
-      const sessionID = Session.ID.make("ses_codemode_shell_resumable")
-      yield* seedSessions(database, [sessionID], { time_suspended: Date.now() })
-      // The job row carries only the run ID, so the part records both it and the job its script moved to.
-      const execute = yield* seedToolCall(bus, sessionID, "call-execute", "execute", { runID: "cm_script" })
-      yield* bus.publish(SessionEvent.Tool.Success, {
-        sessionID,
-        assistantMessageID: execute.assistantMessageID,
-        id: execute.callID,
-        content: [{ type: "text", text: "Script is still running." }],
-        metadata: { jobID: "cm_script" },
-        executed: false,
-      })
-      yield* jobs.start({
-        id: "cm_script",
-        type: "codemode",
-        recovery: { kind: "codemode", sessionID, jobID: "cm_script" },
-        run: Effect.never,
-      })
-      yield* jobs.background("cm_script")
-
-      const daemon = yield* daemonShells()
-      const script = yield* daemon.withShell("/project", (shell) =>
-        shell.create({
-          shell: "/bin/sh",
-          command: "sleep 60",
-          cwd: "/tmp",
-          retain: true,
-          metadata: { sessionID, callID: execute.callID },
-        }),
-      )
-      const scope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const shell = yield* daemon.openShell("/project")
-      const context = yield* buildExecution(
-        scope,
-        ({ sessionID }) => SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
-        undefined,
-        undefined,
-        shell,
-      )
-      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
-
-      const process = daemon.daemon.processes.find((item) => item.pipe?.metadata.id === script.id)
-      expect(process?.lifecycle.status).toBe("running")
-      expect(process && daemon.signals(process.id)).toEqual([])
-      expect(process?.pipe?.metadata).toHaveProperty("retain", true)
-    }),
-  )
-
-  it.live("keeps Code Mode shells and saved calls with full_codemode off", () =>
+  it.live("keeps Code Mode shells with full_codemode off", () =>
     Effect.gen(function* () {
       const database = yield* Database.Service
       const store = yield* SessionStore.Service
@@ -1511,7 +1346,6 @@ describe("SessionRestart background recovery", () => {
         content: [{ type: "text", text: "done" }],
         executed: false,
       })
-      yield* seedToolCall(bus, worker, "call-durable", "fake_durable", { token: "work-1" })
 
       const daemon = yield* daemonShells()
       const command = yield* daemon.withShell("/project", (shell) =>
@@ -1524,18 +1358,6 @@ describe("SessionRestart background recovery", () => {
         }),
       )
 
-      const cancels: Array<{ token: string }> = []
-      const durable: Tool.Info & { readonly id: string } = {
-        id: "fake_durable",
-        name: "fake_durable",
-        description: "Records its cancel.",
-        input: Schema.Struct({}),
-        execute: Tool.durable<{}, undefined, { token: string }>({
-          start: () => Effect.succeed({ token: "new" }),
-          wait: () => Effect.die("unused"),
-          cancel: (data) => Effect.sync(() => void cancels.push(data)),
-        }),
-      }
       const scope = yield* Scope.make()
       yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
       const shell = yield* daemon.openShell("/project")
@@ -1545,75 +1367,16 @@ describe("SessionRestart background recovery", () => {
         undefined,
         undefined,
         shell,
-        Layer.mock(Tool.Service, {
-          list: () => Effect.succeed([durable]),
-          transform: () => Effect.die("unused"),
-        }),
+        undefined,
         { flagOverrides: "-full_codemode" },
       )
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
 
-      expect(cancels).toEqual([])
       const process = daemon.daemon.processes.find((item) => item.pipe?.metadata.id === command.id)
       expect(process?.lifecycle.status).toBe("running")
       expect(process && daemon.signals(process.id)).toEqual([])
       expect(process?.pipe?.metadata).toHaveProperty("retain", true)
       expect(yield* store.listSuspended()).toEqual([])
-    }),
-  )
-
-  it.live("releases a Code Mode shell after takeover settles its execute part", () =>
-    Effect.gen(function* () {
-      const database = yield* Database.Service
-      const bus = yield* Bus.Service
-      const sessionID = Session.ID.make("ses_codemode_takeover")
-      yield* seedSessions(database, [sessionID], { time_suspended: Date.now() })
-      const execute = yield* seedToolCall(bus, sessionID, "call-execute", "execute", { runID: "run-1" })
-
-      const daemon = yield* daemonShells()
-      const command = yield* daemon.withShell("/project", (shell) =>
-        shell.create({
-          shell: "/bin/sh",
-          command: "sleep 60",
-          cwd: "/tmp",
-          retain: true,
-          metadata: { sessionID, callID: execute.callID },
-        }),
-      )
-
-      const waits: unknown[] = []
-      const executeTool: Tool.Info & { readonly id: string } = {
-        id: "execute",
-        name: "execute",
-        description: "Waits on a saved script.",
-        input: Schema.Struct({}),
-        execute: Tool.durable<{}, undefined, { runID: string }>({
-          start: () => Effect.succeed({ runID: "new" }),
-          wait: (data) => Effect.sync(() => void waits.push(data)).pipe(Effect.as({ content: "script done" })),
-          cancel: () => Effect.void,
-        }),
-      }
-      const scope = yield* Scope.make()
-      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
-      const shell = yield* daemon.openShell("/project")
-      const context = yield* buildExecution(
-        scope,
-        ({ sessionID }) => SessionInbox.promote(database.db, bus, sessionID, "steer").pipe(Effect.asVoid),
-        undefined,
-        undefined,
-        shell,
-        Layer.mock(Tool.Service, {
-          list: () => Effect.succeed([executeTool]),
-          transform: () => Effect.die("unused"),
-        }),
-        { durableTools: new Set(["execute"]) },
-      )
-      yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
-
-      expect(waits).toEqual([{ runID: "run-1" }])
-      const process = daemon.daemon.processes.find((item) => item.pipe?.metadata.id === command.id)
-      expect(process && daemon.signals(process.id)).toContain("SIGTERM")
-      expect(process?.pipe?.metadata).not.toHaveProperty("retain")
     }),
   )
 
@@ -3039,7 +2802,6 @@ function buildExecution(
   restart?: {
     // Defaults to full_codemode on, as the locations that save durable data run.
     readonly flagOverrides?: string
-    readonly durableTools?: ReadonlySet<string>
   },
 ) {
   return Effect.gen(function* () {
@@ -3111,7 +2873,6 @@ function buildExecution(
         Layer.provide(
           AppNodeBuilder.build(Instance.node, [LocationServiceMap.node.replace(locations)]).pipe(Layer.fresh),
         ),
-        Layer.provide(Layer.succeed(SessionRestart.DurableTools, restart?.durableTools ?? new Set())),
       ),
       scope,
     )
