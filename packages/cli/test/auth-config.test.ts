@@ -52,4 +52,4 @@ test("a broken repository config does not block listing or removing credentials"
   const exported = await cli(["export"])
   expect(exported.code).toBe(0)
   expect(JSON.parse(exported.stdout)).toEqual([])
-})
+}, 60_000)

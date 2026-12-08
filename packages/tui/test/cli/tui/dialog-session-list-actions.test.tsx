@@ -128,7 +128,7 @@ async function renderSessionList(
     },
     async [Symbol.asyncDispose]() {
       app.renderer.destroy()
-      await storage.flush()
+      await Promise.all([storage.flush(), local.session.flush()])
       await temporary[Symbol.asyncDispose]()
     },
   }

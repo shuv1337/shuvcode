@@ -533,20 +533,35 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       const filePath = path.join(paths.state, "session.json")
       const state = {
         pending: false,
+        disposed: false,
       }
+      const writes = new Set<Promise<void>>()
+
+      onCleanup(() => {
+        state.disposed = true
+      })
 
       function save() {
         if (!sessionStore.ready) {
-          state.pending = true
+          if (!state.disposed) state.pending = true
           return
         }
+        if (state.disposed) return
         state.pending = false
-        void writeJsonAtomic(filePath, {
+        const write = writeJsonAtomic(filePath, {
           pinned: sessionStore.pinned,
         })
+          .catch((error) => {
+            if (state.disposed) return
+            throw error
+          })
+          .finally(() => {
+            writes.delete(write)
+          })
+        writes.add(write)
       }
 
-      readJson<unknown>(filePath)
+      const initial = readJson<unknown>(filePath)
         .then((x) => {
           if (!x || typeof x !== "object") return
           const pinned = (x as Record<string, unknown>).pinned
@@ -559,7 +574,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         .catch(() => {})
         .finally(() => {
           setSessionStore("ready", true)
-          if (state.pending) save()
+          if (state.pending && !state.disposed) save()
         })
 
       const slots = createMemo(() => {
@@ -614,6 +629,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           if (!target) return
           if (route.data.type === "session" && route.data.sessionID === target) return
           route.navigate({ type: "session", sessionID: target })
+        },
+        async flush() {
+          await initial
+          while (writes.size > 0) await Promise.all([...writes])
         },
       }
     }
