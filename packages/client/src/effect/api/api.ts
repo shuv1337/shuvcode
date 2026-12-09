@@ -1909,6 +1909,32 @@ export type ExperimentalMcpDisconnectOperation<E = never> = (
   input: ExperimentalMcpDisconnectInput,
 ) => Effect.Effect<ExperimentalMcpDisconnectOutput, E>
 
+export type ExperimentalMcpAppResourceInput = {
+  readonly server: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: Session.ID
+  readonly uri: string
+}
+export type ExperimentalMcpAppResourceOutput = {
+  readonly location: Location.PublicRef
+  readonly data: Mcp.ResourceContent
+}
+export type ExperimentalMcpAppResourceOperation<E = never> = (
+  input: ExperimentalMcpAppResourceInput,
+) => Effect.Effect<ExperimentalMcpAppResourceOutput, E>
+
+export type ExperimentalMcpAppCallInput = {
+  readonly server: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly sessionID: Session.ID
+  readonly name: string
+  readonly arguments?: { readonly [x: string]: unknown } | undefined
+}
+export type ExperimentalMcpAppCallOutput = { readonly location: Location.PublicRef; readonly data: Mcp.AppCallResult }
+export type ExperimentalMcpAppCallOperation<E = never> = (
+  input: ExperimentalMcpAppCallInput,
+) => Effect.Effect<ExperimentalMcpAppCallOutput, E>
+
 export type ExperimentalMcpClientTokenInput = {
   readonly location?: { readonly directory?: string | undefined } | undefined
   readonly name: string
@@ -1927,6 +1953,10 @@ export interface ExperimentalMcpApi<E = never> {
   readonly remove: ExperimentalMcpRemoveOperation<E>
   readonly connect: ExperimentalMcpConnectOperation<E>
   readonly disconnect: ExperimentalMcpDisconnectOperation<E>
+  readonly app: {
+    readonly resource: ExperimentalMcpAppResourceOperation<E>
+    readonly call: ExperimentalMcpAppCallOperation<E>
+  }
   readonly client: { readonly token: ExperimentalMcpClientTokenOperation<E> }
 }
 
@@ -3252,6 +3282,7 @@ export interface ConfigApi<E = never> {
 export type ExperimentalConfigUpdateInput = {
   readonly shell?: string | null | undefined
   readonly agents?: { readonly title?: { readonly model?: string | null | undefined } | undefined } | undefined
+  readonly experimental?: { readonly mcp_apps?: boolean | null | undefined } | undefined
 }
 export type ExperimentalConfigUpdateOutput = void
 export type ExperimentalConfigUpdateOperation<E = never> = (

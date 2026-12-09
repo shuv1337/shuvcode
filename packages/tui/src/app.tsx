@@ -37,6 +37,7 @@ import {
   batch,
   Show,
   untrack,
+  on,
 } from "solid-js"
 import {
   TuiLifecycleProvider,
@@ -116,12 +117,14 @@ import { StorageProvider, useStorage } from "./context/storage"
 import { SessionTerminalsProvider } from "./context/session-terminals"
 import { ClientMcp } from "./context/client-mcp"
 import { PanelProvider, usePanel } from "./context/panel"
+import { MediaHost, MediaProvider, useMedia } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
 
-import { MediaHost, MediaProvider } from "./context/media"
+const pendingContinueSessionID = "dummy"
 
-const appGlobalBindingCommands = ["session.list", "session.new", "open.menu", "terminal.suspend"] as const
+// Stopped while the media viewer is open: it shows one session's media, over that session.
+const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 
 const sessionTabBindingCommands = [
   "session.tab.next",
@@ -445,7 +448,7 @@ function* runTui(input: TuiInput) {
                                               input.args.continue
                                                 ? {
                                                     type: "session",
-                                                    sessionID: "dummy",
+                                                    sessionID: pendingContinueSessionID,
                                                   }
                                                 : undefined
                                             }
@@ -485,7 +488,9 @@ function* runTui(input: TuiInput) {
                                                                                   packages={input.packages}
                                                                                   directories={pluginDirectories}
                                                                                 >
-                                                                                  <App onTerminalResume={resume.reemit} />
+                                                                                  <App
+                                                                                    onTerminalResume={resume.reemit}
+                                                                                  />
                                                                                   {input.resume && (
                                                                                     <ProgramResume reporter={resume} />
                                                                                   )}
@@ -559,6 +564,7 @@ function App(props: { onTerminalResume: () => void }) {
   const dialog = useDialog()
   const local = useLocal()
   const sessionTabs = useSessionTabs()
+  const media = useMedia()
   const panels = usePanel()
   const keymap = Keymap.use()
   const event = useEvent()
@@ -785,6 +791,10 @@ function App(props: { onTerminalResume: () => void }) {
     if (continued || !args.continue) return
     continued = true
     const location = data.location.default()
+    const finishWithoutSession = () => {
+      if (route.data.type === "session" && route.data.sessionID === pendingContinueSessionID)
+        route.navigate(startupPrompt ? { type: "home", prompt: startupPrompt } : { type: "home" })
+    }
     void client.api.session
       .list({
         limit: 1,
@@ -795,17 +805,19 @@ function App(props: { onTerminalResume: () => void }) {
       })
       .then((response) => {
         const match = response.data[0]?.id
-        if (!match) return
+        if (!match) return finishWithoutSession()
         if (!args.fork) {
           route.navigate({ type: "session", sessionID: match, prompt: startupPrompt })
           return
         }
-        void client.api.session
+        return client.api.session
           .fork({ sessionID: match })
           .then((result) => route.navigate({ type: "session", sessionID: result.id, prompt: startupPrompt }))
-          .catch(toast.error)
       })
-      .catch(toast.error)
+      .catch((error: unknown) => {
+        finishWithoutSession()
+        toast.error(error)
+      })
   })
 
   // Handle --session with --fork once.
@@ -1405,20 +1417,35 @@ function App(props: { onTerminalResume: () => void }) {
 
   Keymap.createLayer(() => ({
     mode: "global",
+    bindings: ["terminal.suspend"],
+  }))
+
+  Keymap.createLayer(() => ({
+    mode: "global",
+    enabled: () => !media.viewer(),
     bindings: appGlobalBindingCommands,
   }))
 
   Keymap.createLayer(() => ({
     mode: "global",
-    enabled: sessionTabs.enabled,
+    enabled: () => sessionTabs.enabled() && !media.viewer(),
     bindings: sessionTabBindingCommands,
   }))
 
   Keymap.createLayer(() => ({
     mode: "global",
-    enabled: () => !sessionTabs.enabled(),
+    enabled: () => !sessionTabs.enabled() && !media.viewer(),
     bindings: pinnedSessionBindingCommands,
   }))
+
+  // A route change, however it comes, closes the viewer over the session it left.
+  createEffect(
+    on(
+      () => (route.data.type === "session" ? route.data.sessionID : route.data.type),
+      () => media.closeViewer(),
+      { defer: true },
+    ),
+  )
 
   Keymap.createLayer(() => ({
     enabled: () => {
@@ -1539,7 +1566,15 @@ function App(props: { onTerminalResume: () => void }) {
                   <Home />
                 </Match>
                 <Match when={route.data.type === "session"}>
-                  <Show when={route.data.type === "session" ? route.data.sessionID : undefined}>
+                  {/* The startup placeholder keeps resume reporting quiet but has no server session to load. */}
+                  <Show
+                    when={
+                      route.data.type === "session" &&
+                      !(args.continue && route.data.sessionID === pendingContinueSessionID)
+                        ? route.data.sessionID
+                        : undefined
+                    }
+                  >
                     {(sessionID) => (
                       <SessionFrame
                         sessionID={routeSessionID() ?? sessionID()}

@@ -415,10 +415,20 @@ test("fiber interruption leaves the resume record intact", async () => {
   expect(writes).toHaveLength(1)
 })
 
-test.each(["continue", "session"] as const)("--%s reports only the confirmed startup session", async (arg) => {
+test.each([
+  ["continue", "found", false],
+  ["continue", "empty", false],
+  ["continue", "list-error", false],
+  ["continue", "fork-error", true],
+  ["session", "found", false],
+] as const)("--%s reports only the confirmed startup target (%s, fork: %s)", async (arg, outcome, fork) => {
   const writes: string[] = []
   const choose = Promise.withResolvers<Response>()
   const received = Promise.withResolvers<void>()
+  const forkGate = Promise.withResolvers<Response>()
+  const forkReceived = Promise.withResolvers<void>()
+  const promptText = `keep-${arg}-${outcome}`
+  let dummyRequests = 0
   const session = {
     id: "ses_resume",
     title: "Resume session",
@@ -428,9 +438,13 @@ test.each(["continue", "session"] as const)("--%s reports only the confirmed sta
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
   }
-  const selected = () => (arg === "continue" ? json({ data: [session], cursor: {} }) : json({ data: session }))
+  const lookupResponse = () => {
+    if (outcome === "list-error") return new Response("Unavailable", { status: 503 })
+    if (arg === "continue") return json({ data: outcome === "empty" ? [] : [session], cursor: {} })
+    return json({ data: session })
+  }
   await using setup = await createAppFixture({
-    args: arg === "continue" ? { continue: true } : { sessionID: session.id },
+    args: arg === "continue" ? { continue: true, fork, prompt: promptText } : { sessionID: session.id },
     config: { animations: false, tabs: { mode: "off" } },
     resume: {
       token,
@@ -441,6 +455,7 @@ test.each(["continue", "session"] as const)("--%s reports only the confirmed sta
       },
     },
     fetch: (url) => {
+      if (url.pathname.includes("dummy")) dummyRequests++
       if (
         arg === "continue"
           ? url.pathname === "/api/session" && url.searchParams.get("limit") === "1"
@@ -449,6 +464,10 @@ test.each(["continue", "session"] as const)("--%s reports only the confirmed sta
         received.resolve()
         return choose.promise
       }
+      if (url.pathname === `/api/session/${session.id}/fork`) {
+        forkReceived.resolve()
+        return forkGate.promise
+      }
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${session.id}/message`) return json({ data: [], cursor: {} })
       if (url.pathname === `/api/session/${session.id}/inbox`) return json({ data: [] })
@@ -456,13 +475,30 @@ test.each(["continue", "session"] as const)("--%s reports only the confirmed sta
     },
   })
   try {
+    await setup.ready
     await received.promise
+    await setup.renderOnce()
+    expect(dummyRequests).toBe(0)
     expect(writes).toEqual([])
-    choose.resolve(selected())
-    await setup.waitForFrame(() => writes.length > 0)
-    expect(writes.map((seq) => readResume(seq).argv)).toEqual([["shuvcode", "--session", session.id]])
+    choose.resolve(lookupResponse())
+    if (outcome === "fork-error") {
+      await forkReceived.promise
+      await setup.renderOnce()
+      expect(dummyRequests).toBe(0)
+      expect(writes).toEqual([])
+      forkGate.resolve(new Response("Fork failed", { status: 500 }))
+    }
+    await setup.waitForFrame((frame) => {
+      if (writes.length === 0) return false
+      return outcome === "found" ? true : frame.includes(promptText)
+    })
+    expect(dummyRequests).toBe(0)
+    expect(writes.map((seq) => readResume(seq).argv)).toEqual([
+      outcome === "found" ? ["shuvcode", "--session", session.id] : ["shuvcode"],
+    ])
   } finally {
-    choose.resolve(selected())
+    choose.resolve(lookupResponse())
+    forkGate.resolve(new Response("Fork failed", { status: 500 }))
   }
 })
 
@@ -2915,15 +2951,17 @@ test("Go usage limit restores the prompt and explains the limit with its reset t
 })
 
 test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12 terminals", async () => {
-  const session = {
-    id: "ses_free_limit_anim",
+  // Each app gets its own session: a disposed composer stashes its restored prompt by session ID in a process-wide
+  // draft stash, and a later app on the same session would open with it, a non-empty prompt that skips the modal.
+  const sessionFor = (id: string) => ({
+    id: `${id}_${crypto.randomUUID()}`,
     projectID: "proj_test",
     location: { directory },
     title: "Free limit anim",
     cost: 0,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
-  }
+  })
   const model = { id: "big-pickle", providerID: "opencode" }
   const error = {
     type: "provider.free-limit",
@@ -2931,7 +2969,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     status: 429,
     retryAfterMs: 3_600_000,
   }
-  const fetch = (url: URL) => {
+  const fetchFor = (session: ReturnType<typeof sessionFor>) => (url: URL) => {
     if (url.pathname === "/api/session") return json({ data: [session], cursor: {} })
     if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
     if (url.pathname === `/api/session/${session.id}/message`)
@@ -2962,6 +3000,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     return undefined
   }
 
+  const session = sessionFor("ses_free_limit_anim")
   await using animState = await tmpdir()
   await using anim = await createAppFixture({
     width: 100,
@@ -2969,7 +3008,7 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     state: animState.path,
     args: { sessionID: session.id },
     config: { animations: true, tabs: { mode: "off" } },
-    fetch,
+    fetch: fetchFor(session),
   })
   await anim.ready
   await anim.waitForFrame((frame) => frame.includes("Refactor the parser"))
@@ -3008,14 +3047,15 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
     [44, 24],
     [60, 12],
   ] as const) {
+    const compactSession = sessionFor(`ses_free_limit_${width}x${height}`)
     await using compactState = await tmpdir()
     await using compact = await createAppFixture({
       width,
       height,
       state: compactState.path,
-      args: { sessionID: session.id },
+      args: { sessionID: compactSession.id },
       config: { animations: true, tabs: { mode: "off" } },
-      fetch,
+      fetch: fetchFor(compactSession),
     })
     await compact.ready
     await compact.waitForFrame((frame) => frame.includes("Refactor the parser"))
@@ -3023,8 +3063,8 @@ test("free usage limit modal manages animation FPS and adapts to 44x24 and 60x12
       id: `evt_free_limit_${width}x${height}`,
       created: 3,
       type: "session.step.failed",
-      durable: { aggregateID: session.id, seq: 1, version: 1 },
-      data: { sessionID: session.id, assistantMessageID: "msg_free_assistant", error },
+      durable: { aggregateID: compactSession.id, seq: 1, version: 1 },
+      data: { sessionID: compactSession.id, assistantMessageID: "msg_free_assistant", error },
     })
     await compact.waitForFrame((frame) => frame.includes("Free limit reached"))
     const frame = compact.captureCharFrame()

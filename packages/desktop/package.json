@@ -1,7 +1,7 @@
 {
   "name": "@opencode/desktop",
   "private": true,
-  "version": "2.4.6",
+  "version": "2.5.0",
   "description": "Shuvcode, a fork of OpenCode, the open source coding agent",
   "type": "module",
   "license": "MIT",

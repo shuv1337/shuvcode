@@ -5,7 +5,7 @@ import { cleanProcessEnv } from "./fixture/clean-env"
 
 // Shared by core, server, cli and tui. Run before application imports capture
 // roots: a fresh database imports legacy credentials from the data directory.
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "shuvcode-test-"))
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "shuvcode-test-")))
 const env = cleanProcessEnv()
 for (const name of Object.keys(process.env)) {
   if (!(name in env)) delete process.env[name]

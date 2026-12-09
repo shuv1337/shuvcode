@@ -3,7 +3,6 @@ import { Effect, Schema, Stream } from "effect"
 import { HttpClientResponse } from "effect/http"
 import { Message, ToolDefinition } from "@opencode/ai"
 import { ai, AI } from "@opencode/ai/effect"
-import { RequestExecutor } from "@opencode/ai/internal"
 import { Google } from "@opencode/ai/providers/google"
 import { compileRequest } from "@opencode/ai/testing"
 import { Agent } from "@opencode/schema/agent"
@@ -553,7 +552,7 @@ it.effect(
         })
         .pipe(
           Stream.runForEach((event) => publisher.publish(event)),
-          Effect.provide(AI.layerWith(RequestExecutor.layer)),
+          Effect.provide(AI.fetchLayer),
         )
       expect(hops).toBe(2)
 
