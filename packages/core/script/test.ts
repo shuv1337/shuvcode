@@ -69,7 +69,9 @@ if (singleProcess) {
 } else {
   const glob = new Bun.Glob("**/*.test.{ts,tsx}")
   const files = (await Array.fromAsync(glob.scan({ cwd: process.cwd() })))
-    .filter((file) => !file.startsWith("node_modules/") && !file.startsWith("dist/") && !file.includes("/node_modules/"))
+    .filter(
+      (file) => !file.startsWith("node_modules/") && !file.startsWith("dist/") && !file.includes("/node_modules/"),
+    )
     .sort()
 
   const maxShards = process.platform === "win32" ? 2 : 3

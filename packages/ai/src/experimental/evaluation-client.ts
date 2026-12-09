@@ -24,10 +24,10 @@ export const evaluate = <Options extends EvaluationOptions, const Questions exte
 ): Effect.Effect<EvaluationResponseFor<Questions>, AIError, Service> =>
   Effect.flatMap(Service, (client) => client.evaluate(request))
 
-export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer.effect(
+export const layer: Layer.Layer<Service, never, RequestExecutor.Http> = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const executor = yield* RequestExecutor.Service
+    const executor = yield* RequestExecutor.current
     return Service.of({
       evaluate: (request) =>
         request.model.route
@@ -86,7 +86,7 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer
     })
   }),
 )
-export const fetchLayer = layer.pipe(Layer.provideMerge(RequestExecutor.fetchLayer))
+export const fetchLayer = layer.pipe(Layer.provideMerge(RequestExecutor.fetchHttp))
 
 export const EvaluationClient = {
   Service,

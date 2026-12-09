@@ -1,7 +1,6 @@
-import { EvaluationClient } from "@opencode/ai/experimental"
 import { AI } from "@opencode/ai/effect"
-import { RequestExecutor } from "@opencode/ai/internal"
-import { Effect, Layer, Option } from "effect"
+import { EvaluationClient } from "@opencode/ai/experimental"
+import { Context, Effect, Layer, Option } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
 import { Socket } from "effect/socket"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
@@ -29,7 +28,7 @@ const withClientCertificate = Layer.effect(
     const client = yield* HttpClient.HttpClient
     return HttpClient.transform(client, (effect, request) =>
       Effect.gen(function* () {
-        const tls = yield* RequestExecutor.CurrentTls
+        const tls = yield* AI.CurrentTls
         if (!tls || !request.url.startsWith("https:")) return yield* effect
         const sender = ClientTls.sender(tls)
         if (!sender)
@@ -56,18 +55,28 @@ const withClientCertificate = Layer.effect(
   }),
 )
 
-export const requestExecutor = makeGlobalNode({
-  service: RequestExecutor.Service,
-  layer: RequestExecutor.layer.pipe(Layer.provide(withoutBunTimeout), Layer.provide(withClientCertificate)),
+/** The HTTP client behind `AI`: model requests, media downloads and Realtime. */
+export class AIHttpClient extends Context.Service<AIHttpClient, HttpClient.HttpClient>()("@opencode/AIHttpClient") {}
+
+export const aiHttpClient = makeGlobalNode({
+  service: AIHttpClient,
+  layer: Layer.effect(AIHttpClient, Effect.service(HttpClient.HttpClient)).pipe(
+    Layer.provide(withoutBunTimeout),
+    Layer.provide(withClientCertificate),
+  ),
   deps: [httpClient],
 })
 
-export const aiClient = makeGlobalNode({ service: AI.Service, layer: AI.layer, deps: [requestExecutor] })
+export const aiClient = makeGlobalNode({
+  service: AI.Service,
+  layer: AI.layer.pipe(Layer.provide(Layer.effect(HttpClient.HttpClient, Effect.service(AIHttpClient)))),
+  deps: [aiHttpClient],
+})
 
 export const evaluationClient = makeGlobalNode({
   service: EvaluationClient.Service,
-  layer: EvaluationClient.layer,
-  deps: [requestExecutor],
+  layer: EvaluationClient.layer.pipe(Layer.provide(Layer.effect(HttpClient.HttpClient, Effect.service(AIHttpClient)))),
+  deps: [aiHttpClient],
 })
 
 export const webSocketConstructor = makeGlobalNode({

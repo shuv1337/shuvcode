@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { Message, ToolCallPart, ToolResultPart } from "../src/schema/messages.js"
+import { Schema } from "effect"
+import { Message, ToolCallPart, ToolResultPart, ToolResultValue } from "../src/schema/messages.js"
 import { normalizeToolHistory } from "../src/tool-history.js"
 
 const toolCall = (id: string, name = id) => ToolCallPart.make({ id, name, input: {} })
@@ -7,6 +8,25 @@ const toolResult = (id: string, value: unknown, name = id, resultType?: "text" |
   Message.tool(ToolResultPart.make({ id, name, result: value, resultType }))
 
 describe("tool history normalization", () => {
+  test("round-trips rich and legacy error results through the schema", () => {
+    const results = [
+      {
+        type: "error",
+        value: "(no tool output)",
+        content: [{ type: "file", uri: "data:image/png;base64,AQID", mime: "image/png" }],
+        empty: true,
+      },
+      { type: "error", value: "A legacy tool error" },
+    ]
+    const decode = Schema.decodeUnknownSync(ToolResultValue)
+    const encode = Schema.encodeSync(ToolResultValue)
+    for (const result of results) {
+      const decoded = decode(result)
+      expect(decoded).toEqual(result)
+      expect(encode(decoded)).toEqual(result)
+    }
+  })
+
   test("fills missing local results before the next step", () => {
     const normalized = normalizeToolHistory([
       Message.assistant([toolCall("first"), toolCall("second")]),
