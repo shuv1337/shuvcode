@@ -9,14 +9,14 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Credential } from "../credential.js"
 import { Database } from "../database/database.js"
 
-const Provider = Schema.Literals(["openrouter", "anthropic", "google"])
+const Provider = Schema.Literals(["openrouter", "anthropic"])
 const Mapping = Schema.Struct({
   accounts: Schema.optional(
     Schema.Record(
       Schema.String,
       Schema.Struct({
         integrationID: Provider,
-        methodID: Schema.optional(Schema.Literals(["claude-pro-max", "google-solstice"])),
+        methodID: Schema.optional(Schema.Literal("claude-pro-max")),
       }),
     ),
   ),
@@ -24,18 +24,19 @@ const Mapping = Schema.Struct({
     Schema.Struct({
       openrouter: Schema.optional(Schema.String),
       anthropic: Schema.optional(Schema.String),
-      google: Schema.optional(Schema.String),
     }),
   ),
 })
-const Options = Schema.Struct({
+const RawOptions = Schema.Struct({
   source: Schema.String,
   target: Schema.String,
   windowEnd: Schema.Number,
-  mapping: Schema.optional(Mapping),
+  mapping: Schema.optional(Schema.Unknown),
   dryRun: Schema.optional(Schema.Boolean),
 })
-export type Options = typeof Options.Type
+export type Options = Omit<typeof RawOptions.Type, "mapping"> & {
+  readonly mapping?: typeof Mapping.Type
+}
 
 const Row = Schema.Struct({
   id: Schema.String,
@@ -47,7 +48,7 @@ const Row = Schema.Struct({
   active: Schema.NullOr(Schema.Literals([0, 1])),
   time_created: Schema.Number,
 })
-const providers = ["openrouter", "anthropic", "google"] as const
+const providers = ["openrouter", "anthropic"] as const
 
 // Only fixed messages cross this boundary: schema errors and SQLite errors contain secrets.
 export class ImportError extends Error {
@@ -67,7 +68,15 @@ export async function run(input: unknown) {
 }
 
 async function perform(input: unknown) {
-  const options = Schema.decodeUnknownSync(Options)(input)
+  const raw = Schema.decodeUnknownSync(RawOptions)(input)
+  const options = {
+    ...raw,
+    // Reject unknown keys inside `mapping` (such as retired `active.google`) instead of silently stripping them.
+    mapping:
+      raw.mapping === undefined
+        ? undefined
+        : Schema.decodeUnknownSync(Mapping, { onExcessProperty: "error" })(raw.mapping),
+  }
   if (![options.source, options.target].every(isAbsolute)) throw new Error("paths")
   if (!Number.isSafeInteger(options.windowEnd) || options.windowEnd < Date.now()) throw new Error("window")
   const target = resolve(options.target)
@@ -104,10 +113,7 @@ async function perform(input: unknown) {
       throw new Error("key")
     if (
       value.type === "oauth" &&
-      !(
-        (integrationID === "anthropic" && (method === "anthropic" || method === "claude-pro-max")) ||
-        (integrationID === "google" && method === "google-solstice")
-      )
+      !(integrationID === "anthropic" && (method === "anthropic" || method === "claude-pro-max"))
     )
       throw new Error("method")
     if (value.type === "external") throw new Error("external")
@@ -116,7 +122,7 @@ async function perform(input: unknown) {
         sourceID: row.id,
         integrationID,
         label: row.label,
-        value: value.type === "key" ? value : accessOnly(value, integrationID, options.windowEnd),
+        value: value.type === "key" ? value : accessOnly(value, options.windowEnd),
         active: row.active,
         created: row.time_created,
       },
@@ -189,12 +195,12 @@ async function perform(input: unknown) {
   }
 }
 
-function accessOnly(value: Credential.OAuth, provider: string, windowEnd: number) {
+function accessOnly(value: Credential.OAuth, windowEnd: number) {
   if (!value.access.trim() || !Number.isSafeInteger(value.expires) || value.expires < windowEnd + 300_000)
     throw new Error("expiry")
   return Schema.decodeUnknownSync(Credential.OAuth)({
     ...value,
-    methodID: provider === "anthropic" ? "claude-pro-max" : "google-solstice",
+    methodID: "claude-pro-max",
     refresh: "",
     metadata: { ...value.metadata, shuvcodeAuthImport: "access-only" },
   })

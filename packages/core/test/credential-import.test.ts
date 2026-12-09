@@ -41,6 +41,7 @@ async function fixture() {
   )
   insert.run("claude-old", "anthropic", "Old Claude", JSON.stringify(oauth("anthropic", "old")), 1, 1)
   insert.run("claude-new", "anthropic", "New Claude", JSON.stringify(oauth("claude-pro-max", "new")), 0, 2)
+  // A leftover row from the removed Google (Solstice) sign-in, which the import no longer carries over.
   insert.run("google", "google", "Google", JSON.stringify(oauth("google-solstice", "google")), null, 1)
   db.exec(
     "CREATE TABLE session_v2 (id TEXT); INSERT INTO session_v2 VALUES ('secret-source-session'); CREATE TABLE execution_claim (id TEXT); INSERT INTO execution_claim VALUES ('secret-source-claim')",
@@ -101,7 +102,8 @@ test("imports typed credentials, metadata, all accounts and effective selection,
   const input = await fixture()
   const before = await readFile(input.source)
   const summary = await CredentialImport.run(input)
-  expect(summary.accounts).toBe(4)
+  expect(summary.accounts).toBe(3)
+  expect(summary.providers.map((provider) => provider.provider)).toEqual(["openrouter", "anthropic"])
   expect(JSON.stringify(summary)).not.toContain("secret")
   expect(summary.providers.find((provider) => provider.provider === "anthropic")?.active).toBe("account-2")
   const first = await credentials(input.target)
@@ -119,9 +121,8 @@ test("imports typed credentials, metadata, all accounts and effective selection,
       expires: input.windowEnd + 600_000,
       metadata: { shuvcodeAuthImport: "access-only", custom: { retained: true } },
     })
-    expect(String(row.value.type === "oauth" && row.value.methodID)).toBe(
-      row.integrationID === "anthropic" ? "claude-pro-max" : "google-solstice",
-    )
+    expect(String(row.integrationID)).toBe("anthropic")
+    expect(String(row.value.type === "oauth" && row.value.methodID)).toBe("claude-pro-max")
   }
   const db = new Database(join(input.target, "opencode.db"), { readonly: true })
   try {
@@ -159,6 +160,30 @@ test("all Global fields are private and adjacent auth.json is never auto-importe
   expect((await credentials(input.target)).map((account) => String(account.integrationID))).not.toContain("openai")
 })
 
+test("leaves leftover Google (Solstice) and Nous Portal sign-ins behind", async () => {
+  const input = await fixture()
+  const db = new Database(input.source)
+  db.query("INSERT INTO credential VALUES (?, ?, NULL, NULL, ?, ?, ?, ?)").run(
+    "nous",
+    "nous",
+    "Nous Portal",
+    JSON.stringify({
+      type: "oauth",
+      methodID: "nous-device",
+      access: "secret-access-nous",
+      refresh: "secret-refresh-nous",
+      expires: input.windowEnd + 600_000,
+    }),
+    1,
+    1,
+  )
+  db.close()
+  await CredentialImport.run(input)
+  expect(new Set((await credentials(input.target)).map((account) => String(account.integrationID)))).toEqual(
+    new Set(["openrouter", "anthropic"]),
+  )
+})
+
 test("explicit placement resolves generic OAuth, but cannot reinterpret known incompatible methods", async () => {
   const input = await fixture()
   mutate(
@@ -173,7 +198,7 @@ test("explicit placement resolves generic OAuth, but cannot reinterpret known in
       ...input,
       target: join(input.root, "conflicting"),
       mapping: {
-        accounts: { ...mapping.accounts, google: { integrationID: "google", methodID: "claude-pro-max" } },
+        accounts: { ...mapping.accounts, google: { integrationID: "anthropic", methodID: "claude-pro-max" } },
       },
     }),
   ).rejects.toBeInstanceOf(CredentialImport.ImportError)
@@ -209,19 +234,13 @@ test("checkpointed WAL-mode source is read from bytes without SQLite source side
 })
 
 for (const [name, sql] of [
-  ["missing provider", "DELETE FROM credential WHERE integration_id='google'"],
-  [
-    "unknown method",
-    "UPDATE credential SET value=json_set(value,'$.methodID','secret-unknown') WHERE integration_id='google'",
-  ],
+  ["missing provider", "DELETE FROM credential WHERE integration_id='anthropic'"],
+  ["unknown method", "UPDATE credential SET value=json_set(value,'$.methodID','secret-unknown') WHERE id='claude-new'"],
   ["wrong credential type", "UPDATE credential SET integration_id='anthropic' WHERE integration_id='openrouter'"],
-  ["expired OAuth", "UPDATE credential SET value=json_set(value,'$.expires',1000) WHERE integration_id='google'"],
-  [
-    "relative seconds expiry",
-    "UPDATE credential SET value=json_set(value,'$.expires',3600) WHERE integration_id='google'",
-  ],
-  ["invalid schema", "UPDATE credential SET value='secret-not-json' WHERE integration_id='google'"],
-  ["missing access", "UPDATE credential SET value=json_set(value,'$.access','') WHERE integration_id='google'"],
+  ["expired OAuth", "UPDATE credential SET value=json_set(value,'$.expires',1000) WHERE id='claude-new'"],
+  ["relative seconds expiry", "UPDATE credential SET value=json_set(value,'$.expires',3600) WHERE id='claude-new'"],
+  ["invalid schema", "UPDATE credential SET value='secret-not-json' WHERE id='claude-new'"],
+  ["missing access", "UPDATE credential SET value=json_set(value,'$.access','') WHERE id='claude-new'"],
 ])
   test(`rejects ${name} before staging without leaking or mutating source`, async () => {
     const input = await fixture()
@@ -256,8 +275,12 @@ test("rejects uncheckpointed source and invalid mappings and relative paths", as
     { target: "relative-target" },
     { windowEnd: NaN },
     { mapping: { active: { anthropic: "missing" } } },
+    { mapping: { active: { google: "google" } } },
+    { mapping: { active: { anthropic: "claude-old", google: "google" } } },
     { mapping: { accounts: { missing: { integrationID: "google" } } } },
     { mapping: { accounts: { google: { integrationID: "unknown" } } } },
+    { mapping: { accounts: { google: { integrationID: "google" } } } },
+    { mapping: { accounts: { google: { integrationID: "anthropic", methodID: "google-solstice" } } } },
   ])
     await expect(CredentialImport.run({ ...input, ...patch })).rejects.toBeInstanceOf(CredentialImport.ImportError)
   expect(await readdir(input.root)).toEqual(["source.db"])
@@ -280,7 +303,7 @@ test("CLI prints only safe summary or fixed errors", async () => {
   const success = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" })
   expect(await success.exited).toBe(0)
   const stdout = await new Response(success.stdout).text()
-  expect(JSON.parse(stdout).accounts).toBe(4)
+  expect(JSON.parse(stdout).accounts).toBe(3)
   expect(stdout).not.toContain("secret")
   expect(await new Response(success.stderr).text()).toBe("")
   mutate(input.source, "UPDATE credential SET value='secret-invalid-json'")

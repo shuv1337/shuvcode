@@ -53,21 +53,6 @@
         "zod": "catalog:",
       },
     },
-    "packages/antigravity-plugin": {
-      "name": "@shuvcode/antigravity-plugin",
-      "version": "2.0.3-shuv.1",
-      "dependencies": {
-        "@opencode/plugin": "workspace:*",
-        "effect": "catalog:",
-      },
-      "devDependencies": {
-        "@tsconfig/bun": "catalog:",
-        "@types/bun": "catalog:",
-        "@types/node": "catalog:",
-        "@typescript/native": "catalog:",
-        "typescript": "catalog:",
-      },
-    },
     "packages/app": {
       "name": "@opencode/app",
       "version": "2.5.0",
@@ -281,7 +266,6 @@
         "@opencode/schema": "workspace:*",
         "@opencode/util": "workspace:*",
         "@parcel/watcher": "2.5.1",
-        "@shuvcode/antigravity-plugin": "workspace:*",
         "@shuvcode/claude-plugin": "workspace:*",
         "@shuvcode/quota-plugin": "workspace:*",
         "@silvia-odwyer/photon-node": "0.3.4",
@@ -2433,8 +2417,6 @@
     "@shikijs/vscode-textmate": ["@shikijs/vscode-textmate@10.0.2", "", {}, "sha512-83yeghZ2xxin3Nj8z1NMd/NCuca+gsYXswywDy5bHvwlWL8tpTQmzGeUuHd9FC3E/SBEMvzJRwWEOz5gGes9Qg=="],
 
     "@shuding/opentype.js": ["@shuding/opentype.js@1.4.0-beta.0", "", { "dependencies": { "fflate": "^0.7.3", "string.prototype.codepointat": "^0.2.1" }, "bin": { "ot": "bin/ot" } }, "sha512-3NgmNyH3l/Hv6EvsWJbsvpcpUba6R8IREQ83nH83cyakCw7uM1arZKNfHwv1Wz6jgqrF/j4x5ELvR6PnK9nTcA=="],
-
-    "@shuvcode/antigravity-plugin": ["@shuvcode/antigravity-plugin@workspace:packages/antigravity-plugin"],
 
     "@shuvcode/claude-plugin": ["@shuvcode/claude-plugin@workspace:packages/claude-plugin"],
 

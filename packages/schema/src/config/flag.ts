@@ -32,8 +32,6 @@ export const registry = {
     "List a session's subagents, with their session IDs, and its running background jobs in its compaction checkpoints, so the agent can still continue or account for them after compacting.",
   sqlite_fts:
     "Build an SQLite full-text index of session titles and message text in the background, and enable the shuvcode.session.search and shuvcode.session.read tools. The index covers every session in the database and starts while any loaded location enables it; SQLite keeps it current from then on, also after this is turned off.",
-  google_ai_plan:
-    "Offer Sign in with Google (AI Ultra), which runs Gemini models on the user's Google AI plan instead of an API key.",
   browser_stream_tunnel:
     "Stream remote desktop browser TCP traffic over one prewarmed, ticket-authenticated binary WebSocket per live browser attachment instead of per-chunk RPC.",
   rich_media:
@@ -52,4 +50,4 @@ export const optInOnly: ReadonlySet<Key> = new Set(["todo"])
 export const defaultOn: ReadonlySet<Key> = new Set(["mcp_skills"])
 
 /** Flags that stay off outside local and dev builds, whatever `OPENCODE_FLAGS` or config say. */
-export const localOnly: ReadonlySet<Key> = new Set(["opencode_api", "google_ai_plan"])
+export const localOnly: ReadonlySet<Key> = new Set(["opencode_api"])

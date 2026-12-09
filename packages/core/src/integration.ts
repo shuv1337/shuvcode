@@ -384,6 +384,7 @@ const layer = Layer.effect(
 
     const resolveConnections = (entry: Entry | undefined, saved: readonly Credential.Info[]) => {
       const credentials = saved
+        .filter((credential) => !Credential.isRetired(credential))
         .map((credential) => ({
           type: "credential" as const,
           id: credential.id,

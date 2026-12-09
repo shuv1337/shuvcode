@@ -9,13 +9,7 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
-const markers = [
-  "shuvcode.provider.claude",
-  "claude-pro-max",
-  "shuvcode.provider.google-solstice",
-  "google-solstice",
-  "nous-device",
-]
+const markers = ["shuvcode.provider.claude", "claude-pro-max", "opencode.provider.google-ai-plan", "google-ai-plan"]
 
 async function artifact(content: string, filename: string) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "shuvcode-bundled-providers-"))

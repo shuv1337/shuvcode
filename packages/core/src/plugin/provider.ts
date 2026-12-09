@@ -1,6 +1,5 @@
 import { ClaudePlugin } from "@shuvcode/claude-plugin"
 import { QuotaPlugin } from "@shuvcode/quota-plugin"
-import { GoogleSolsticePlugin } from "#antigravity-plugin"
 import { AmazonBedrockPlugin } from "./provider/amazon-bedrock.js"
 import {
   CerebrasPlugin,
@@ -42,7 +41,6 @@ import type { PluginInternal } from "./internal.js"
 export const ProviderPlugins: PluginInternal.InternalPlugin[] = [
   AmazonBedrockPlugin,
   ClaudePlugin,
-  GoogleSolsticePlugin,
   AzurePlugin,
   CerebrasPlugin,
   ChatGPTPlugin,

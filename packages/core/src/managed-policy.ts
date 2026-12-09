@@ -4,7 +4,7 @@ import { Document, type Entry } from "@opencode/schema/config"
 import { ConfigIntegration } from "./config/integration.js"
 import { Wildcard } from "./util/wildcard.js"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
-import type { Credential } from "./credential.js"
+import { Credential } from "./credential.js"
 import { type EvaluateOptions, ignoresCase } from "./permission/policy.js"
 
 /** Every policy statement in config, earliest-loaded first so it wins, each with the message a denial shows. */
@@ -119,8 +119,10 @@ export function account(value: Credential.Value) {
 
 /** The account behind each integration's active stored credential. */
 export function accounts(credentials: readonly Credential.Info[]) {
-  // Credentials list each integration's active credential last.
+  // Credentials list each integration's active credential last; retired sign-ins stay invisible here just as in Integration.
   return new Map<string, string | undefined>(
-    credentials.map((credential) => [credential.integrationID, account(credential.value)]),
+    credentials
+      .filter((credential) => !Credential.isRetired(credential))
+      .map((credential) => [credential.integrationID, account(credential.value)]),
   )
 }

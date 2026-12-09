@@ -40,6 +40,21 @@ export class Info extends Schema.Class<Info>("Credential.Info")({
   value: Value,
 }) {}
 
+// Shuvcode removed the Google (Solstice) and Nous Portal sign-ins. Their saved credentials stay in the shared
+// database, where an older install may still use them, but never become active connections or policy accounts here.
+const retiredSignIns: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["google", new Set(["google-solstice", "google-ai-pro"])],
+  ["nous", new Set(["nous-device"])],
+])
+
+/** Returns whether a stored credential belongs to a sign-in method Shuvcode has retired. */
+export function isRetired(credential: Pick<Info, "integrationID" | "value">) {
+  return (
+    credential.value.type === "oauth" &&
+    (retiredSignIns.get(credential.integrationID)?.has(credential.value.methodID) ?? false)
+  )
+}
+
 export interface Interface {
   /** Returns every stored credential. */
   readonly all: () => Effect.Effect<Info[]>

@@ -39,7 +39,6 @@ const every = (
   todo: { enabled: false, source: "default" },
   opencode_api: local,
   mcp_skills: state.source === "default" ? { enabled: true, source: "default" } : state,
-  google_ai_plan: local,
 })
 
 describe("Flag.resolve", () => {
