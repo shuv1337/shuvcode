@@ -25,7 +25,7 @@ export interface Sources {
   readonly agents: readonly AbsolutePath[]
 }
 
-/** Platform system configuration directory (`/Library/Application Support/shuvcode`, `/etc/shuvcode`, `%ProgramData%\shuvcode`). */
+/** Platform system configuration directory (`/Library/Application Support/shuvcode`, `/etc/shuvcode`, e.g. `C:\ProgramData\shuvcode`). */
 export function systemDirectory(
   platform: NodeJS.Platform = process.platform,
   windowsDirectory = ConfigHost.windowsDirectory,

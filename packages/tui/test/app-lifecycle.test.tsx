@@ -416,13 +416,19 @@ test("fiber interruption leaves the resume record intact", async () => {
 })
 
 test.each([
-  ["continue", true],
-  ["continue", false],
-  ["session", true],
-] as const)("--%s reports only the confirmed startup target (session found: %s)", async (arg, found) => {
+  ["continue", "found", false],
+  ["continue", "empty", false],
+  ["continue", "list-error", false],
+  ["continue", "fork-error", true],
+  ["session", "found", false],
+] as const)("--%s reports only the confirmed startup target (%s, fork: %s)", async (arg, outcome, fork) => {
   const writes: string[] = []
   const choose = Promise.withResolvers<Response>()
   const received = Promise.withResolvers<void>()
+  const forkGate = Promise.withResolvers<Response>()
+  const forkReceived = Promise.withResolvers<void>()
+  const promptText = `keep-${arg}-${outcome}`
+  let dummyRequests = 0
   const session = {
     id: "ses_resume",
     title: "Resume session",
@@ -432,10 +438,13 @@ test.each([
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
   }
-  const selected = () =>
-    arg === "continue" ? json({ data: found ? [session] : [], cursor: {} }) : json({ data: session })
+  const lookupResponse = () => {
+    if (outcome === "list-error") return new Response("Unavailable", { status: 503 })
+    if (arg === "continue") return json({ data: outcome === "empty" ? [] : [session], cursor: {} })
+    return json({ data: session })
+  }
   await using setup = await createAppFixture({
-    args: arg === "continue" ? { continue: true } : { sessionID: session.id },
+    args: arg === "continue" ? { continue: true, fork, prompt: promptText } : { sessionID: session.id },
     config: { animations: false, tabs: { mode: "off" } },
     resume: {
       token,
@@ -446,6 +455,7 @@ test.each([
       },
     },
     fetch: (url) => {
+      if (url.pathname.includes("dummy")) dummyRequests++
       if (
         arg === "continue"
           ? url.pathname === "/api/session" && url.searchParams.get("limit") === "1"
@@ -454,6 +464,10 @@ test.each([
         received.resolve()
         return choose.promise
       }
+      if (url.pathname === `/api/session/${session.id}/fork`) {
+        forkReceived.resolve()
+        return forkGate.promise
+      }
       if (url.pathname === `/api/session/${session.id}`) return json({ data: session })
       if (url.pathname === `/api/session/${session.id}/message`) return json({ data: [], cursor: {} })
       if (url.pathname === `/api/session/${session.id}/inbox`) return json({ data: [] })
@@ -461,15 +475,30 @@ test.each([
     },
   })
   try {
+    await setup.ready
     await received.promise
+    await setup.renderOnce()
+    expect(dummyRequests).toBe(0)
     expect(writes).toEqual([])
-    choose.resolve(selected())
-    await setup.waitForFrame(() => writes.length > 0)
+    choose.resolve(lookupResponse())
+    if (outcome === "fork-error") {
+      await forkReceived.promise
+      await setup.renderOnce()
+      expect(dummyRequests).toBe(0)
+      expect(writes).toEqual([])
+      forkGate.resolve(new Response("Fork failed", { status: 500 }))
+    }
+    await setup.waitForFrame((frame) => {
+      if (writes.length === 0) return false
+      return outcome === "found" ? true : frame.includes(promptText)
+    })
+    expect(dummyRequests).toBe(0)
     expect(writes.map((seq) => readResume(seq).argv)).toEqual([
-      found ? ["shuvcode", "--session", session.id] : ["shuvcode"],
+      outcome === "found" ? ["shuvcode", "--session", session.id] : ["shuvcode"],
     ])
   } finally {
-    choose.resolve(selected())
+    choose.resolve(lookupResponse())
+    forkGate.resolve(new Response("Fork failed", { status: 500 }))
   }
 })
 

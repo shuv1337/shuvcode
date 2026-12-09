@@ -488,7 +488,9 @@ function* runTui(input: TuiInput) {
                                                                                   packages={input.packages}
                                                                                   directories={pluginDirectories}
                                                                                 >
-                                                                                  <App onTerminalResume={resume.reemit} />
+                                                                                  <App
+                                                                                    onTerminalResume={resume.reemit}
+                                                                                  />
                                                                                   {input.resume && (
                                                                                     <ProgramResume reporter={resume} />
                                                                                   )}
@@ -791,7 +793,7 @@ function App(props: { onTerminalResume: () => void }) {
     const location = data.location.default()
     const finishWithoutSession = () => {
       if (route.data.type === "session" && route.data.sessionID === pendingContinueSessionID)
-        route.navigate({ type: "home" })
+        route.navigate(startupPrompt ? { type: "home", prompt: startupPrompt } : { type: "home" })
     }
     void client.api.session
       .list({
