@@ -18,15 +18,14 @@ export default Runtime.handler(
   ),
 )
 
-const resolveActiveTarget = Effect.fn("cli.auth.logout.active-target")(function* (
-  integrations: IntegrationInfo[],
-  target: string,
-  credential: string,
-) {
-  const integration = yield* chooseIntegration(integrations, target)
-  const credentialID = yield* chooseCredential(integration, "log out", credential)
-  return { integration, credentialID }
-})
+const findActiveCredentialByID = (integrations: IntegrationInfo[], target: string, credential: string) =>
+  chooseIntegration(integrations, target).pipe(
+    Effect.map((integration) => {
+      const exact = integration.connections.find((c) => c.type === "credential" && c.id === credential)
+      return exact?.type === "credential" ? Option.some({ integration, credentialID: exact.id }) : Option.none()
+    }),
+    Effect.orElseSucceed(() => Option.none()),
+  )
 
 const mergeStoredCredentials = Effect.fn("cli.auth.logout.stored")(function* (
   client: OpenCodeClient,
@@ -63,7 +62,7 @@ const logout = Effect.fn("cli.auth.logout.run")(function* (input: { target?: str
   const active = yield* loadIntegrations(client)
   const direct =
     input.target && input.credential
-      ? yield* Effect.option(resolveActiveTarget(active, input.target, input.credential))
+      ? yield* findActiveCredentialByID(active, input.target, input.credential)
       : Option.none()
   const resolved = Option.isSome(direct)
     ? direct.value
