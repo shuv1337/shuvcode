@@ -12,9 +12,8 @@ afterEach(async () => {
 const markers = [
   "shuvcode.provider.claude",
   "claude-pro-max",
-  "shuvcode.provider.google-solstice",
-  "google-solstice",
-  "nous-device",
+  "opencode.provider.google-ai-plan",
+  "google-ai-plan",
 ]
 
 async function artifact(content: string, filename: string) {

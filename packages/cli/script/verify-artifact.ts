@@ -24,9 +24,8 @@ const forbidden = [
 const bundledProviders = [
   "shuvcode.provider.claude",
   "claude-pro-max",
-  "shuvcode.provider.google-solstice",
-  "google-solstice",
-  "nous-device",
+  "opencode.provider.google-ai-plan",
+  "google-ai-plan",
 ]
 const overlap = Math.max(...[...forbidden, ...bundledProviders].map((value) => value.length)) - 1
 

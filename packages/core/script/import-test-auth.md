@@ -39,14 +39,17 @@ through the source owner's normal approved shutdown procedure, never delete
 sidecars to bypass the check. Source mutation during import is unsupported;
 keep its owner stopped. Source symlinks are rejected.
 
-All three providers are mandatory:
+Both providers are mandatory:
 
 - `openrouter`: nonempty `key` credential; metadata/configuration preserved.
 - `anthropic`: OAuth `claude-pro-max`; historical `anthropic` method normalizes
   to `claude-pro-max`. Existing `sk-ant-oat…` setup-token keys are also accepted
   as subscription auth, unchanged. Ordinary Anthropic API keys are rejected;
   no expiry or refresh capability is invented for setup tokens.
-- `google`: OAuth `google-solstice`.
+
+Rows for the removed Google (Solstice) and Nous Portal sign-ins (`google`
+OAuth `google-solstice`, `nous` OAuth `nous-device`) are not imported, like
+any other unrelated provider.
 
 All matching accounts are retained, including inactive accounts; unrelated
 providers are omitted. Every imported OAuth access token must be nonempty and

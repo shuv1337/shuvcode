@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { ClaudePlugin } from "@shuvcode/claude-plugin"
 import { ClaudeAgentPlugin } from "@opencode/core/plugin/provider/claude-agent/index"
-import { GoogleSolsticePlugin } from "@shuvcode/antigravity-plugin"
+import { Flag } from "@opencode/core/flag"
 import { Integration } from "@opencode/core/integration"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { ProviderPlugins } from "@opencode/core/plugin/provider"
+import { GoogleAIPlanPlugin } from "@opencode/core/plugin/provider/google-ai-plan"
 import { Provider } from "@opencode/core/provider"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
@@ -14,13 +15,12 @@ import { PluginTestLayer } from "./fixture"
 const it = testEffect(PluginTestLayer)
 const required = [
   { plugin: ClaudePlugin, integration: "anthropic", method: "claude-pro-max" },
-  { plugin: GoogleSolsticePlugin, integration: "google", method: "google-solstice" },
-  { plugin: GoogleSolsticePlugin, integration: "nous", method: "nous-device" },
+  { plugin: GoogleAIPlanPlugin, integration: "google-ai-plan", method: "google" },
 ]
 
 describe("bundled subscription providers", () => {
   test("both implementations are in the default Core provider registry", () => {
-    for (const plugin of [ClaudePlugin, GoogleSolsticePlugin]) {
+    for (const plugin of [ClaudePlugin, GoogleAIPlanPlugin]) {
       expect(ProviderPlugins).toContain(plugin)
       expect(ProviderPlugins.filter((entry) => entry.id === plugin.id)).toHaveLength(1)
     }
@@ -33,7 +33,11 @@ describe("bundled subscription providers", () => {
     expect(ProviderPlugins).not.toContain(ClaudeAgentPlugin)
   })
 
-  it.effect("loads bundled providers without registering Claude Agent or exposing Nous as a provider", () =>
+  test("no longer bundles the Google (Solstice) provider", () => {
+    expect(ProviderPlugins.map((plugin) => plugin.id)).not.toContain("shuvcode.provider.google-solstice")
+  })
+
+  it.effect("loads bundled providers in a release build without registering Claude Agent", () =>
     Effect.gen(function* () {
       const integration = yield* Integration.Service
       const provider = yield* Provider.Service
@@ -42,20 +46,20 @@ describe("bundled subscription providers", () => {
       for (const entry of ProviderPlugins) {
         // SAFETY: PluginTestLayer provides the services these plugins read. The assertion
         // only hides requirements this test effect's type does not list.
-        yield* entry.effect(host) as Effect.Effect<void>
+        yield* (entry.effect(host) as Effect.Effect<void>).pipe(
+          Effect.provide(Flag.testLayer([], { app: { channel: "latest" } })),
+        )
       }
       expect(yield* integration.get(Integration.ID.make("claude-agent"))).toBeUndefined()
       expect(yield* provider.get(Provider.ID.claudeAgent)).toBeUndefined()
-      expect(yield* provider.get(Provider.ID.make("nous"))).toBeUndefined()
       expect((yield* integration.get(Integration.ID.make("anthropic")))?.methods).toContainEqual(
         expect.objectContaining({ id: "claude-pro-max", type: "oauth" }),
       )
-      expect((yield* integration.get(Integration.ID.make("google")))?.methods).toContainEqual(
-        expect.objectContaining({ id: "google-solstice", type: "oauth" }),
+      expect((yield* integration.get(Integration.ID.make("google-ai-plan")))?.methods).toContainEqual(
+        expect.objectContaining({ type: "oauth" }),
       )
-      expect((yield* integration.get(Integration.ID.make("nous")))?.methods).toContainEqual(
-        expect.objectContaining({ id: "nous-device", type: "oauth" }),
-      )
+      expect(yield* integration.get(Integration.ID.make("nous"))).toBeUndefined()
+      expect(yield* provider.get(Provider.ID.make("nous"))).toBeUndefined()
     }),
   )
 
