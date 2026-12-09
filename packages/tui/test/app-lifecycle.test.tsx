@@ -415,7 +415,11 @@ test("fiber interruption leaves the resume record intact", async () => {
   expect(writes).toHaveLength(1)
 })
 
-test.each(["continue", "session"] as const)("--%s reports only the confirmed startup session", async (arg) => {
+test.each([
+  ["continue", true],
+  ["continue", false],
+  ["session", true],
+] as const)("--%s reports only the confirmed startup target (session found: %s)", async (arg, found) => {
   const writes: string[] = []
   const choose = Promise.withResolvers<Response>()
   const received = Promise.withResolvers<void>()
@@ -428,7 +432,8 @@ test.each(["continue", "session"] as const)("--%s reports only the confirmed sta
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
   }
-  const selected = () => (arg === "continue" ? json({ data: [session], cursor: {} }) : json({ data: session }))
+  const selected = () =>
+    arg === "continue" ? json({ data: found ? [session] : [], cursor: {} }) : json({ data: session })
   await using setup = await createAppFixture({
     args: arg === "continue" ? { continue: true } : { sessionID: session.id },
     config: { animations: false, tabs: { mode: "off" } },
@@ -460,7 +465,9 @@ test.each(["continue", "session"] as const)("--%s reports only the confirmed sta
     expect(writes).toEqual([])
     choose.resolve(selected())
     await setup.waitForFrame(() => writes.length > 0)
-    expect(writes.map((seq) => readResume(seq).argv)).toEqual([["shuvcode", "--session", session.id]])
+    expect(writes.map((seq) => readResume(seq).argv)).toEqual([
+      found ? ["shuvcode", "--session", session.id] : ["shuvcode"],
+    ])
   } finally {
     choose.resolve(selected())
   }

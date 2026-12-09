@@ -121,6 +121,8 @@ import { MediaHost, MediaProvider, useMedia } from "./context/media"
 import { SessionFrame } from "./component/session-frame"
 import { createTuiClipboard } from "./clipboard"
 
+const pendingContinueSessionID = "dummy"
+
 // Stopped while the media viewer is open: it shows one session's media, over that session.
 const appGlobalBindingCommands = ["session.list", "session.new", "open.menu"] as const
 
@@ -446,7 +448,7 @@ function* runTui(input: TuiInput) {
                                               input.args.continue
                                                 ? {
                                                     type: "session",
-                                                    sessionID: "dummy",
+                                                    sessionID: pendingContinueSessionID,
                                                   }
                                                 : undefined
                                             }
@@ -787,6 +789,10 @@ function App(props: { onTerminalResume: () => void }) {
     if (continued || !args.continue) return
     continued = true
     const location = data.location.default()
+    const finishWithoutSession = () => {
+      if (route.data.type === "session" && route.data.sessionID === pendingContinueSessionID)
+        route.navigate({ type: "home" })
+    }
     void client.api.session
       .list({
         limit: 1,
@@ -797,17 +803,19 @@ function App(props: { onTerminalResume: () => void }) {
       })
       .then((response) => {
         const match = response.data[0]?.id
-        if (!match) return
+        if (!match) return finishWithoutSession()
         if (!args.fork) {
           route.navigate({ type: "session", sessionID: match, prompt: startupPrompt })
           return
         }
-        void client.api.session
+        return client.api.session
           .fork({ sessionID: match })
           .then((result) => route.navigate({ type: "session", sessionID: result.id, prompt: startupPrompt }))
-          .catch(toast.error)
       })
-      .catch(toast.error)
+      .catch((error: unknown) => {
+        finishWithoutSession()
+        toast.error(error)
+      })
   })
 
   // Handle --session with --fork once.
@@ -1556,7 +1564,15 @@ function App(props: { onTerminalResume: () => void }) {
                   <Home />
                 </Match>
                 <Match when={route.data.type === "session"}>
-                  <Show when={route.data.type === "session" ? route.data.sessionID : undefined}>
+                  {/* The startup placeholder keeps resume reporting quiet but has no server session to load. */}
+                  <Show
+                    when={
+                      route.data.type === "session" &&
+                      !(args.continue && route.data.sessionID === pendingContinueSessionID)
+                        ? route.data.sessionID
+                        : undefined
+                    }
+                  >
                     {(sessionID) => (
                       <SessionFrame
                         sessionID={routeSessionID() ?? sessionID()}
