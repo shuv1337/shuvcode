@@ -235,10 +235,7 @@ test("checkpointed WAL-mode source is read from bytes without SQLite source side
 
 for (const [name, sql] of [
   ["missing provider", "DELETE FROM credential WHERE integration_id='anthropic'"],
-  [
-    "unknown method",
-    "UPDATE credential SET value=json_set(value,'$.methodID','secret-unknown') WHERE id='claude-new'",
-  ],
+  ["unknown method", "UPDATE credential SET value=json_set(value,'$.methodID','secret-unknown') WHERE id='claude-new'"],
   ["wrong credential type", "UPDATE credential SET integration_id='anthropic' WHERE integration_id='openrouter'"],
   ["expired OAuth", "UPDATE credential SET value=json_set(value,'$.expires',1000) WHERE id='claude-new'"],
   ["relative seconds expiry", "UPDATE credential SET value=json_set(value,'$.expires',3600) WHERE id='claude-new'"],
@@ -278,6 +275,8 @@ test("rejects uncheckpointed source and invalid mappings and relative paths", as
     { target: "relative-target" },
     { windowEnd: NaN },
     { mapping: { active: { anthropic: "missing" } } },
+    { mapping: { active: { google: "google" } } },
+    { mapping: { active: { anthropic: "claude-old", google: "google" } } },
     { mapping: { accounts: { missing: { integrationID: "google" } } } },
     { mapping: { accounts: { google: { integrationID: "unknown" } } } },
     { mapping: { accounts: { google: { integrationID: "google" } } } },

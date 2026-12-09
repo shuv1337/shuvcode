@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Credential } from "@opencode/core/credential"
 import { Flag } from "@opencode/core/flag"
 import { Integration } from "@opencode/core/integration"
+import { ManagedPolicy } from "@opencode/core/managed-policy"
 import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
@@ -151,4 +152,70 @@ it.effect("a leftover Solstice sign-in does not affect the Google AI Ultra plan 
       expect(providers).not.toContain("google")
     }),
   ),
+)
+
+it.effect("a leftover Solstice sign-in does not distort managed policy account selection", () =>
+  withEnv({ GEMINI_API_KEY: undefined }, () =>
+    Effect.gen(function* () {
+      const test = yield* start
+      yield* test.credentials.create({
+        integrationID: google,
+        label: "Gemini",
+        value: Credential.Key.make({ type: "key", key: "gemini-key", metadata: { orgID: "org_acme" } }),
+      })
+      yield* seedRetired(test.credentials)
+
+      const accounts = ManagedPolicy.accounts(yield* test.credentials.all())
+      expect(accounts.get("google")).toBe("org_acme")
+      expect(accounts.has("nous")).toBe(false)
+
+      const statements = [
+        { action: "integration.use" as const, resource: "google", effect: "deny" as const, message: "Denied" },
+        {
+          action: "integration.use" as const,
+          resource: "google#org_acme",
+          effect: "allow" as const,
+          message: "Allowed",
+        },
+      ]
+      expect(
+        ManagedPolicy.decision(
+          statements,
+          "integration.use",
+          ManagedPolicy.integrationResource("google", accounts.get("google")),
+        ),
+      ).toBe("allow")
+    }),
+  ),
+)
+
+it.effect("Object.prototype integration IDs like constructor do not crash retired sign-in checks", () =>
+  Effect.gen(function* () {
+    const test = yield* start
+    const protoID = Integration.ID.make("constructor")
+    yield* test.integrations.transform((editor) => {
+      editor.update(protoID, (integration) => {
+        integration.name = "Constructor"
+      })
+      editor.method.update({
+        integrationID: protoID,
+        method: { type: "oauth", id: Integration.MethodID.make("oauth"), label: "OAuth" },
+        authorize: () => Effect.die(new Error("unused")),
+      })
+    })
+    const created = yield* test.credentials.create({
+      integrationID: protoID,
+      label: "Proto",
+      value: oauth("oauth", "proto-access"),
+    })
+    expect(Credential.isRetired(created)).toBe(false)
+    expect(yield* test.integrations.connection.active(protoID)).toEqual({
+      type: "credential",
+      id: created.id,
+      label: "Proto",
+      method: "oauth",
+    })
+    expect((yield* test.integrations.get(protoID))?.connections).toHaveLength(1)
+    expect(ManagedPolicy.accounts(yield* test.credentials.all()).has("constructor")).toBe(true)
+  }),
 )

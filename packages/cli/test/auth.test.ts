@@ -319,6 +319,51 @@ describe.concurrent("auth command", () => {
     expect(removed).toEqual(["cred_test"])
   })
 
+  test("removes stored retired credentials even when omitted from integration connections", async () => {
+    const removed: string[] = []
+    using server = authServer((request, url) => {
+      if (url.pathname === "/api/integration") {
+        return Response.json(
+          located([{ id: "google", name: "Gemini API key", methods: [{ type: "key" }], connections: [] }]),
+        )
+      }
+      if (url.pathname === "/api/credential" && request.method === "GET") {
+        return Response.json({
+          data: [
+            {
+              id: "cred_solstice",
+              integrationID: "google",
+              label: "Solstice",
+              active: true,
+              value: { type: "oauth", methodID: "google-solstice", refresh: "r", access: "a", expires: 1 },
+            },
+            {
+              id: "cred_nous",
+              integrationID: "nous",
+              label: "Nous Portal",
+              active: true,
+              value: { type: "oauth", methodID: "nous-device", refresh: "r", access: "a", expires: 1 },
+            },
+          ],
+        })
+      }
+      if (url.pathname.startsWith("/api/credential/") && request.method === "DELETE") {
+        removed.push(url.pathname.slice("/api/credential/".length))
+        return new Response(null, { status: 204 })
+      }
+      return new Response("Not found", { status: 404 })
+    })
+
+    const googleLogout = await cli(["auth", "logout", "google", "cred_solstice", "--server", server.url.toString()])
+    expect({ exitCode: googleLogout.exitCode, stderr: googleLogout.stderr }).toEqual({ exitCode: 0, stderr: "" })
+    expect(googleLogout.stdout).toContain("Removed account from Gemini API key")
+
+    const nousLogout = await cli(["auth", "logout", "nous", "cred_nous", "--server", server.url.toString()])
+    expect({ exitCode: nousLogout.exitCode, stderr: nousLogout.stderr }).toEqual({ exitCode: 0, stderr: "" })
+    expect(nousLogout.stdout).toContain("Removed account from nous")
+    expect(removed).toEqual(["cred_solstice", "cred_nous"])
+  })
+
   test("requires a target outside an interactive terminal, including through acp --login", async () => {
     const [result, acp] = await Promise.all([cli(["auth", "login"]), cli(["acp", "--login"])])
     expect(result.exitCode).toBe(1)

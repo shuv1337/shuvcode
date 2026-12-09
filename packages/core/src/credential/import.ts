@@ -27,14 +27,16 @@ const Mapping = Schema.Struct({
     }),
   ),
 })
-const Options = Schema.Struct({
+const RawOptions = Schema.Struct({
   source: Schema.String,
   target: Schema.String,
   windowEnd: Schema.Number,
-  mapping: Schema.optional(Mapping),
+  mapping: Schema.optional(Schema.Unknown),
   dryRun: Schema.optional(Schema.Boolean),
 })
-export type Options = typeof Options.Type
+export type Options = Omit<typeof RawOptions.Type, "mapping"> & {
+  readonly mapping?: typeof Mapping.Type
+}
 
 const Row = Schema.Struct({
   id: Schema.String,
@@ -66,7 +68,15 @@ export async function run(input: unknown) {
 }
 
 async function perform(input: unknown) {
-  const options = Schema.decodeUnknownSync(Options)(input)
+  const raw = Schema.decodeUnknownSync(RawOptions)(input)
+  const options = {
+    ...raw,
+    // Reject unknown keys inside `mapping` (such as retired `active.google`) instead of silently stripping them.
+    mapping:
+      raw.mapping === undefined
+        ? undefined
+        : Schema.decodeUnknownSync(Mapping, { onExcessProperty: "error" })(raw.mapping),
+  }
   if (![options.source, options.target].every(isAbsolute)) throw new Error("paths")
   if (!Number.isSafeInteger(options.windowEnd) || options.windowEnd < Date.now()) throw new Error("window")
   const target = resolve(options.target)
@@ -101,7 +111,10 @@ async function perform(input: unknown) {
         !(integrationID === "openrouter" || (integrationID === "anthropic" && value.key.startsWith("sk-ant-oat"))))
     )
       throw new Error("key")
-    if (value.type === "oauth" && !(integrationID === "anthropic" && (method === "anthropic" || method === "claude-pro-max")))
+    if (
+      value.type === "oauth" &&
+      !(integrationID === "anthropic" && (method === "anthropic" || method === "claude-pro-max"))
+    )
       throw new Error("method")
     if (value.type === "external") throw new Error("external")
     return [

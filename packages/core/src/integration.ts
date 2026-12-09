@@ -384,7 +384,7 @@ const layer = Layer.effect(
 
     const resolveConnections = (entry: Entry | undefined, saved: readonly Credential.Info[]) => {
       const credentials = saved
-        .filter((credential) => !retired(credential))
+        .filter((credential) => !Credential.isRetired(credential))
         .map((credential) => ({
           type: "credential" as const,
           id: credential.id,
@@ -886,18 +886,6 @@ const layer = Layer.effect(
     })
   }),
 )
-
-// Shuvcode removed the Google (Solstice) and Nous Portal sign-ins. Their saved credentials stay in the shared
-// database, where an older install may still use them, but never become a connection here: an orphaned Solstice
-// token would otherwise shadow a Gemini API key or GEMINI_API_KEY and be sent to the Gemini API as a key.
-const retiredSignIns: Record<string, readonly string[]> = {
-  google: ["google-solstice", "google-ai-pro"],
-  nous: ["nous-device"],
-}
-
-const retired = (credential: Credential.Info) =>
-  credential.value.type === "oauth" &&
-  (retiredSignIns[credential.integrationID]?.includes(credential.value.methodID) ?? false)
 
 const sameMethod = (a: Method, b: Method) => a.type === b.type && (!("id" in a) || !("id" in b) || a.id === b.id)
 
