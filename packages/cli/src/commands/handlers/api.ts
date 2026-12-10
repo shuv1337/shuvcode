@@ -108,10 +108,11 @@ export async function writeBody(body: ReadableStream<Uint8Array> | null, output:
       if (!write(result.value) && !output.destroyed) await drained(output)
     }
     if (!state.failure && last !== undefined && last !== 0x0a && output.writable) write(EOL)
-    if (state.pending > 0 && !state.closed) await new Promise<void>((resolve) => (state.idle = resolve))
-    // A failed write also emits `error` after its callback; let it reach the listener before removing it.
-    if (state.failure) await new Promise((resolve) => setImmediate(resolve))
   } finally {
+    // Also when the body failed: a queued write can still fail (EPIPE), and its `error` event, which follows the
+    // write's callback, must reach the listener rather than go unhandled.
+    if (state.pending > 0 && !state.closed) await new Promise<void>((resolve) => (state.idle = resolve))
+    await new Promise((resolve) => setImmediate(resolve))
     output.off("error", onError).off("close", onClose)
   }
   if (state.failure) throw state.failure

@@ -122,6 +122,27 @@ describe("api response output", () => {
     await expect(writeBody(chunks(1), failing("ENOSPC", 1024))).rejects.toMatchObject({ code: "ENOSPC" })
   })
 
+  test("keeps listening for a queued write's EPIPE after the body fails, and reports only the body", async () => {
+    const release = Promise.withResolvers<(error: Error) => void>()
+    const output = new Writable({ write: (_chunk, _encoding, callback) => release.resolve(callback) })
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new Uint8Array(8)),
+      pull: (controller) => controller.error(new Error("socket closed")),
+    })
+    let settled = false
+    const done = writeBody(body, output).finally(() => {
+      settled = true
+    })
+    const callback = await release.promise
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+    // Removing the listener now would leave the write's error event below unhandled.
+    expect(settled).toBe(false)
+    expect(output.listenerCount("error")).toBeGreaterThan(0)
+
+    callback(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }))
+    await expect(done).rejects.toThrow("socket closed")
+  })
+
   test("stops reading a stream that never ends once the output closes", async () => {
     const output = new PassThrough()
     const cancelled = Promise.withResolvers<void>()
