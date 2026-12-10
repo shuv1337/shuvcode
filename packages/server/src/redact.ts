@@ -223,6 +223,7 @@ type ConfigLsp = Exclude<NonNullable<ConfigInfo["lsp"]>, boolean>[string]
 type ConfigFormatter = Exclude<NonNullable<ConfigInfo["formatter"]>, boolean>[string]
 type ConfigReference = NonNullable<ConfigInfo["references"]>[string]
 type ConfigPlugin = NonNullable<ConfigInfo["plugins"]>[number]
+type ConfigIdentity = NonNullable<ConfigInfo["identities"]>[string]
 
 const encodeConfigDocument = Schema.encodeSync(Config.Document)
 const decodeConfigDocument = Schema.decodeSync(Config.Document)
@@ -265,6 +266,7 @@ function redactConfigInfo(info: ConfigInfo): ConfigInfo {
     ...(info.instructions === undefined ? {} : { instructions: info.instructions.map(redactString) }),
     ...(info.references === undefined ? {} : { references: mapValues(info.references, redactReference) }),
     ...(info.plugins === undefined ? {} : { plugins: info.plugins.map(redactPlugin) }),
+    ...(info.identities === undefined ? {} : { identities: mapValues(info.identities, redactIdentity) }),
     ...(info.providers === undefined ? {} : { providers: mapValues(info.providers, redactConfigProvider) }),
     ...(info.permissions === undefined ? {} : { permissions: redactRules(info.permissions) }),
     ...(info.policies === undefined ? {} : { policies: redactRules(info.policies) }),
@@ -374,6 +376,16 @@ function redactReference(reference: ConfigReference): ConfigReference {
   if (typeof reference === "string") return redactString(reference)
   if ("repository" in reference) return { ...reference, repository: redactString(reference.repository) }
   return reference
+}
+
+function redactIdentity(identity: ConfigIdentity): ConfigIdentity {
+  if (identity.type === "command") return { ...identity, command: redactCommand(identity.command) }
+  return {
+    ...identity,
+    issuer: redactString(identity.issuer),
+    ...(identity.client_secret === undefined ? {} : { client_secret: REDACTED }),
+    ...(identity.redirect_uri === undefined ? {} : { redirect_uri: redactString(identity.redirect_uri) }),
+  }
 }
 
 function redactPlugin(plugin: ConfigPlugin): ConfigPlugin {
