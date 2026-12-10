@@ -2,7 +2,7 @@
   Authenticate with an OAuth-capable remote MCP server
 
 [1mUSAGE[0m
-  [36mopencode mcp auth [flags] [<name>][0m
+  [36mshuvcode mcp auth [flags] [<name>][0m
 
 [1mARGUMENTS[0m
   [32mname[0m [2mstring[0m    Name of the MCP server[2m (optional)[0m
@@ -14,5 +14,5 @@
   [32m--completions[0m [2m<bash|zsh|fish|powershell|sh|pwsh>[0m                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
   [32m--log-level[0m [2m<all|trace|debug|info|warn|warning|error|fatal|none>[0m    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
   [32m--print-logs[0m                                                        Print logs to stderr (server logs require --standalone)
-  [32m--standalone[0m                                                        Run with a private server instead of the background service
-  [32m--server[0m [2mstring[0m                                                     Connect to a server URL instead of the background service
+  [32m--standalone[0m                                                        Run client commands with a private server; unsupported by service, pair, acp, serve, mcp add, and plugin add/update/remove
+  [32m--server[0m [2mstring[0m                                                     Connect client commands to a server URL; unsupported by service, pair, acp, serve, mcp add, and plugin add/update/remove

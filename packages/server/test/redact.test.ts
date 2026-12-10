@@ -649,6 +649,43 @@ describe("redactConfigEntries", () => {
     ])
   })
 
+  test("redacts identity client secrets, credential-bearing URLs and token command arguments", () => {
+    const [result] = redactConfigEntries([
+      document({
+        identities: {
+          sso: {
+            type: "oidc",
+            name: "Acme SSO",
+            issuer: "https://user:issuer-pass@sso.example.com",
+            client_id: "shuvcode",
+            client_secret: "identity-client-secret",
+            redirect_uri: "http://127.0.0.1:8123/callback?token=redirect-token",
+          },
+          public: { type: "oidc", name: "Public", issuer: "https://sso.example.com", client_id: "public" },
+          cli: { type: "command", name: "Acme CLI", command: ["acme-token", "--password", "command-secret"] },
+        },
+      }),
+    ])
+    if (result?.type !== "document") throw new Error("Expected a config document")
+    const encoded = JSON.stringify(Schema.encodeSync(Schema.Array(Config.Entry))([result]))
+
+    for (const secret of ["issuer-pass", "identity-client-secret", "redirect-token", "command-secret"])
+      expect(encoded).not.toContain(secret)
+    expect(result.info.identities?.["sso"]).toMatchObject({
+      issuer: REDACTED,
+      client_id: "shuvcode",
+      client_secret: REDACTED,
+      redirect_uri: REDACTED,
+    })
+    expect(result.info.identities?.["public"]).toMatchObject({
+      type: "oidc",
+      name: "Public",
+      issuer: "https://sso.example.com",
+      client_id: "public",
+    })
+    expect(result.info.identities?.["cli"]).toMatchObject({ command: ["acme-token", REDACTED, REDACTED] })
+  })
+
   test("leaves already redacted documents unchanged", () => {
     const once = redactConfigEntries([
       document({

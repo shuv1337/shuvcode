@@ -6,3 +6,6 @@ afa57acfda894e0ebf3c637dd710310b705c0a2f:packages/http-recorder/test/record-repl
 
 # Public native-app OAuth registration shipped by upstream #67447 (RFC 8252 §8.5).
 packages/core/src/plugin/provider/google-ai-plan.ts:generic-api-key:28
+
+# Synthetic secret used to assert chunked output redaction in upstream #68325.
+packages/core/test/env-secret.test.ts:generic-api-key:206

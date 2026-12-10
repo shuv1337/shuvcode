@@ -1,15 +1,13 @@
 [1mDESCRIPTION[0m
-  OpenCode command line interface
+  Shuvcode command line interface
 
 [1mUSAGE[0m
-  [36mopencode <subcommand> [flags] [<directory>][0m
+  [36mshuvcode <subcommand> [flags] [<directory>][0m
 
 [1mARGUMENTS[0m
-  [32mdirectory[0m [2mstring[0m    Directory to start OpenCode in[2m (optional)[0m
+  [32mdirectory[0m [2mstring[0m    Directory to start Shuvcode in[2m (optional)[0m
 
 [1mFLAGS[0m
-  [32m--standalone[0m            Run with a private server instead of the background service
-  [32m--server[0m [2mstring[0m         Connect to a server URL instead of the background service
   [32m--auto[0m                  Auto-approve permissions that are not explicitly denied
   [32m--continue[0m, [32m-c[0m          Continue the last session
   [32m--session[0m, [32m-s[0m [2mstring[0m    Session ID to continue, or to create if it does not exist
@@ -22,10 +20,12 @@
   [32m--completions[0m [2m<bash|zsh|fish|powershell|sh|pwsh>[0m                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
   [32m--log-level[0m [2m<all|trace|debug|info|warn|warning|error|fatal|none>[0m    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
   [32m--print-logs[0m                                                        Print logs to stderr (server logs require --standalone)
+  [32m--standalone[0m                                                        Run client commands with a private server; unsupported by service, pair, acp, serve, mcp add, and plugin add/update/remove
+  [32m--server[0m [2mstring[0m                                                     Connect client commands to a server URL; unsupported by service, pair, acp, serve, mcp add, and plugin add/update/remove
 
 [1mSUBCOMMANDS[0m
-  [36mupgrade, update[0m    Upgrade OpenCode to the latest or a specific version
-  [36muninstall[0m          Uninstall OpenCode, keeping session data, configuration, and state
+  [36mupgrade, update[0m    Upgrade Shuvcode to the latest or a specific version
+  [36muninstall[0m          Uninstall Shuvcode, keeping session data, configuration, and state
   [36macp[0m                Start an Agent Client Protocol server
   [36mapi[0m                Make a request to the running server
   [36mdebug[0m              Debugging and troubleshooting tools
@@ -35,7 +35,7 @@
   [36mmodels[0m             List all available models
   [36mstats[0m              Show shareable usage statistics
   [36mmini[0m               Start the minimal interactive interface
-  [36mrun[0m                Run OpenCode with a message
+  [36mrun[0m                Run Shuvcode with a message
   [36msession[0m            Manage sessions
   [36mservice[0m            Manage the background server
   [36mreload[0m             Reload configuration

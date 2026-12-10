@@ -78,6 +78,16 @@ export type OAuthAuthorization = {
 export interface OAuthImplementation {
   readonly integrationID: ID
   readonly method: OAuthMethod
+  /**
+   * A sign-in shared with other integrations, such as a company identity several providers use. Its credentials are
+   * stored once under `integrationID` here, and every integration offering it lists them as its connections.
+   */
+  readonly identity?: {
+    readonly integrationID: ID
+    readonly name: string
+    /** A problem with a saved sign-in, such as one the identity provider refused, shown on its connection. */
+    readonly status?: (credential: Credential.Value) => IntegrationConnection.Status | undefined
+  }
   readonly authorize: (answer: Form.Answer) => Effect.Effect<OAuthAuthorization, unknown, Scope.Scope>
   readonly refresh?: (credential: Credential.OAuth) => Effect.Effect<Credential.OAuth, unknown>
   /** Signs the credential out remotely before it is removed; a failure is logged and removal continues. */
@@ -167,7 +177,8 @@ export type Editor = {
   remove: (id: ID) => void
   method: {
     list: (integrationID: ID) => readonly Method[]
-    update: (implementation: Implementation) => void
+    /** Adds or replaces a method; `first` puts a new one ahead of the integration's other methods. */
+    update: (implementation: Implementation, options?: { readonly first?: boolean }) => void
     remove: (integrationID: ID, method: Method) => void
   }
 }
@@ -333,10 +344,11 @@ const layer = Layer.effect(
           remove: (id) => editor.integrations.delete(id),
           method: {
             list: (integrationID) => editor.integrations.get(integrationID)?.methods ?? [],
-            update: (implementation) => {
+            update: (implementation, options) => {
               const current = ensure(implementation.integrationID)
               const index = current.methods.findIndex((method) => sameMethod(method, implementation.method))
-              if (index === -1) current.methods.push(implementation.method)
+              if (index === -1 && options?.first) current.methods.unshift(implementation.method)
+              else if (index === -1) current.methods.push(implementation.method)
               else current.methods[index] = implementation.method
               if ("authorize" in implementation) {
                 current.implementations.set(implementation.method.id, implementation)
@@ -354,7 +366,7 @@ const layer = Layer.effect(
       },
       notify: State.changes(
         (data) =>
-          Array.from(data.integrations.values(), (entry) => project(entry, resolveConnections(entry, []))).toSorted(
+          Array.from(data.integrations.values(), (entry) => project(entry, resolveConnections(entry, [], []))).toSorted(
             (a, b) => a.name.localeCompare(b.name),
           ),
         () => bus.publish(Integration.Event.Updated, {}).pipe(Effect.asVoid),
@@ -382,16 +394,61 @@ const layer = Layer.effect(
       return yield* credentials.create({ ...input, label })
     })
 
-    const resolveConnections = (entry: Entry | undefined, saved: readonly Credential.Info[]) => {
-      const credentials = saved
-        .filter((credential) => !Credential.isRetired(credential))
-        .map((credential) => ({
-          type: "credential" as const,
-          id: credential.id,
-          label: credential.label,
-          method: credential.value.type,
-        }))
-        .toReversed()
+    // The shared sign-ins an integration's methods offer; see OAuthImplementation.identity.
+    const sharedSignIns = (entry: Entry | undefined) =>
+      Array.from(entry?.implementations.values() ?? []).flatMap((implementation) =>
+        implementation.identity ? [implementation.identity] : [],
+      )
+
+    // The method that made a credential: its own integration's, or the shared sign-in whose credentials live there.
+    const implementationFor = (integrationID: ID, methodID: MethodID) =>
+      state.get().integrations.get(integrationID)?.implementations.get(methodID) ??
+      Array.from(state.get().integrations.values())
+        .flatMap((entry) => Array.from(entry.implementations.values()))
+        .find((implementation) => implementation.identity?.integrationID === integrationID)
+
+    const savedFor = Effect.fnUntraced(function* (id: ID, entry: Entry | undefined) {
+      const own = yield* credentials.list(id)
+      const shared = yield* Effect.forEach(sharedSignIns(entry), (identity) =>
+        credentials.list(identity.integrationID).pipe(Effect.map((saved) => ({ identity, saved }))),
+      )
+      return { own, shared }
+    })
+
+    // A shared sign-in's credentials come first: whoever uses it signs in through it.
+    const resolveConnections = (
+      entry: Entry | undefined,
+      saved: readonly Credential.Info[],
+      shared: ReadonlyArray<{
+        readonly identity: NonNullable<OAuthImplementation["identity"]>
+        readonly saved: readonly Credential.Info[]
+      }>,
+    ) => {
+      const credential = (item: Credential.Info) => ({
+        type: "credential" as const,
+        id: item.id,
+        label: item.label,
+        method: item.value.type,
+      })
+      const credentials = [
+        ...shared.flatMap((group) =>
+          group.saved
+            .filter((item) => !Credential.isRetired(item))
+            .map((item) => {
+              const status = group.identity.status?.(item.value)
+              return {
+                ...credential(item),
+                ...(status ? { status } : {}),
+                experimental: { identity: group.identity.name },
+              }
+            })
+            .toReversed(),
+        ),
+        ...saved
+          .filter((item) => !Credential.isRetired(item))
+          .map(credential)
+          .toReversed(),
+      ]
       const env = (entry?.methods ?? [])
         .filter((method) => method.type === "env")
         .flatMap((method) => method.names.filter((name) => process.env[name]))
@@ -475,17 +532,25 @@ const layer = Layer.effect(
       const attempt = yield* claim(attempts, attemptID, exit)
       if (!attempt || Exit.isFailure(exit)) return
       yield* Effect.gen(function* () {
-        const persistence = yield* Effect.suspend(() => {
+        const persistence = yield* Effect.gen(function* () {
           const implementation = state
             .get()
             .integrations.get(attempt.integrationID)
             ?.implementations.get(attempt.methodID)
-          return createCredential({
-            integrationID: attempt.integrationID,
+          const shared = implementation?.identity?.integrationID
+          // A shared sign-in has one account: signing in again replaces it.
+          const previous = shared ? yield* credentials.list(shared) : []
+          const created = yield* createCredential({
+            integrationID: shared ?? attempt.integrationID,
             label: attempt.label ?? implementation?.label?.(exit.value),
             value: exit.value,
           })
-        }).pipe(Effect.asVoid, Effect.exit)
+          yield* Effect.forEach(
+            previous.filter((credential) => credential.id !== created.id),
+            (credential) => credentials.remove(credential.id),
+            { discard: true },
+          )
+        }).pipe(Effect.exit)
         // Persisting attempts cannot be cancelled, expired, or claimed again.
         yield* record(attempts, attemptID, attempt, persistence)
         yield* persistence
@@ -703,16 +768,27 @@ const layer = Layer.effect(
       get: Effect.fn("Integration.get")(function* (id) {
         const entry = state.get().integrations.get(id)
         if (!entry) return undefined
-        return project(entry, resolveConnections(entry, yield* credentials.list(id)))
+        const saved = yield* savedFor(id, entry)
+        return project(entry, resolveConnections(entry, saved.own, saved.shared))
       }),
       list: Effect.fn("Integration.list")(function* () {
         const saved = Map.groupBy(yield* credentials.all(), (credential) => credential.integrationID)
-        return sortedEntries().map((entry) => project(entry, resolveConnections(entry, saved.get(entry.ref.id) ?? [])))
+        return sortedEntries().map((entry) =>
+          project(
+            entry,
+            resolveConnections(
+              entry,
+              saved.get(entry.ref.id) ?? [],
+              sharedSignIns(entry).map((identity) => ({ identity, saved: saved.get(identity.integrationID) ?? [] })),
+            ),
+          ),
+        )
       }),
       connection: {
         active: Effect.fn("Integration.connection.active")(function* (id) {
           const entry = state.get().integrations.get(id)
-          return resolveConnections(entry, yield* credentials.list(id))[0]
+          const saved = yield* savedFor(id, entry)
+          return resolveConnections(entry, saved.own, saved.shared)[0]
         }),
         resolve: Effect.fn("Integration.connection.resolve")(function* (connection) {
           if (connection.type === "env") {
@@ -724,10 +800,7 @@ const layer = Layer.effect(
           if (credential.value.type !== "oauth") return credential.value
           const imported = (value: { readonly metadata?: { readonly shuvcodeAuthImport?: string } }) =>
             value.metadata?.shuvcodeAuthImport === "access-only"
-          const refresh = state
-            .get()
-            .integrations.get(credential.integrationID)
-            ?.implementations.get(credential.value.methodID)?.refresh
+          const refresh = implementationFor(credential.integrationID, credential.value.methodID)?.refresh
           const expiring = (value: Credential.OAuth, now: number) =>
             imported(value)
               ? value.expires <= now + Duration.toMillis(Duration.minutes(5))
@@ -795,7 +868,7 @@ const layer = Layer.effect(
           const value = credential?.value
           const revoke =
             credential && value?.type === "oauth"
-              ? state.get().integrations.get(credential.integrationID)?.implementations.get(value.methodID)?.revoke
+              ? implementationFor(credential.integrationID, value.methodID)?.revoke
               : undefined
           if (credential && value?.type === "oauth" && revoke)
             yield* revoke(value).pipe(

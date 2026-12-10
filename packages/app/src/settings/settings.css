@@ -1679,6 +1679,8 @@
   white-space: nowrap;
 }
 
+
+
 .settings-models-preferences {
   margin-bottom: 12px;
 }
@@ -1689,12 +1691,6 @@
 
 .settings-models .settings-models-preferences [data-slot="settings-row-title"] {
   font-weight: var(--font-weight-medium);
-}
-
-.settings-models-title-control {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 /* A row toggles when pressed and when a drag from another row crosses it. */
@@ -2393,4 +2389,28 @@
   > [data-slot="tabs-v2-list"]
   [data-slot="tabs-v2-trigger"] {
   padding-inline: 8px;
+}
+
+.settings-roles [data-slot="settings-row-control"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (min-width: 640px) {
+  .settings-roles [data-slot="settings-row-control"] {
+    flex-shrink: 1;
+    max-width: 60%;
+  }
+}
+
+.settings-roles-control {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-roles-control > button {
+  min-width: 0;
 }
