@@ -7052,7 +7052,7 @@ describe("SessionRunnerLLM", () => {
     // Protocols with native "none" keep these definitions for prompt caching.
     expect(s.requests[1]?.tools.map((tool) => tool.name)).toContain("echo")
     expect(s.requests[1]?.messages.at(-1)).toMatchObject({
-      role: "assistant",
+      role: "system",
       content: [{ type: "text", text: expect.stringContaining("MAXIMUM STEPS REACHED") }],
     })
     expect(s.executions).toEqual(["done"])
@@ -7060,6 +7060,32 @@ describe("SessionRunnerLLM", () => {
       Expected.user("Finish at the limit"),
       Expected.assistant({}, [Expected.completedTool({ id: "call-terminal" }, {})]),
       Expected.assistant({}, [Expected.failedTool({ id: "call-forbidden" }, {})]),
+    ])
+  })
+
+  scenario("finalizes a one-step agent without an assistant prefill", function* (s) {
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) =>
+      editor.update(Agent.ID.make("build"), (agent) => {
+        agent.steps = 1
+      }),
+    )
+    yield* s.admit("Answer in one step")
+    yield* s.llm.push(TestLLM.text("Answered", "text-one-step"))
+
+    yield* s.resume
+
+    expect(s.requests).toHaveLength(1)
+    expect(s.requests[0]?.toolChoice).toMatchObject({ type: "none" })
+    // Models such as Claude Opus 4.6 and later reject a request whose last message is the assistant's.
+    expect(s.requests[0]?.messages.map((message) => message.role)).not.toContain("assistant")
+    expect(s.requests[0]?.messages.at(-1)).toMatchObject({
+      role: "system",
+      content: [{ type: "text", text: expect.stringContaining("MAXIMUM STEPS REACHED") }],
+    })
+    expect(yield* s.context).toMatchObject([
+      Expected.user("Answer in one step"),
+      Expected.assistant({}, [Expected.text("Answered")]),
     ])
   })
 
@@ -8270,14 +8296,14 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests[1]?.toolChoice).toBeUndefined()
     expect(s.requests[1]?.tools.map((tool) => tool.name)).toContain("echo")
     expect(s.requests[1]?.messages.at(-1)).not.toMatchObject({
-      role: "assistant",
+      role: "system",
       content: [{ type: "text", text: expect.stringContaining("MAXIMUM STEPS REACHED") }],
     })
     expect(s.requests[2]?.toolChoice).toMatchObject({ type: "none" })
     // The final step keeps tool definitions to preserve provider prompt caching.
     expect(s.requests[2]?.tools.map((tool) => tool.name)).toContain("echo")
     expect(s.requests[2]?.messages.at(-1)).toMatchObject({
-      role: "assistant",
+      role: "system",
       content: [{ type: "text", text: expect.stringContaining("MAXIMUM STEPS REACHED") }],
     })
     expect(s.executions).toEqual(["recovered"])
