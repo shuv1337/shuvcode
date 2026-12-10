@@ -63,6 +63,43 @@ describe("api response output", () => {
     expect(written.join("")).toBe('{"ok":true}' + EOL)
   })
 
+  test("pauses the response while the output is full instead of buffering all of it", async () => {
+    const output = new PassThrough({ highWaterMark: 4 })
+    const chunk = new Uint8Array(1024).fill(0x61)
+    let pulls = 0
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          pulls++
+          if (pulls > 64) return controller.close()
+          controller.enqueue(chunk)
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const done = writeBody(body, output)
+    // Let writeBody run as far as it can without a reader.
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve))
+    expect(pulls).toBeLessThanOrEqual(2)
+
+    const written: Buffer[] = []
+    output.on("data", (value: Buffer) => written.push(value))
+    await done
+    expect(Buffer.concat(written).length).toBe(64 * 1024 + EOL.length)
+  })
+
+  test("rejects when the response body fails mid-stream so the command cannot exit cleanly", async () => {
+    const output = new PassThrough()
+    output.resume()
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(new TextEncoder().encode('{"partial":'))
+        controller.error(new Error("socket closed"))
+      },
+    })
+    await expect(writeBody(body, output)).rejects.toThrow("socket closed")
+  })
+
   test("stops reading a stream that never ends once the output closes", async () => {
     const output = new PassThrough()
     const cancelled = Promise.withResolvers<void>()

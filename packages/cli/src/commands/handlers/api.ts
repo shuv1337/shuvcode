@@ -1,4 +1,5 @@
 import { EOL } from "node:os"
+import type { Writable } from "node:stream"
 import { Effect, Option } from "effect"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
@@ -40,7 +41,13 @@ export default Runtime.handler(
         body,
       }),
     )
-    yield* Effect.promise(() => writeBody(response.body, process.stdout))
+    yield* Effect.tryPromise({
+      try: () => writeBody(response.body, process.stdout),
+      catch: (cause) =>
+        new Error(`Failed to read the response to ${request.method} ${request.path}; the output is incomplete`, {
+          cause,
+        }),
+    })
     if (!response.ok) {
       process.stderr.write(`HTTP ${response.status} ${response.statusText}${EOL}`)
       process.exitCode = 1
@@ -49,8 +56,9 @@ export default Runtime.handler(
 )
 
 // Write each chunk as it arrives so streaming responses such as `/api/event` show up before they end. A stream like that
-// never ends on its own, so stop reading once the output closes (`| head -1`).
-export async function writeBody(body: ReadableStream<Uint8Array> | null, output: NodeJS.WritableStream) {
+// never ends on its own, so stop reading once the output closes (`| head -1`). A slow reader pauses the response instead
+// of buffering all of it here.
+export async function writeBody(body: ReadableStream<Uint8Array> | null, output: Writable) {
   if (!body) return
   const reader = body.getReader()
   const stop = () => void reader.cancel().catch(() => {})
@@ -60,11 +68,22 @@ export async function writeBody(body: ReadableStream<Uint8Array> | null, output:
     const result = await reader.read()
     if (result.done) break
     if (result.value.length === 0) continue
-    output.write(result.value)
     last = result.value[result.value.length - 1]
+    if (!output.write(result.value) && !output.destroyed) await drained(output)
   }
   output.off("error", stop).off("close", stop)
   if (last !== undefined && last !== 0x0a && output.writable) output.write(EOL)
+}
+
+// Closing or failing the output also ends the wait: `stop` has cancelled the body by then.
+function drained(output: Writable) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      output.off("drain", done).off("close", done).off("error", done)
+      resolve()
+    }
+    output.once("drain", done).once("close", done).once("error", done)
+  })
 }
 
 export function resolveOperation(spec: OpenApi, operationID: string, params: Record<string, string>) {
