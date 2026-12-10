@@ -148,6 +148,29 @@ describe("Identity", () => {
     }),
   )
 
+  it.live("never recreates a hidden provider's integration from an identity in config", () =>
+    Effect.gen(function* () {
+      const idp = identityProvider()
+      yield* Effect.addFinalizer(() => Effect.promise(() => idp.server.stop(true)))
+      const config = oidc(idp.issuer)
+      yield* configure({
+        ...config,
+        providers: {
+          ...config.providers,
+          "claude-agent": { name: "Claude Agent", identity: "acme" },
+          "opencode.provider.claude-agent": { name: "Claude Agent", identity: "acme" },
+        },
+      })
+      const integrations = yield* Integration.Service
+      const ids = (yield* integrations.list()).map((integration) => integration.id)
+
+      expect(ids).toContain(acmeAI)
+      expect(ids).not.toContain(Integration.ID.make("claude-agent"))
+      expect(ids).not.toContain(Integration.ID.make("opencode.provider.claude-agent"))
+      expect(yield* integrations.get(Integration.ID.make("claude-agent"))).toBeUndefined()
+    }),
+  )
+
   it.live("sends the token only in the header that references the identity the provider names", () =>
     Effect.gen(function* () {
       const idp = identityProvider()

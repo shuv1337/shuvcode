@@ -3,6 +3,7 @@ export * as Identity from "./identity.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { httpFetch } from "@opencode/util/effect/app-node-platform"
 import { AppProcess } from "@opencode/util/process"
+import { isHiddenProvider } from "@opencode/util/hidden-provider"
 import type { Entry } from "@opencode/schema/config"
 import { ConfigIdentity } from "@opencode/schema/config/identity"
 import { Clock, Context, Duration, Effect, Layer, Option, Predicate, Schema } from "effect"
@@ -180,13 +181,18 @@ export const signIn = (input: {
   }
 }
 
-/** The providers config names an identity for, with the name config gives each; later documents win. */
+/**
+ * The providers config names an identity for, with the name config gives each; later documents win. Hidden providers
+ * (the Claude Agent SDK provider) are never recreated from config.
+ */
 export const providers = (entries: readonly Entry[]) =>
   new Map(
     entries.flatMap((entry) =>
       entry.type === "document" && !(entry instanceof ConfigIntegration.Document)
         ? Object.entries(entry.info.providers ?? {}).flatMap(([id, provider]) =>
-            provider.identity ? [[id, { identity: provider.identity, name: provider.name }] as const] : [],
+            provider.identity && !isHiddenProvider(id)
+              ? [[id, { identity: provider.identity, name: provider.name }] as const]
+              : [],
           )
         : [],
     ),
