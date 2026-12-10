@@ -6,6 +6,7 @@ import { Icon } from "@opencode/ui/icon"
 import { Keybind } from "@opencode/ui/keybind"
 import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { Tooltip } from "@opencode/ui/tooltip"
+import { isHiddenProvider } from "@opencode/util/hidden-provider"
 import { popularProviders } from "@/providers/catalog/providers"
 import { useLanguage } from "@/runtime/i18n/language"
 import { formatKeybind, useCommand } from "@/shell/commands/command"
@@ -130,11 +131,10 @@ export function createModelPresets(input: { model: ModelSelection }) {
   const store = useModelPresets()
   const speedsOf = (item: Item): readonly Speed[] => input.model.speed?.available(keyOf(item)) ?? []
 
-  const listed = createMemo(() => input.model.list().filter((item) => input.model.visible(keyOf(item))))
+  const models = createMemo(() => input.model.list().filter((item) => !isHiddenProvider(item.provider.id)))
+  const listed = createMemo(() => models().filter((item) => input.model.visible(keyOf(item))))
 
-  const catalog = createMemo(
-    () => new Map(input.model.list().map((item) => [`${item.provider.id}:${item.id}`, item] as const)),
-  )
+  const catalog = createMemo(() => new Map(models().map((item) => [`${item.provider.id}:${item.id}`, item] as const)))
 
   const find = (preset: Preset) => catalog().get(`${preset.providerID}:${preset.modelID}`)
   const variantsOf = (item: Item) => Object.keys(item.variants ?? {})

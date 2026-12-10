@@ -444,7 +444,7 @@ const source = {
   "ui.secret.scope.project": "Project",
   "ui.secret.card.global": "Secret · Global",
   "ui.secret.card.project": "Secret · Project",
-  "ui.secret.card.tooltip": "Saved to OpenCode Secrets; removing this chip only detaches it from this message.",
+  "ui.secret.card.tooltip": "Saved to Shuvcode Secrets; removing this chip only detaches it from this message.",
   "ui.secret.status.saved": "Saved · Write-only",
   "ui.secret.status.alreadySet": "Already set · Write-only",
   "ui.secret.status.declined": "Declined",

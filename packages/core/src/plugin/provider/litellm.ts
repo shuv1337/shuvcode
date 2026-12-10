@@ -518,7 +518,7 @@ function signIn(http: HttpClient.HttpClient, app: App.Info, root: string | undef
         code_challenge_method: "S256",
         resource: contract.resource,
       }).toString()}`,
-      instructions: "Sign in to LiteLLM in your browser and approve OpenCode. This window will close automatically.",
+      instructions: "Sign in to LiteLLM in your browser and approve Shuvcode. This window will close automatically.",
       callback: Effect.gen(function* () {
         const received = yield* Deferred.await(callback)
         const respond = (error?: string) => OauthLoopback.answer(received.response, "LiteLLM", error)
