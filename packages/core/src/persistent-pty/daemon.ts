@@ -1,10 +1,20 @@
 import { spawn } from "node:child_process"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
 import { Cause, Data, Duration, Effect, Schema, Semaphore } from "effect"
 import type { Handoff } from "@opencode/schema/persistent-pty"
-import { detect, label, launchctl, plist, type Launch } from "./launch.js"
+import {
+  detect,
+  exitStatus,
+  label,
+  LAUNCHCTL,
+  launchctl,
+  LaunchctlError,
+  plist,
+  resolveExecutable,
+  type Launch,
+} from "./launch.js"
 
 const ProtocolVersion = 9
 const MaxFrameBytes = 8 * 1024 * 1024
@@ -178,10 +188,10 @@ export type DaemonAttachment = {
 /**
  * `connect`, `spawn`, `registration` and `protocol` mean the daemon could not be reached or started and the
  * request never ran. `response` means the request was sent but its reply was lost. `request` is the daemon's
- * own `error` reply.
+ * own `error` reply. `launchd` means the macOS job that ran the daemon could not be removed.
  */
 export class DaemonError extends Data.TaggedError("PersistentPty.DaemonError")<{
-  readonly kind: "connect" | "response" | "registration" | "protocol" | "spawn" | "request"
+  readonly kind: "connect" | "response" | "registration" | "protocol" | "spawn" | "request" | "launchd"
   readonly message: string
   readonly pid?: number
 }> {}
@@ -201,8 +211,13 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
   initialID: string,
   binary: () => Promise<string> = () => Promise.resolve(process.env.OPENCODE_PTY_BIN || "opencode-pty"),
   inherited?: Handoff,
-  detectLaunch: () => Promise<Launch> = detect,
+  options: {
+    readonly detect?: () => Promise<Launch>
+    /** The launchctl to run; tests substitute a stand-in. */
+    readonly launchctl?: string
+  } = {},
 ) {
+  const command = options.launchctl ?? LAUNCHCTL
   const startup = Semaphore.makeUnsafe(1)
   // Each daemon owns the runtime directory `<root>/<id>`.
   let id = initialID
@@ -271,7 +286,7 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
 
   // Read once: a server does not change login session.
   const launch = yield* Effect.cached(
-    Effect.promise(detectLaunch).pipe(
+    Effect.promise(options.detect ?? detect).pipe(
       Effect.tap((launch) =>
         launch.type === "gui"
           ? Effect.logInfo("Starting opencode-pty in the macOS GUI session", {
@@ -288,44 +303,54 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
   const spawnDaemon = Effect.fn("PersistentPty.daemon.spawn")(function* () {
     const executable = yield* Effect.tryPromise({ try: binary, catch: (cause) => failure("spawn", cause) })
     const how = yield* launch
+    yield* sweepJobs
     const program = [executable, "daemon", "--runtime-dir", root, "--name", id]
-    // A refused job still leaves terminals that work, only outside the GUI session.
-    const child =
-      how.type === "gui"
-        ? yield* startJob(how.domain, program).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Starting opencode-pty outside the macOS GUI session", { cause: error.message }).pipe(
-                Effect.andThen(startChild(program)),
-              ),
-            ),
-          )
-        : yield* startChild(program)
-    return yield* Effect.gen(function* () {
-      const deadline = Date.now() + 5_000
-      let last: DaemonError | undefined
-      while (Date.now() < deadline && child.running()) {
-        const found = yield* discover().pipe(
-          Effect.map((value) => ({ value })),
-          Effect.catch((error) => {
-            // The binary we just started speaks another protocol: waiting longer cannot help.
-            if (error.kind === "protocol" && error.pid !== undefined && child.owns(error.pid)) {
-              incompatible = error
-              return Effect.fail(error)
-            }
-            last = error
-            return Effect.succeed(undefined)
-          }),
-        )
-        if (found) {
-          yield* claim(found.value)
-          return found.value
-        }
-        yield* Effect.sleep(50)
-      }
-      return yield* Effect.fail(
-        last ?? new DaemonError({ kind: "connect", message: "opencode-pty did not become ready" }),
+    // Starting a process and registering its cleanup cannot be split by an interruption, or the process outlives us.
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        // A refused job still leaves terminals that work, only outside the GUI session.
+        const child =
+          how.type === "gui"
+            ? yield* startJob(how.domain, program).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("Starting opencode-pty outside the macOS GUI session", {
+                    cause: error.message,
+                  }).pipe(Effect.andThen(startChild(program))),
+                ),
+              )
+            : yield* startChild(program)
+        return yield* restore(ready(child)).pipe(Effect.onError(() => child.stop))
+      }),
+    )
+  })
+
+  const ready = Effect.fnUntraced(function* (child: Started) {
+    const deadline = Date.now() + 5_000
+    let last: DaemonError | undefined
+    while (Date.now() < deadline) {
+      const exited = yield* child.exited
+      if (exited !== undefined) return yield* Effect.fail(new DaemonError({ kind: "connect", message: exited }))
+      const found = yield* discover().pipe(
+        Effect.map((value) => ({ value })),
+        Effect.catch((error) => {
+          // The binary we just started speaks another protocol: waiting longer cannot help.
+          if (error.kind === "protocol" && error.pid !== undefined && child.owns(error.pid)) {
+            incompatible = error
+            return Effect.fail(error)
+          }
+          last = error
+          return Effect.succeed(undefined)
+        }),
       )
-    }).pipe(Effect.onError(() => child.stop))
+      if (found) {
+        yield* claim(found.value)
+        return found.value
+      }
+      yield* Effect.sleep(50)
+    }
+    return yield* Effect.fail(
+      last ?? new DaemonError({ kind: "connect", message: "opencode-pty did not become ready" }),
+    )
   })
 
   const startChild = (program: readonly string[]) =>
@@ -345,43 +370,117 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
         }),
       catch: (cause) => failure("spawn", cause),
     }).pipe(
-      Effect.map((child) => ({
-        running: () => child.exitCode === null && child.signalCode === null,
-        owns: (pid: number) => pid === child.pid,
-        stop: Effect.sync(() => void child.kill("SIGTERM")),
-      })),
+      Effect.map(
+        (child): Started => ({
+          exited: Effect.sync(() =>
+            child.exitCode === null && child.signalCode === null ? undefined : "opencode-pty exited during startup",
+          ),
+          owns: (pid) => pid === child.pid,
+          stop: Effect.sync(() => void child.kill("SIGTERM")),
+        }),
+      ),
     )
 
-  // launchd reads the definition when it loads the job, so the file only needs to outlive `bootstrap`. The job's
-  // process is not ours to watch; the deadline and the fresh runtime directory stand in for its exit and pid.
-  const startJob = (domain: string, program: readonly string[]) => {
+  // The job record beside the runtime directory outlives this server, so a successor or a later start can remove the
+  // job; launchd keeps a job loaded after its process exits. The job's pid is not ours to watch: the fresh runtime
+  // directory stands in for it, and `launchctl print` reports an early exit.
+  const startJob = Effect.fnUntraced(function* (domain: string, program: readonly string[]) {
+    const job = { domain, label: label(id) }
     const file = path.join(root, `${id}.plist`)
-    const name = label(id)
+    const record = path.join(root, `${id}.job`)
     const environment = Object.fromEntries(
       ["PATH", "OPENCODE_PTY_SOCKET_DIR"].flatMap((key) => {
         const value = process.env[key]
         return value === undefined ? [] : [[key, value]]
       }),
     )
-    return Effect.tryPromise({
+    yield* Effect.tryPromise({
       try: async () => {
+        const executable = await resolveExecutable(program[0])
         await mkdir(root, { recursive: true })
-        await writeFile(file, plist({ label: name, program, environment }))
-        await launchctl(["bootstrap", domain, file]).finally(() => rm(file, { force: true }))
+        // A job left loaded under this label would make bootstrap fail.
+        await launchctl(["bootout", `${domain}/${job.label}`], command).catch((error) => {
+          if (!(error instanceof LaunchctlError && error.absent)) throw error
+        })
+        await writeFile(file, plist({ label: job.label, program: [executable, ...program.slice(1)], environment }))
+        await writeFile(record, JSON.stringify(job))
+        // launchd copies the definition when it loads the job.
+        await launchctl(["bootstrap", domain, file], command)
+          .catch(async (error) => {
+            await rm(record, { force: true }).catch(() => {})
+            throw error
+          })
+          .finally(() => rm(file, { force: true }).catch(() => {}))
       },
       catch: (cause) => failure("spawn", cause),
-    }).pipe(
-      Effect.as({
-        running: () => true,
-        owns: () => true,
-        stop: removeJob(domain, name),
+    })
+    let peek = Date.now() + 500
+    return {
+      exited: Effect.suspend(() => {
+        if (Date.now() < peek) return Effect.succeed(undefined)
+        peek = Date.now() + 500
+        return Effect.promise(() =>
+          launchctl(["print", `${domain}/${job.label}`], command).then(
+            (output) => {
+              const status = exitStatus(output)
+              return status === undefined ? undefined : `opencode-pty exited during startup (${status})`
+            },
+            () => undefined,
+          ),
+        )
       }),
-    )
-  }
+      owns: () => true,
+      stop: removeJob(id).pipe(
+        Effect.catch((error) =>
+          Effect.logError("Could not remove the opencode-pty launchd job", { cause: error.message }),
+        ),
+      ),
+    } satisfies Started
+  })
 
-  // Booting out a job also stops its daemon if it still runs. A job that is already gone is not an error.
-  const removeJob = (domain: string, name: string) =>
-    Effect.promise(() => launchctl(["bootout", `${domain}/${name}`]).catch(() => undefined)).pipe(Effect.asVoid)
+  // Booting out a job also stops its daemon if it still runs. Only a job that is already gone is not an error.
+  const removeJob = (name: string) =>
+    Effect.tryPromise({
+      try: async () => {
+        const record = path.join(root, `${name}.job`)
+        const text = await readFile(record, "utf8").catch(() => undefined)
+        if (text === undefined) return
+        const job = decodeJob(text)
+        await launchctl(["bootout", `${job.domain}/${job.label}`], command).catch((error) => {
+          if (!(error instanceof LaunchctlError && error.absent)) throw error
+        })
+        await rm(record, { force: true })
+      },
+      catch: (cause) => failure("launchd", cause),
+    })
+
+  // A server that crashed, or one that shut down without stopping its daemon, can leave a job behind once that daemon
+  // exits. Jobs whose daemon still answers belong to a live server and stay.
+  const sweepJobs = Effect.gen(function* () {
+    const names = yield* Effect.promise(() =>
+      readdir(root).then(
+        (entries) => entries.flatMap((entry) => (entry.endsWith(".job") ? [entry.slice(0, -4)] : [])),
+        () => [],
+      ),
+    )
+    yield* Effect.forEach(
+      names.filter((name) => name !== id),
+      (name) =>
+        discover(path.join(root, name)).pipe(
+          Effect.asVoid,
+          Effect.catch((error) =>
+            error.kind === "connect"
+              ? removeJob(name).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("Could not remove a stale opencode-pty launchd job", { cause: error.message }),
+                  ),
+                )
+              : Effect.void,
+          ),
+        ),
+      { discard: true },
+    )
+  })
 
   // An unreachable daemon, or one left by another release, can still hold this directory's lock, so retry once in a
   // fresh directory. A binary that cannot be spawned, or that speaks another protocol, fails the same way again.
@@ -466,25 +565,26 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
     return yield* attempt.pipe(Effect.catch((error) => (error.kind === "registration" ? attempt : Effect.fail(error))))
   })
 
+  // The launchd job goes too, whoever started it and however its daemon ended.
   const shutdown = Effect.gen(function* () {
     const response = yield* requestIfRunning({ op: "shutdown" })
     registration = undefined
-    if (!response) return undefined
-    const deadline = Date.now() + 5_000
+    const stopped = response === undefined || (yield* stoppedBy(Date.now() + 5_000))
+    yield* removeJob(id)
+    if (!stopped) return yield* Effect.fail(new DaemonError({ kind: "connect", message: "opencode-pty did not stop" }))
+    return response
+  })
+
+  const stoppedBy = Effect.fnUntraced(function* (deadline: number) {
     while (Date.now() < deadline) {
       const running = yield* discover().pipe(
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       )
-      if (!running) {
-        // A daemon this server or its predecessor started as a launchd job leaves the job loaded once it exits.
-        const how = yield* launch
-        if (how.type === "gui") yield* removeJob(how.domain, label(id))
-        return response
-      }
+      if (!running) return true
       yield* Effect.sleep(50)
     }
-    return yield* Effect.fail(new DaemonError({ kind: "connect", message: "opencode-pty did not stop" }))
+    return false
   })
 
   const handoff = startup.withPermit(
@@ -551,6 +651,13 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
 
   return { request, requestIfRunning, wait, shutdown, handoff, subscribe } satisfies DaemonTransport
 })
+
+type Started = {
+  /** Why the process ended before it became ready, once it has. */
+  readonly exited: Effect.Effect<string | undefined>
+  readonly owns: (pid: number) => boolean
+  readonly stop: Effect.Effect<void>
+}
 
 async function openOwner(registration: Registration, ticket: string | undefined, signal: AbortSignal) {
   const socket = net.createConnection({ path: registration.socket })
@@ -804,6 +911,11 @@ async function* decoder(socket: net.Socket) {
 }
 
 const decodeWireResponse = Schema.decodeUnknownSync(Schema.fromJsonString(WireResponse))
+
+/** `<root>/<name>.job`: the launchd job that runs the daemon named `<name>`. */
+const decodeJob = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ domain: Schema.String, label: Schema.String })),
+)
 
 function decode(payload: Uint8Array) {
   return decodeWireResponse(Buffer.from(payload).toString("utf8"))

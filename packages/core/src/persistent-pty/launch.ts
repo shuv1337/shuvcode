@@ -1,4 +1,7 @@
 import { execFile } from "node:child_process"
+import { constants } from "node:fs"
+import { access } from "node:fs/promises"
+import path from "node:path"
 
 /**
  * Every shell opencode-pty runs inherits the daemon's macOS login session, and the daemon inherits the session of the
@@ -9,6 +12,9 @@ import { execFile } from "node:child_process"
 export type Launch =
   | { readonly type: "direct"; readonly warning?: string }
   | { readonly type: "gui"; readonly domain: string; readonly session: string }
+
+/** launchd ignores the caller's PATH, and so does this: a server's PATH must not pick another launchctl. */
+export const LAUNCHCTL = "/bin/launchctl"
 
 export function choose(input: {
   readonly platform: NodeJS.Platform
@@ -49,7 +55,11 @@ export async function detect(): Promise<Launch> {
   return choose({ platform: process.platform, session, uid, gui })
 }
 
-/** One label per daemon runtime name, so a restarted server can remove the job its predecessor started. */
+/**
+ * One job per daemon, named after the daemon's runtime directory. Servers that share a state root (the service and a
+ * `--standalone` command) run separate daemons at once, so a label shared by the root would let one server boot out
+ * the other's daemon. A successor finds the job through the definition kept beside the runtime directory instead.
+ */
 export function label(name: string) {
   return `dev.shuvcode.opencode-pty.${name}`
 }
@@ -83,13 +93,57 @@ export function plist(input: {
   ].join("\n")
 }
 
-export function launchctl(args: readonly string[]) {
+/** `launchctl print` of a job whose process has exited reports how; one still running says "(never exited)". */
+export function exitStatus(print: string) {
+  const status = /last exit code = (.+)/.exec(print)?.[1]?.trim()
+  return status === undefined || status === "(never exited)" ? undefined : status
+}
+
+export class LaunchctlError extends Error {
+  constructor(
+    readonly args: readonly string[],
+    readonly code: number | undefined,
+    detail: string,
+  ) {
+    super(`launchctl ${args.join(" ")} failed: ${detail}`)
+  }
+
+  /** `bootout` of a job that is not loaded: 3 ("No such process") or 113 ("Could not find service"). */
+  get absent() {
+    return this.code === 3 || this.code === 113
+  }
+}
+
+export function launchctl(args: readonly string[], command = LAUNCHCTL) {
   return new Promise<string>((resolve, reject) =>
-    execFile("launchctl", args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (error) return reject(new Error(`launchctl ${args.join(" ")} failed: ${stderr.trim() || error.message}`))
-      resolve(stdout)
+    execFile(command, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout)
+      reject(
+        new LaunchctlError(
+          args,
+          typeof error.code === "number" ? error.code : undefined,
+          stderr.trim() || error.message,
+        ),
+      )
     }),
   )
+}
+
+/** launchd starts the job without the server's PATH or working directory, so the program must be an absolute path. */
+export async function resolveExecutable(command: string, search = process.env.PATH ?? "") {
+  if (path.isAbsolute(command)) return command
+  if (command.includes("/") || command.includes(path.sep)) return path.resolve(command)
+  for (const directory of search.split(path.delimiter).filter(Boolean)) {
+    const candidate = path.resolve(directory, command)
+    if (
+      await access(candidate, constants.X_OK).then(
+        () => true,
+        () => false,
+      )
+    )
+      return candidate
+  }
+  throw new Error(`Cannot find ${command} on PATH`)
 }
 
 function escape(value: string) {

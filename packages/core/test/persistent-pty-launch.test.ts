@@ -1,13 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, readdirSync } from "node:fs"
-import { writeFile } from "node:fs/promises"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { binaryPath } from "@opencode/pty"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
 import { makeDaemonTransport } from "../src/persistent-pty/daemon"
-import { choose, detect, label, plist } from "../src/persistent-pty/launch"
+import { choose, detect, exitStatus, label, plist, resolveExecutable } from "../src/persistent-pty/launch"
 import { it } from "./lib/effect"
 import { temporaryDirectory } from "./fixture/persistent-pty-daemon"
+import { tmpdir } from "./fixture/tmpdir"
 
 describe("choose", () => {
   test("starts the daemon directly outside macOS and inside the GUI session", () => {
@@ -61,148 +62,346 @@ test("plist runs the daemon once with escaped arguments and only the variables i
   expect(text).toContain("<key>AbandonProcessGroup</key><true/>")
 })
 
-// A stand-in for launchctl that starts and stops the job's program the way launchd would, and logs every call.
-const fakeLaunchctl = (directory: string, refuse = false) => `#!${process.execPath}
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+test("exitStatus tells a running job from one whose process ended", () => {
+  expect(exitStatus("\tstate = running\n\tlast exit code = (never exited)\n")).toBeUndefined()
+  expect(exitStatus("\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n")).toBe("78: EX_CONFIG")
+})
+
+if (process.platform !== "win32")
+  test("resolveExecutable finds a bare name on PATH and anchors a relative path", async () => {
+    await using root = await tmpdir()
+    const bin = path.join(root.path, "bin")
+    await mkdir(bin)
+    await writeFile(path.join(bin, "custom-pty"), "#!/bin/sh\n", { mode: 0o755 })
+    expect(await resolveExecutable("custom-pty", `/nonexistent${path.delimiter}${bin}`)).toBe(
+      path.join(bin, "custom-pty"),
+    )
+    expect(await resolveExecutable("bin/custom-pty", "")).toBe(path.resolve("bin/custom-pty"))
+    await expect(resolveExecutable("custom-pty", "/nonexistent")).rejects.toThrow("Cannot find custom-pty on PATH")
+  })
+
+// A stand-in for launchctl that keeps loaded jobs in `state`, starts a job's program the way launchd does (without the
+// caller's PATH), and logs every call. `bootstrap` waits while a `hold` file exists.
+const fakeLaunchctl = (directory: string, refuse = false, failBootout = false) => `#!${process.execPath}
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { spawn } from "node:child_process"
+const dir = ${JSON.stringify(directory)}
 const args = process.argv.slice(2)
-appendFileSync(${JSON.stringify(path.join(directory, "calls"))}, JSON.stringify(args) + "\\n")
-if (${refuse}) {
-  process.stderr.write("Bootstrap failed: 5: Input/output error\\n")
-  process.exit(5)
-}
-const pid = ${JSON.stringify(path.join(directory, "pid"))}
+appendFileSync(dir + "/calls", JSON.stringify(args) + "\\n")
+mkdirSync(dir + "/state", { recursive: true })
+const loaded = (name) => dir + "/state/" + name
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
 if (args[0] === "bootstrap") {
+  while (existsSync(dir + "/hold")) await Bun.sleep(10)
+  if (${refuse}) { process.stderr.write("Bootstrap failed: 5: Input/output error\\n"); process.exit(5) }
   const text = readFileSync(args[2], "utf8")
-  writeFileSync(${JSON.stringify(path.join(directory, "plist"))}, text)
+  const name = text.match(/<key>Label<\\/key><string>(.*?)<\\/string>/)[1]
+  if (existsSync(loaded(name))) { process.stderr.write("Bootstrap failed: 5: Input/output error\\n"); process.exit(5) }
+  writeFileSync(dir + "/plist", text)
   const program = [...text.match(/<key>ProgramArguments<\\/key><array>(.*?)<\\/array>/)[1].matchAll(/<string>(.*?)<\\/string>/g)].map((match) => match[1])
-  const child = spawn(program[0], program.slice(1), { detached: true, stdio: "ignore" })
+  const child = spawn(program[0], program.slice(1), { detached: true, stdio: "ignore", env: { PATH: "/usr/bin:/bin" } })
+  child.on("error", () => {})
   child.unref()
-  writeFileSync(pid, String(child.pid))
+  writeFileSync(loaded(name), String(child.pid ?? 0))
 }
-if (args[0] === "bootout") {
-  try { process.kill(Number(readFileSync(pid, "utf8")), "SIGTERM") } catch {}
+if (args[0] === "bootout" && ${failBootout} && existsSync(dir + "/fail-bootout")) {
+  process.stderr.write("Boot-out failed: 1: Operation not permitted\\n")
+  process.exit(1)
+}
+if (args[0] === "bootout" || args[0] === "print") {
+  const name = args[1].split("/").at(-1)
+  if (!existsSync(loaded(name))) { process.stderr.write("Boot-out failed: 3: No such process\\n"); process.exit(3) }
+  const pid = Number(readFileSync(loaded(name), "utf8"))
+  if (args[0] === "print") console.log("last exit code = " + (pid && alive(pid) ? "(never exited)" : "1"))
+  else { if (pid && alive(pid)) process.kill(pid, "SIGTERM"); rmSync(loaded(name)) }
 }
 `
 
+const gui = () => Promise.resolve({ type: "gui" as const, domain: "gui/501", session: "Background" })
+
+const setup = (refuse = false, failBootout = false) =>
+  Effect.gen(function* () {
+    const root = yield* temporaryDirectory()
+    const launchctl = path.join(root, "launchctl")
+    yield* Effect.promise(() => writeFile(launchctl, fakeLaunchctl(root, refuse, failBootout), { mode: 0o755 }))
+    const calls = () =>
+      Effect.promise(() =>
+        Bun.file(path.join(root, "calls"))
+          .text()
+          .then(
+            (text) =>
+              text
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line) as string[]),
+            () => [] as string[][],
+          ),
+      )
+    return { root, runtime: path.join(root, "runtime"), launchctl, calls }
+  })
+
 const real = process.platform !== "win32" && binaryPath !== undefined && existsSync(binaryPath) ? it.live : it.live.skip
+const pty = binaryPath ?? ""
 
 real("starts the daemon as a GUI-domain launchd job and removes the job once it stops", () =>
   Effect.gen(function* () {
-    const root = yield* temporaryDirectory()
-    const runtime = path.join(root, "runtime")
-    const bin = path.join(root, "bin")
+    const fixture = yield* setup()
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "gui-daemon", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    expect(yield* daemon.request({ op: "list", mode: "pipe" }, true)).toEqual({ type: "processes", processes: [] })
+
+    const job = `gui/501/${label("gui-daemon")}`
+    expect(yield* fixture.calls()).toEqual([
+      ["bootout", job],
+      ["bootstrap", "gui/501", path.join(fixture.runtime, "gui-daemon.plist")],
+    ])
+    // launchd has the definition; only the job record stays.
+    expect(readdirSync(fixture.runtime)).not.toContain("gui-daemon.plist")
+    expect(readdirSync(fixture.runtime)).toContain("gui-daemon.job")
+    const definition = yield* Effect.promise(() => Bun.file(path.join(fixture.root, "plist")).text())
+    expect(definition).toContain(
+      `<string>${pty}</string><string>daemon</string><string>--runtime-dir</string><string>${fixture.runtime}</string>` +
+        "<string>--name</string><string>gui-daemon</string>",
+    )
+
+    expect(yield* daemon.shutdown).toEqual({ type: "ok" })
+    expect((yield* fixture.calls()).at(-1)).toEqual(["bootout", job])
+    expect(readdirSync(fixture.runtime)).not.toContain("gui-daemon.job")
+  }),
+)
+
+real("writes an absolute program path when the binary is found on the server's PATH", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const bin = path.join(fixture.root, "bin")
     yield* Effect.promise(async () => {
-      await Bun.write(path.join(bin, "launchctl"), fakeLaunchctl(root))
-      await Bun.$`chmod +x ${path.join(bin, "launchctl")}`
+      await mkdir(bin)
+      await symlink(pty, path.join(bin, "custom-opencode-pty"))
     })
     const previous = process.env.PATH
     process.env.PATH = `${bin}${path.delimiter}${previous ?? ""}`
     yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.PATH = previous)))
 
     const daemon = yield* makeDaemonTransport(
-      runtime,
-      "gui-daemon",
-      () => Promise.resolve(binaryPath!),
+      fixture.runtime,
+      "path-daemon",
+      () => Promise.resolve("custom-opencode-pty"),
       undefined,
-      () => Promise.resolve({ type: "gui", domain: "gui/501", session: "Background" }),
+      { detect: gui, launchctl: fixture.launchctl },
     )
     expect(yield* daemon.request({ op: "list", mode: "pipe" }, true)).toEqual({ type: "processes", processes: [] })
+    const definition = yield* Effect.promise(() => Bun.file(path.join(fixture.root, "plist")).text())
+    expect(definition).toContain(`<string>${path.join(bin, "custom-opencode-pty")}</string><string>daemon</string>`)
+    yield* daemon.shutdown
+  }),
+)
 
-    const calls = () =>
-      Bun.file(path.join(root, "calls"))
-        .text()
-        .then((text) =>
-          text
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line) as string[]),
-        )
-    const started = yield* Effect.promise(calls)
-    expect(started).toEqual([["bootstrap", "gui/501", path.join(runtime, "gui-daemon.plist")]])
-    // launchd has the definition; the file is gone.
-    expect(readdirSync(runtime)).not.toContain("gui-daemon.plist")
-    const definition = yield* Effect.promise(() => Bun.file(path.join(root, "plist")).text())
-    expect(definition).toContain(
-      `<string>${binaryPath}</string><string>daemon</string><string>--runtime-dir</string><string>${runtime}</string>` +
-        "<string>--name</string><string>gui-daemon</string>",
-    )
+real("removes the job of a daemon that died before shutdown, even from a successor outside the GUI", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const first = yield* makeDaemonTransport(fixture.runtime, "crashed", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    yield* first.request({ op: "list", mode: "pipe" }, true)
+    const pid = Number(readFileSync(path.join(fixture.root, "state", label("crashed")), "utf8"))
+    process.kill(pid, "SIGKILL")
+    yield* waitUntil(() => isAlive(pid).pipe(Effect.map((alive) => !alive)))
 
-    expect(yield* daemon.shutdown).toEqual({ type: "ok" })
-    expect((yield* Effect.promise(calls)).at(-1)).toEqual(["bootout", `gui/501/${label("gui-daemon")}`])
+    // The successor knows the daemon's name from the restart handoff but runs in the GUI session itself.
+    const successor = yield* makeDaemonTransport(fixture.runtime, "crashed", () => Promise.resolve(pty), undefined, {
+      detect: () => Promise.resolve({ type: "direct" }),
+      launchctl: fixture.launchctl,
+    })
+    expect(yield* successor.shutdown).toBeUndefined()
+    expect((yield* fixture.calls()).at(-1)).toEqual(["bootout", `gui/501/${label("crashed")}`])
+    expect(readdirSync(fixture.runtime)).not.toContain("crashed.job")
+  }),
+)
+
+real("boots out the old job before starting the daemon again in the same process", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "again", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    yield* daemon.request({ op: "list", mode: "pipe" }, true)
+    const pid = Number(readFileSync(path.join(fixture.root, "state", label("again")), "utf8"))
+    process.kill(pid, "SIGKILL")
+    yield* waitUntil(() => isAlive(pid).pipe(Effect.map((alive) => !alive)))
+
+    expect(yield* daemon.request({ op: "list", mode: "pipe" }, true)).toEqual({ type: "processes", processes: [] })
+    const job = `gui/501/${label("again")}`
+    const calls = (yield* fixture.calls()).filter((call) => call[0] !== "print")
+    expect(calls.slice(-2)).toEqual([
+      ["bootout", job],
+      ["bootstrap", "gui/501", path.join(fixture.runtime, "again.plist")],
+    ])
+    yield* daemon.shutdown
+  }),
+)
+
+real("sweeps the job of a daemon left behind by a crashed server", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const crashed = yield* makeDaemonTransport(fixture.runtime, "orphan", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    yield* crashed.request({ op: "list", mode: "pipe" }, true)
+    const pid = Number(readFileSync(path.join(fixture.root, "state", label("orphan")), "utf8"))
+    process.kill(pid, "SIGKILL")
+    yield* waitUntil(() => isAlive(pid).pipe(Effect.map((alive) => !alive)))
+
+    // A fresh server picks a new name and cannot know the old one.
+    const next = yield* makeDaemonTransport(fixture.runtime, "next", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    yield* next.request({ op: "list", mode: "pipe" }, true)
+    expect(yield* fixture.calls()).toContainEqual(["bootout", `gui/501/${label("orphan")}`])
+    expect(readdirSync(fixture.runtime)).not.toContain("orphan.job")
+    yield* next.shutdown
+  }),
+)
+
+real("removes the job when interrupted while launchd is still loading it", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    yield* Effect.promise(() => writeFile(path.join(fixture.root, "hold"), ""))
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "held", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    const request = yield* daemon
+      .request({ op: "list", mode: "pipe" }, true)
+      .pipe(Effect.forkChild({ startImmediately: true }))
+    const calls = path.join(fixture.root, "calls")
+    yield* waitUntil(() => existsSync(calls) && readFileSync(calls, "utf8").includes('"bootstrap"'))
+    const interrupted = yield* Fiber.interrupt(request).pipe(Effect.forkChild({ startImmediately: true }))
+    yield* Effect.promise(() => rm(path.join(fixture.root, "hold")))
+    yield* Fiber.join(interrupted)
+
+    const job = `gui/501/${label("held")}`
+    expect((yield* fixture.calls()).filter((call) => call[0] !== "print")).toEqual([
+      ["bootout", job],
+      ["bootstrap", "gui/501", path.join(fixture.runtime, "held.plist")],
+      ["bootout", job],
+    ])
+    expect(existsSync(path.join(fixture.root, "state", label("held")))).toBe(false)
+  }),
+)
+
+real("fails shutdown when launchd will not remove the job, and keeps the record for a retry", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup(false, true)
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "stuck", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    yield* daemon.request({ op: "list", mode: "pipe" }, true)
+    yield* Effect.promise(() => writeFile(path.join(fixture.root, "fail-bootout"), ""))
+    const error = yield* daemon.shutdown.pipe(Effect.flip)
+    expect(error.kind).toBe("launchd")
+    expect(error.message).toContain("Operation not permitted")
+    expect(readdirSync(fixture.runtime)).toContain("stuck.job")
+
+    yield* Effect.promise(() => rm(path.join(fixture.root, "fail-bootout")))
+    expect(yield* daemon.shutdown).toBeUndefined()
+    expect(readdirSync(fixture.runtime)).not.toContain("stuck.job")
   }),
 )
 
 real("starts the daemon in the server's own session when launchd refuses the job", () =>
   Effect.gen(function* () {
-    const root = yield* temporaryDirectory()
-    const bin = path.join(root, "bin")
-    yield* Effect.promise(async () => {
-      await Bun.write(path.join(bin, "launchctl"), fakeLaunchctl(root, true))
-      await Bun.$`chmod +x ${path.join(bin, "launchctl")}`
+    const fixture = yield* setup(true)
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "refused", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
     })
-    const previous = process.env.PATH
-    process.env.PATH = `${bin}${path.delimiter}${previous ?? ""}`
-    yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.PATH = previous)))
-
-    const daemon = yield* makeDaemonTransport(
-      path.join(root, "runtime"),
-      "refused-daemon",
-      () => Promise.resolve(binaryPath!),
-      undefined,
-      () => Promise.resolve({ type: "gui", domain: "gui/501", session: "Background" }),
-    )
     expect(yield* daemon.request({ op: "list", mode: "pipe" }, true)).toEqual({ type: "processes", processes: [] })
+    expect(readdirSync(fixture.runtime)).not.toContain("refused.job")
     expect(yield* daemon.shutdown).toEqual({ type: "ok" })
-    const calls = yield* Effect.promise(() => Bun.file(path.join(root, "calls")).text())
-    expect(calls.trim().split("\n")[0]).toBe(
-      JSON.stringify(["bootstrap", "gui/501", path.join(root, "runtime", "refused-daemon.plist")]),
-    )
+    expect((yield* fixture.calls()).map((call) => call[0])).toEqual(["bootout", "bootstrap"])
   }),
 )
 
 if (process.platform !== "win32")
-  it.live("boots the job out when its daemon never becomes ready", () =>
+  it.live("gives up quickly and boots the job out when the daemon exits during startup", () =>
     Effect.gen(function* () {
-      const root = yield* temporaryDirectory()
-      const bin = path.join(root, "bin")
-      const daemonBinary = path.join(root, "old-opencode-pty")
-      yield* Effect.promise(async () => {
-        await Bun.write(path.join(bin, "launchctl"), fakeLaunchctl(root))
-        // Registers like an older release would, then idles.
-        await writeFile(
-          daemonBinary,
+      const fixture = yield* setup()
+      const broken = path.join(fixture.root, "broken-opencode-pty")
+      yield* Effect.promise(() => writeFile(broken, "#!/bin/sh\nexit 78\n", { mode: 0o755 }))
+      const daemon = yield* makeDaemonTransport(fixture.runtime, "broken", () => Promise.resolve(broken), undefined, {
+        detect: gui,
+        launchctl: fixture.launchctl,
+      })
+      const started = Date.now()
+      const error = yield* daemon.request({ op: "list", mode: "pipe" }, true).pipe(Effect.flip)
+      // Every attempt sees the exit at its first peek instead of waiting out the 5 s deadline.
+      expect(Date.now() - started).toBeLessThan(5_000)
+      expect(error.message).toContain("opencode-pty exited during startup (1)")
+      const calls = (yield* fixture.calls()).filter((call) => call[0] !== "print")
+      const bootstraps = calls.filter((call) => call[0] === "bootstrap").length
+      expect(bootstraps).toBeGreaterThan(0)
+      // One bootout clears the label before each bootstrap, and one removes the failed job after it.
+      expect(calls.filter((call) => call[0] === "bootout")).toHaveLength(bootstraps * 2)
+      expect(calls.at(-1)?.[0]).toBe("bootout")
+      expect(readdirSync(fixture.runtime).filter((entry) => entry.endsWith(".job"))).toEqual([])
+    }),
+  )
+
+if (process.platform !== "win32")
+  it.live("boots the job out when its daemon speaks another protocol", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const old = path.join(fixture.root, "old-opencode-pty")
+      // Registers like an older release would, then idles.
+      yield* Effect.promise(() =>
+        writeFile(
+          old,
           [
             "#!/bin/sh",
             'mkdir -p "$3/$5"',
             `printf '{"instance_id":"old","pid":%s,"protocol":7,"socket":"none","token":"t","features":[]}' $$ > "$3/$5/service.json"`,
             "exec sleep 30",
           ].join("\n"),
-        )
-        await Bun.$`chmod +x ${path.join(bin, "launchctl")} ${daemonBinary}`
-      })
-      const previous = process.env.PATH
-      process.env.PATH = `${bin}${path.delimiter}${previous ?? ""}`
-      yield* Effect.addFinalizer(() => Effect.sync(() => (process.env.PATH = previous)))
-
-      const daemon = yield* makeDaemonTransport(
-        path.join(root, "runtime"),
-        "old-daemon",
-        () => Promise.resolve(daemonBinary),
-        undefined,
-        () => Promise.resolve({ type: "gui", domain: "gui/501", session: "Background" }),
+          { mode: 0o755 },
+        ),
       )
+      const daemon = yield* makeDaemonTransport(fixture.runtime, "old", () => Promise.resolve(old), undefined, {
+        detect: gui,
+        launchctl: fixture.launchctl,
+      })
       const error = yield* daemon.request({ op: "list", mode: "pipe" }, true).pipe(Effect.flip)
       expect(error.kind).toBe("protocol")
-      const calls = yield* Effect.promise(() => Bun.file(path.join(root, "calls")).text())
-      expect(
-        calls
-          .trim()
-          .split("\n")
-          .map((line) => JSON.parse(line) as string[]),
-      ).toEqual([
-        ["bootstrap", "gui/501", path.join(root, "runtime", "old-daemon.plist")],
-        ["bootout", `gui/501/${label("old-daemon")}`],
+      expect((yield* fixture.calls()).filter((call) => call[0] !== "print")).toEqual([
+        ["bootout", `gui/501/${label("old")}`],
+        ["bootstrap", "gui/501", path.join(fixture.runtime, "old.plist")],
+        ["bootout", `gui/501/${label("old")}`],
       ])
     }),
   )
+
+function isAlive(pid: number) {
+  return Effect.try(() => process.kill(pid, 0)).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  )
+}
+
+// Bounded in time, not attempts: the condition waits on real processes.
+function waitUntil(condition: () => boolean | Effect.Effect<boolean>) {
+  return Effect.gen(function* () {
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline) {
+      const value = condition()
+      if (typeof value === "boolean" ? value : yield* value) return
+      yield* Effect.sleep(10)
+    }
+    expect("condition").toBe("met before the deadline")
+  })
+}
