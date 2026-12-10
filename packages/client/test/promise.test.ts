@@ -67,6 +67,7 @@ test("exposes every standard HTTP API group", () => {
     "browser",
     "automation",
     "artifacts",
+    "secret",
     "job",
     "machine",
     "push",

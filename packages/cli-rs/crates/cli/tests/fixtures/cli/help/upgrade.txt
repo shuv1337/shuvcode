@@ -1,14 +1,15 @@
 [1mDESCRIPTION[0m
-  Upgrade OpenCode to the latest or a specific version
+  Upgrade Shuvcode to the latest or a specific version
 
 [1mUSAGE[0m
-  [36mopencode upgrade [flags] [<target>][0m
+  [36mshuvcode upgrade [flags] [<target>][0m
 
 [1mARGUMENTS[0m
   [32mtarget[0m [2mstring[0m    Version to upgrade to (with or without a leading v)[2m (optional)[0m
 
 [1mFLAGS[0m
-  [32m--method[0m, [32m-m[0m [2mchoice[0m    Installation method to use (choices: curl, npm, pnpm, bun, yarn, vp, brew, winget)
+  [32m--method[0m, [32m-m[0m [2mchoice[0m    Installation method to use (choices: npm, pnpm, bun, yarn)
+  [32m--skip-desktop[0m         Leave an installed Shuvcode Desktop app as it is
 
 [1mGLOBAL FLAGS[0m
   [32m--help[0m, [32m-h[0m                                                          Show help information
@@ -17,3 +18,5 @@
   [32m--completions[0m [2m<bash|zsh|fish|powershell|sh|pwsh>[0m                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
   [32m--log-level[0m [2m<all|trace|debug|info|warn|warning|error|fatal|none>[0m    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
   [32m--print-logs[0m                                                        Print logs to stderr (server logs require --standalone)
+  [32m--standalone[0m                                                        Run client commands with a private server; unsupported by service, pair, acp, serve, mcp add, and plugin add/update/remove
+  [32m--server[0m [2mstring[0m                                                     Connect client commands to a server URL; unsupported by service, pair, acp, serve, mcp add, and plugin add/update/remove

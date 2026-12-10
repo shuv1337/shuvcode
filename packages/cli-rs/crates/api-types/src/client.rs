@@ -246,28 +246,27 @@ pub fn session_move(input: &SessionMoveInput) -> Call<()> {
 pub fn session_prompt(input: &SessionPromptInput) -> Call<SessionPromptOutput> {
     let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 404, 409, 502]);
     call.path = format!("/api/session/{}/prompt", call.param(&input.session_id));
-    call.object();
     if let Some(value) = &input.id {
-        call.field("id", value);
+        call.json(value);
     }
-    call.field("text", &input.text);
+    call.json(&input.text);
     if let Some(value) = &input.files {
-        call.field("files", value);
+        call.json(value);
     }
     if let Some(value) = &input.agents {
-        call.field("agents", value);
+        call.json(value);
     }
     if let Some(value) = &input.skills {
-        call.field("skills", value);
+        call.json(value);
     }
     if let Some(value) = &input.metadata {
-        call.field("metadata", value);
+        call.json(value);
     }
     if let Some(value) = &input.delivery {
-        call.field("delivery", value);
+        call.json(value);
     }
     if let Some(value) = &input.resume {
-        call.field("resume", value);
+        call.json(value);
     }
     call
 }
@@ -1876,6 +1875,42 @@ pub fn experimental_artifacts_view(input: &ExperimentalArtifactsViewInput) -> Ca
     call
 }
 
+/// `GET /api/experimental/secret` (`secret.list`)
+pub fn experimental_secret_list(input: &ExperimentalSecretListInput) -> Call<ExperimentalSecretListOutput> {
+    let mut call = Call::new("GET", "/api/experimental/secret".to_owned(), Reply::Data, 200, &[400, 401, 403]);
+    if let Some(value) = &input.project_id {
+        call.query("projectID", value);
+    }
+    if let Some(value) = &input.scope {
+        call.query("scope", value);
+    }
+    call
+}
+
+/// `PUT /api/experimental/secret` (`secret.set`)
+pub fn experimental_secret_set(input: &ExperimentalSecretSetInput) -> Call<ExperimentalSecretSetOutput> {
+    let mut call = Call::new("PUT", "/api/experimental/secret".to_owned(), Reply::Data, 200, &[400, 401, 403]);
+    call.object();
+    call.field("name", &input.name);
+    call.field("value", &input.value);
+    call.field("scope", &input.scope);
+    if let Some(value) = &input.project_id {
+        call.field("projectID", value);
+    }
+    call
+}
+
+/// `DELETE /api/experimental/secret` (`secret.remove`)
+pub fn experimental_secret_remove(input: &ExperimentalSecretRemoveInput) -> Call<()> {
+    let mut call = Call::new("DELETE", "/api/experimental/secret".to_owned(), Reply::Empty, 204, &[400, 401, 403]);
+    call.query("name", &input.name);
+    call.query("scope", &input.scope);
+    if let Some(value) = &input.project_id {
+        call.query("projectID", value);
+    }
+    call
+}
+
 /// `GET /api/experimental/job` (`job.list`)
 pub fn experimental_job_list(input: &ExperimentalJobListInput) -> Call<ExperimentalJobListOutput> {
     let mut call = Call::new("GET", "/api/experimental/job".to_owned(), Reply::Data, 200, &[400, 401, 404]);
@@ -3391,6 +3426,30 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 artifact_id: field(input, "artifactID")?,
                 location: field(input, "location")?,
                 path: field(input, "path")?,
+            })
+            .cast())
+        })()),
+        "experimental.secret.list" => Some((|| {
+            Ok(experimental_secret_list(&ExperimentalSecretListInput {
+                project_id: field(input, "projectID")?,
+                scope: field(input, "scope")?,
+            })
+            .cast())
+        })()),
+        "experimental.secret.set" => Some((|| {
+            Ok(experimental_secret_set(&ExperimentalSecretSetInput {
+                name: field(input, "name")?,
+                value: field(input, "value")?,
+                scope: field(input, "scope")?,
+                project_id: field(input, "projectID")?,
+            })
+            .cast())
+        })()),
+        "experimental.secret.remove" => Some((|| {
+            Ok(experimental_secret_remove(&ExperimentalSecretRemoveInput {
+                name: field(input, "name")?,
+                scope: field(input, "scope")?,
+                project_id: field(input, "projectID")?,
             })
             .cast())
         })()),
