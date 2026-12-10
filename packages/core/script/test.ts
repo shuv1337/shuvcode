@@ -1,13 +1,13 @@
 import fs from "fs/promises"
 import path from "path"
-import { nodeBinDirectory, prependNodeBin } from "./node-bin"
+import { nodeBinDirectory, nodeExecutable, prependNodeBin } from "./node-bin"
 import { tmpdir } from "../test/fixture/tmpdir"
 import { cleanProcessEnv } from "../test/fixture/clean-env"
 
 const args = process.argv.slice(2)
 const hasPositional = args.some((arg) => !arg.startsWith("-"))
 // Resolve node before the child env below replaces HOME and XDG_STATE_HOME.
-const nodeBin = await nodeBinDirectory(process.env)
+const node = await nodeExecutable(process.env)
 const singleProcess =
   hasPositional ||
   args.some(
@@ -41,7 +41,7 @@ async function createIsolatedEnv(prefix: string) {
       TMPDIR: temporary,
       ...(process.platform === "win32" ? { USERPROFILE: home, TMP: temporary, TEMP: temporary } : {}),
     },
-    nodeBin,
+    await nodeBinDirectory(node, path.join(home, "node-bin")),
   )
 
   return { directory, environment }

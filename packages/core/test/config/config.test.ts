@@ -34,7 +34,7 @@ import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes
 import { withEnv } from "../fixture/env"
 import { location } from "../fixture/location"
 import { tmpdir, withTempDir } from "../fixture/tmpdir"
-import { advance, trackSleeps } from "../lib/clock"
+import { advance, drain, trackSleeps } from "../lib/clock"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)
@@ -951,7 +951,7 @@ describe("Config", () => {
   )
 
   const countReloads = () => {
-    const counter = { reloads: 0 }
+    const counter = { reloads: 0, ended: 0 }
     let finished = () => {}
     const first = new Promise<void>((resolve) => (finished = resolve))
     const tracer = Tracer.make({
@@ -962,6 +962,7 @@ describe("Config", () => {
         const end = span.end.bind(span)
         span.end = (time, exit) => {
           end(time, exit)
+          counter.ended++
           finished()
         }
         return span
@@ -972,7 +973,7 @@ describe("Config", () => {
     return { counter, tracer, settled }
   }
 
-  it.live("does not reload when an unrelated file under a config root changes", () =>
+  it.effect("does not reload when an unrelated file under a config root changes", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
       Effect.flatMap((tmp) =>
         Effect.gen(function* () {
@@ -984,15 +985,45 @@ describe("Config", () => {
             await fs.mkdir(project, { recursive: true })
             await fs.writeFile(file, JSON.stringify({ shell: "one" }))
           })
-          const { counter, tracer, settled } = countReloads()
+          const { counter, tracer } = countReloads()
+          // Each watch requests a readiness reload once it attaches. One that attaches after the debounce has fired
+          // (here the root's, as a loaded CI runner can) adds a second readiness reload. The debounce runs on the
+          // TestClock, so time only moves once every watch is ready and all of them coalesce into one reload.
+          const readiness = { subscribed: 0, ready: 0 }
+          const watchers = Layer.effect(
+            Watcher.Service,
+            Watcher.Test.use((watcher) =>
+              Effect.succeed(
+                Watcher.Service.of({
+                  subscribe: (target, ready = Effect.void) =>
+                    Effect.suspend(() => {
+                      readiness.subscribed++
+                      const late = target.path === path.parse(target.path).root
+                      return watcher.subscribe(
+                        target,
+                        (late ? TestClock.withLive(Effect.sleep("30 millis")) : Effect.void).pipe(
+                          Effect.andThen(ready),
+                          Effect.ensuring(Effect.sync(() => readiness.ready++)),
+                        ),
+                      )
+                    }),
+                }),
+              ),
+            ),
+          ).pipe(Layer.provideMerge(Watcher.testLayer))
           return yield* Effect.gen(function* () {
             const config = yield* Config.Service
             const watcher = yield* Watcher.Test
             const changes = yield* config
               .changes()
               .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }))
-            yield* settled
-            const before = counter.reloads
+            const deadline = performance.now() + 15_000
+            while (readiness.ready < readiness.subscribed) {
+              if (performance.now() > deadline) return yield* Effect.die(new Error("watches never became ready"))
+              yield* TestClock.withLive(Effect.sleep("1 millis"))
+            }
+            yield* advance(() => counter.ended > 0)
+            expect(counter.reloads).toBe(1)
 
             // The config file changed on disk, but only unrelated paths report updates.
             yield* Effect.promise(() => fs.writeFile(file, JSON.stringify({ shell: "two" })))
@@ -1002,14 +1033,10 @@ describe("Config", () => {
               path.join(global, "skills", "demo", "SKILL.md"),
               path.join(global, "opencode.json.bak"),
             ])
-            // Outlasts the 5 ms reload debounce; proving no reload needs a wait.
-            yield* Effect.sleep("50 millis")
-            expect(counter.reloads).toBe(before)
+            yield* drain
+            expect(counter.reloads).toBe(1)
             expect(Config.latest(yield* config.entries(), "shell")).toBe("one")
-          }).pipe(
-            Effect.provide(testLayer(project, global, project, undefined, Watcher.testLayer)),
-            Effect.withTracer(tracer),
-          )
+          }).pipe(Effect.provide(testLayer(project, global, project, undefined, watchers)), Effect.withTracer(tracer))
         }),
       ),
     ),

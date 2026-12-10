@@ -17,6 +17,42 @@ if (process.versions.bun !== expectedBunVersion) {
   console.warn(`Warning: Bun version ${process.versions.bun} differs from expected ${expectedBunVersion}`);
 }
 '
-# CI fails on warn-level anti-slop rules in changed GUI files, which `oxlint` in `bun run check` lets through
-bun run lint:changed --committed
-bun run check
+
+# The checks below run on this checkout's working tree and node_modules, not on the commits being pushed. Pushing a
+# ref other than HEAD (git push origin other:refs/heads/other) from a stale checkout checks the wrong tree.
+head=$(git rev-parse HEAD)
+mismatch=""
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in "" | *[!0]*) ;; *) continue ;; esac
+  commit=$(git rev-parse --verify --quiet "$local_sha^{commit}" || true)
+  if [ -n "$commit" ] && [ "$commit" != "$head" ]; then mismatch="$mismatch  $local_ref ($commit) -> $remote_ref
+"; fi
+done
+explain() {
+  [ -n "$mismatch" ] || return 0
+  echo "pre-push: these refs are not this checkout's HEAD ($head):" >&2
+  printf '%s' "$mismatch" >&2
+  echo "pre-push: checks run on $(pwd) at HEAD, not on those commits. Push them from a checkout of that commit" >&2
+  echo "pre-push: (git worktree add <dir> <commit> && cd <dir> && bun install && git push ...)." >&2
+}
+explain
+
+# Successful checks print one line; a failing check prints its full output.
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+run() {
+  if "$@" >"$log" 2>&1; then
+    # A check that passes without running (lint:changed with no base ref) says so instead of claiming it passed.
+    skipped=$(grep -m 1 '^lint:changed: .*; skipping$' "$log" || true)
+    if [ -n "$skipped" ]; then echo "pre-push: $* skipped: $skipped"; else echo "pre-push: $* passed"; fi
+    return 0
+  fi
+  cat "$log"
+  echo "pre-push: $* failed" >&2
+  explain
+  exit 1
+}
+# Warn-level anti-slop rules in changed GUI files, which `oxlint` in `bun run check` lets through. Fork CI does not run
+# this check, so the hook is where it is enforced.
+run bun run lint:changed --committed
+run bun run check

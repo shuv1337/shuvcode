@@ -1,3 +1,4 @@
+import fs from "fs/promises"
 import path from "path"
 
 // Mise keeps trust in $XDG_STATE_HOME/mise. Core tests point HOME and the XDG
@@ -5,7 +6,7 @@ import path from "path"
 // ~/.config/mise/config.toml (discovered by walking up from the repo) as an
 // untrusted project config and exits 1. Resolve the binary while the parent
 // environment is still trusted.
-export async function nodeBinDirectory(env: NodeJS.ProcessEnv) {
+export async function nodeExecutable(env: NodeJS.ProcessEnv) {
   const key = pathKey(env)
   const node = Bun.which("node", { PATH: key ? (env[key] ?? "") : "" })
   if (!node) return
@@ -24,15 +25,25 @@ export async function nodeBinDirectory(env: NodeJS.ProcessEnv) {
   const executable = result.stdout.toString().trim()
   if (!isNodeExecutable(executable)) return
   if (!(await Bun.file(executable).exists())) return
-  return path.dirname(executable)
+  return executable
+}
+
+// Puts only node on PATH, in a directory of its own: prepending node's real directory (often /usr/bin) would shadow
+// every other tool the caller put ahead of it, such as a portable pwsh. Windows symlinks need a privilege, so there
+// the real directory is used.
+export async function nodeBinDirectory(executable: string | undefined, directory: string) {
+  if (!executable) return
+  if (process.platform === "win32") return path.dirname(executable)
+  await fs.mkdir(directory, { recursive: true })
+  await fs.symlink(executable, path.join(directory, "node"))
+  return directory
 }
 
 export function prependNodeBin(env: NodeJS.ProcessEnv, bin: string | undefined) {
   if (!bin) return env
   const key = pathKey(env) ?? "PATH"
   const current = env[key]
-  const entries =
-    typeof current === "string" ? current.split(path.delimiter).filter((entry) => entry.length > 0) : []
+  const entries = typeof current === "string" ? current.split(path.delimiter).filter((entry) => entry.length > 0) : []
   if (entries[0] === bin) return env
   return {
     ...env,

@@ -269,11 +269,18 @@ const table = sqliteTable("session", {
 - Test actual implementation, do not duplicate logic into tests
 - Tests cannot run from repo root (guard: `do-not-run-tests-from-root`); run from package directories such as `packages/core`.
 - Before writing or changing tests, read the matching skill in `.opencode/skills`: `unit-tests` (bun test), `tui-tests` (OpenTUI renderer tests), `app-e2e-tests` (Playwright in `packages/app/e2e`) or `component-tests` (Playwright on Lab pages, `packages/lab`). They cover what has made tests slow or flaky in CI.
+- Two host conditions make local runs differ from CI on Linux. The GitLab OAuth tests (`packages/core/test/plugin/provider-gitlab-oauth.test.ts`) bind `127.0.0.1:8080`, the callback port registered with the bundled GitLab application, and fail with `EADDRINUSE` when another service owns it. A checkout under a directory with its own `node_modules` (such as `~/node_modules`) resolves undeclared dependencies from it, which hides a missing dependency that CI would catch. Run the tests in an unprivileged user, mount and network namespace with loopback up and the ancestor `node_modules` hidden. This needs no root, container or bind mount:
+
+  ```bash
+  unshare --user --map-root-user --mount --net sh -c 'ip link set lo up && mount -t tmpfs tmpfs "$HOME/node_modules" && cd packages/core && bun run script/test.ts test/plugin/provider-gitlab-oauth.test.ts'
+  ```
+
+  Run it from the repository root; it needs `ip` (iproute2) and an existing `~/node_modules` mount point. Drop the `mount` step when there is no ancestor `node_modules`. The namespace has no network beyond loopback, so tests that download (npm, Git remotes) need a normal run. Inside it `getuid()` is 0, so permission-gated tests skip and root-only code paths run: use it to isolate the port or `node_modules` for specific files, not to validate the whole suite.
 
 ## Checks
 
 - Run `bun run check` from the repository root as the canonical full lint and type-check verification.
-- When changing files in GUI packages (`packages/app`, `packages/desktop`, `packages/gui-plugins`, `packages/plugin/src/gui`, `packages/ui`, `packages/session-ui`), also run `bun run lint:changed`. `bun run check` does not run it, while CI's `typecheck` job runs `bun run lint:changed HEAD^1` and fails on warn-level `anti-slop` oxlint diagnostics.
+- When changing files in GUI packages (`packages/app`, `packages/desktop`, `packages/gui-plugins`, `packages/plugin/src/gui`, `packages/ui`, `packages/session-ui`), also run `bun run lint:changed`. `bun run check` does not run it, and fork CI does not run it either; the pre-push hook runs `lint:changed --committed` against `origin/integration-v2` and fails on warn-level `anti-slop` oxlint diagnostics.
 - During focused iteration, run `bun typecheck` from the affected package directory (for example, `packages/core`). Never run `tsc` directly.
 - Validate whitespace with plain `git diff --check`, or check formatting with Prettier (`bun run prettier --ignore-unknown --check .`). `jj diff` has no `--check` flag.
 - Local `typecheck` scripts use `bun check`. CI and package publishing run `typecheck:tsc`, which uses the official TypeScript compiler (`@typescript/native`). When the two disagree, `tsc` is the source of truth; reproduce with `bun run typecheck:tsc` from the package directory.
