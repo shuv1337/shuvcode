@@ -42,7 +42,9 @@ log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 run() {
   if "$@" >"$log" 2>&1; then
-    echo "pre-push: $* passed"
+    # A check that passes without running (lint:changed with no base ref) says so instead of claiming it passed.
+    skipped=$(grep -m 1 '^lint:changed: .*; skipping$' "$log" || true)
+    if [ -n "$skipped" ]; then echo "pre-push: $* skipped: $skipped"; else echo "pre-push: $* passed"; fi
     return 0
   fi
   cat "$log"
@@ -50,6 +52,7 @@ run() {
   explain
   exit 1
 }
-# CI fails on warn-level anti-slop rules in changed GUI files, which `oxlint` in `bun run check` lets through
+# Warn-level anti-slop rules in changed GUI files, which `oxlint` in `bun run check` lets through. Fork CI does not run
+# this check, so the hook is where it is enforced.
 run bun run lint:changed --committed
 run bun run check

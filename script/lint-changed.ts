@@ -3,8 +3,8 @@
 // a change that touches a file leaves the whole file clean. Untouched files and other packages are not checked.
 // Usage: bun script/lint-changed.ts [base-ref] [--committed]
 //   (base: the argument, else LINT_BASE, else the merge base with the fork's default branch, origin/integration-v2 or
-//   integration-v2, which is what CI's `lint:changed HEAD^1` compares a PR against; upstream/dev, origin/dev or dev
-//   when neither exists)
+//   integration-v2, which is what a fork PR is compared against; upstream/dev, origin/dev or dev when neither exists.
+//   Fork CI does not run this check; the pre-push hook does.)
 // --committed (the pre-push hook): only files changed in commits since the base, so uncommitted or untracked work in
 // progress doesn't block a push it isn't part of, and a clone without any of those refs skips the check instead of
 // failing.
