@@ -8,8 +8,9 @@ type ServerConfig = NonNullable<
 
 const consoleUrl = "https://opencode.ai/console"
 
+// Config reads carry the token with its signature redacted.
 const token = (claims: { u: string; w?: string; d?: number }) =>
-  `Bearer ocgw_${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`
+  `Bearer ocgw_${Buffer.from(JSON.stringify(claims)).toString("base64url")}.[redacted]`
 
 const gateway = (slug: string, authorization = token({ u: "user_1", w: "org_1", d: 1 })): ServerConfig => ({
   type: "remote",

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
+import { Config } from "@opencode/schema/config"
 import { Schema } from "effect"
-import { REDACTED, redactModel, redactProvider } from "../src/redact"
+import { REDACTED, redactConfigEntries, redactModel, redactProvider } from "../src/redact"
 
 const providerID = Provider.ID.make("custom")
 const modelID = Model.ID.make("chat")
@@ -324,6 +325,141 @@ describe("redactModel", () => {
     expect(encoded).not.toContain("model-api-key-value")
     expect(encoded).not.toContain("model-header-value")
     expect(encoded).not.toContain("variant-token-value")
+  })
+})
+
+describe("redactConfigEntries", () => {
+  const claims = Buffer.from(JSON.stringify({ u: "user_1", w: "wrk_1" })).toString("base64url")
+  const document = (info: unknown) =>
+    Schema.decodeUnknownSync(Config.Document)({ type: "document", path: "/tmp/opencode.json", info })
+
+  test("redacts every secret-bearing config field and keeps what clients read", () => {
+    const input = document({
+      shell: "/bin/zsh",
+      enterprise: { url: "https://user:enterprise-pass@share.example.com" },
+      agents: {
+        // A secret-sounding name is a name, not a secret.
+        token: { request: { headers: { "X-Agent": "agent-header-value" }, body: { apiKey: "agent-body-key" } } },
+      },
+      providers: {
+        custom: {
+          env: ["CUSTOM_API_KEY"],
+          settings: { apiKey: "provider-api-key", baseURL: "https://api.example.com/v1", timeout: 1000 },
+          headers: { Authorization: "provider-header-value" },
+          body: { token: "provider-body-token" },
+          models: {
+            chat: {
+              settings: { apiKey: "model-api-key" },
+              headers: { "X-Model": "model-header-value" },
+              variants: [{ id: "fast", headers: { "X-Variant": "variant-header-value" } }],
+            },
+          },
+        },
+      },
+      mcp: {
+        servers: {
+          console: {
+            type: "remote",
+            url: "https://opencode.ai/console/api/integration-gateway/slack/mcp",
+            oauth: false,
+            headers: { Authorization: `Bearer ocgw_${claims}.gateway-signature`, "X-Other": "mcp-header-value" },
+          },
+          bearer: {
+            type: "remote",
+            url: "https://mcp.example.com/mcp",
+            headers: { authorization: "Bearer plain-token" },
+          },
+          query: { type: "remote", url: "https://mcp.example.com/mcp?api_key=mcp-query-key" },
+          oauth: {
+            type: "remote",
+            url: "https://mcp.example.com/oauth",
+            oauth: { client_id: "public-client", client_secret: "oauth-client-secret", scope: "read" },
+          },
+          local: {
+            type: "local",
+            command: ["mcp-server", "https://user:mcp-command-pass@example.com"],
+            environment: { GITHUB_TOKEN: "mcp-env-token", PATH: "/usr/bin" },
+          },
+        },
+      },
+      lsp: { custom: { command: ["lsp"], env: { LSP_TOKEN: "lsp-env-token" }, initialization: { token: "lsp-init" } } },
+      formatter: { custom: { command: ["fmt"], environment: { FMT_SECRET: "formatter-env-secret" } } },
+      skills: ["https://skills.example.com/index.json?token=skills-token", "./skills"],
+      instructions: ["https://user:instructions-pass@example.com/AGENTS.md"],
+      references: {
+        repo: { repository: "https://user:reference-pass@github.com/acme/repo.git" },
+        url: "https://user:reference-url-pass@github.com/acme/other.git",
+        local: { path: "../local" },
+      },
+      plugins: [
+        "git+https://user:plugin-pass@github.com/acme/plugin.git",
+        { package: "acme", options: { apiKey: "plugin-key" } },
+      ],
+    })
+
+    const [result] = redactConfigEntries([input])
+    if (result?.type !== "document") throw new Error("Expected a config document")
+    const encoded = JSON.stringify(Schema.encodeSync(Config.Document)(result))
+    for (const secret of [
+      "enterprise-pass",
+      "agent-header-value",
+      "agent-body-key",
+      "provider-api-key",
+      "provider-header-value",
+      "provider-body-token",
+      "model-api-key",
+      "model-header-value",
+      "variant-header-value",
+      "gateway-signature",
+      "mcp-header-value",
+      "plain-token",
+      "mcp-query-key",
+      "oauth-client-secret",
+      "mcp-command-pass",
+      "mcp-env-token",
+      "lsp-env-token",
+      "lsp-init",
+      "formatter-env-secret",
+      "skills-token",
+      "instructions-pass",
+      "reference-pass",
+      "reference-url-pass",
+      "plugin-pass",
+      "plugin-key",
+    ])
+      expect(encoded).not.toContain(secret)
+
+    const servers = result.info.mcp?.servers ?? {}
+    expect(servers["console"]).toMatchObject({
+      url: "https://opencode.ai/console/api/integration-gateway/slack/mcp",
+      oauth: false,
+      headers: { Authorization: `Bearer ocgw_${claims}.${REDACTED}`, "X-Other": REDACTED },
+    })
+    expect(servers["oauth"]).toMatchObject({
+      oauth: { client_id: "public-client", client_secret: REDACTED, scope: "read" },
+    })
+    expect(servers["local"]).toMatchObject({ environment: { GITHUB_TOKEN: REDACTED, PATH: REDACTED } })
+    expect(result.info.shell).toBe("/bin/zsh")
+    expect(result.info.agents?.["token"]?.request?.headers).toEqual({ "X-Agent": REDACTED })
+    expect(result.info.providers?.["custom"]).toMatchObject({
+      env: ["CUSTOM_API_KEY"],
+      settings: { apiKey: REDACTED, baseURL: "https://api.example.com/v1", timeout: 1000 },
+    })
+    expect(result.info.skills).toEqual([REDACTED, "./skills"])
+    expect(result.info.references?.["local"]).toEqual({ path: "../local" })
+    expect(result.info.plugins?.[1]).toEqual({ package: "acme", options: { apiKey: REDACTED } })
+  })
+
+  test("keeps the input documents and directories intact", () => {
+    const input = document({
+      mcp: { servers: { a: { type: "remote", url: "https://x", headers: { A: "secret-a" } } } },
+    })
+    const directory = Schema.decodeUnknownSync(Config.Directory)({ type: "directory", path: "/tmp/config" })
+
+    const result = redactConfigEntries([input, directory])
+
+    expect(result[1]).toBe(directory)
+    expect(input.info.mcp?.servers?.["a"]).toMatchObject({ headers: { A: "secret-a" } })
   })
 })
 

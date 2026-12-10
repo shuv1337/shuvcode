@@ -1,5 +1,7 @@
 import type { Model } from "@opencode/core/model"
 import type { Provider } from "@opencode/core/provider"
+import { Config } from "@opencode/schema/config"
+import { Schema } from "effect"
 
 export const REDACTED = "[redacted]"
 
@@ -97,6 +99,149 @@ function redactVariant(variant: Model.Info["variants"][number]): Model.Info["var
   }
 }
 
+type ConfigInfo = (typeof Config.Document.Encoded)["info"]
+type ConfigProvider = NonNullable<ConfigInfo["providers"]>[string]
+type ConfigMcpServer = NonNullable<NonNullable<ConfigInfo["mcp"]>["servers"]>[string]
+type ConfigLsp = Exclude<NonNullable<ConfigInfo["lsp"]>, boolean>[string]
+type ConfigFormatter = Exclude<NonNullable<ConfigInfo["formatter"]>, boolean>[string]
+type ConfigReference = NonNullable<ConfigInfo["references"]>[string]
+type ConfigPlugin = NonNullable<ConfigInfo["plugins"]>[number]
+
+const encodeConfigDocument = Schema.encodeSync(Config.Document)
+const decodeConfigDocument = Schema.decodeSync(Config.Document)
+
+/**
+ * Redacts the config documents a client reads. Core keeps the plaintext; config updates patch the file in place, so a
+ * client never writes these placeholders back.
+ */
+export function redactConfigEntries(entries: readonly Config.Entry[]) {
+  return entries.map((entry) => {
+    if (entry.type !== "document") return entry
+    const encoded = encodeConfigDocument(entry)
+    return decodeConfigDocument({ ...encoded, info: redactConfigInfo(encoded.info) })
+  })
+}
+
+function redactConfigInfo(info: ConfigInfo): ConfigInfo {
+  return {
+    ...info,
+    ...(info.enterprise?.url === undefined
+      ? {}
+      : { enterprise: { ...info.enterprise, url: redactString(info.enterprise.url) } }),
+    ...(info.agents === undefined
+      ? {}
+      : {
+          agents: mapValues(info.agents, (agent) =>
+            agent.request === undefined
+              ? agent
+              : { ...agent, request: { ...agent.request, ...redactOverlays(agent.request) } },
+          ),
+        }),
+    ...(info.lsp === undefined || typeof info.lsp === "boolean" ? {} : { lsp: mapValues(info.lsp, redactLsp) }),
+    ...(info.formatter === undefined || typeof info.formatter === "boolean"
+      ? {}
+      : { formatter: mapValues(info.formatter, redactFormatter) }),
+    ...(info.mcp?.servers === undefined
+      ? {}
+      : { mcp: { ...info.mcp, servers: mapValues(info.mcp.servers, redactMcpServer) } }),
+    ...(info.skills === undefined ? {} : { skills: info.skills.map(redactString) }),
+    ...(info.instructions === undefined ? {} : { instructions: info.instructions.map(redactString) }),
+    ...(info.references === undefined ? {} : { references: mapValues(info.references, redactReference) }),
+    ...(info.plugins === undefined ? {} : { plugins: info.plugins.map(redactPlugin) }),
+    ...(info.providers === undefined ? {} : { providers: mapValues(info.providers, redactConfigProvider) }),
+  }
+}
+
+function redactConfigProvider(provider: ConfigProvider): ConfigProvider {
+  return {
+    ...provider,
+    ...redactOverlays(provider, providerPassthrough),
+    ...(provider.models === undefined
+      ? {}
+      : {
+          models: mapValues(provider.models, (model) => ({
+            ...model,
+            ...redactOverlays(model, modelPassthrough),
+            ...(model.variants === undefined
+              ? {}
+              : {
+                  variants: model.variants.map((variant) => ({
+                    ...variant,
+                    ...redactOverlays(variant, variantPassthrough),
+                  })),
+                }),
+          })),
+        }),
+  }
+}
+
+function redactOverlays<S extends Readonly<Record<string, unknown>>, B extends Readonly<Record<string, unknown>>>(
+  value: {
+    readonly settings?: S | undefined
+    readonly headers?: Readonly<Record<string, string>> | undefined
+    readonly body?: B | undefined
+  },
+  passthrough: ReadonlySet<string> = noPassthrough,
+) {
+  return {
+    ...(value.settings === undefined ? {} : { settings: redactRecord(value.settings, passthrough) }),
+    ...(value.headers === undefined ? {} : { headers: redactHeaders(value.headers) }),
+    ...(value.body === undefined ? {} : { body: redactRecord(value.body) }),
+  }
+}
+
+function redactMcpServer(server: ConfigMcpServer): ConfigMcpServer {
+  if (server.type === "local")
+    return {
+      ...server,
+      command: server.command.map(redactString),
+      ...(server.environment === undefined ? {} : { environment: redactHeaders(server.environment) }),
+    }
+  return {
+    ...server,
+    url: redactString(server.url),
+    ...(server.headers === undefined ? {} : { headers: redactMcpHeaders(server.headers) }),
+    ...(server.oauth === undefined || server.oauth === false ? {} : { oauth: redactRecord(server.oauth) }),
+  }
+}
+
+function redactLsp(entry: ConfigLsp): ConfigLsp {
+  if (!("command" in entry)) return entry
+  return {
+    ...entry,
+    command: entry.command.map(redactString),
+    ...(entry.env === undefined ? {} : { env: redactHeaders(entry.env) }),
+    ...(entry.initialization === undefined ? {} : { initialization: redactRecord(entry.initialization) }),
+  }
+}
+
+function redactFormatter(entry: ConfigFormatter): ConfigFormatter {
+  return {
+    ...entry,
+    ...(entry.command === undefined ? {} : { command: entry.command.map(redactString) }),
+    ...(entry.environment === undefined ? {} : { environment: redactHeaders(entry.environment) }),
+  }
+}
+
+function redactReference(reference: ConfigReference): ConfigReference {
+  if (typeof reference === "string") return redactString(reference)
+  if ("repository" in reference) return { ...reference, repository: redactString(reference.repository) }
+  return reference
+}
+
+function redactPlugin(plugin: ConfigPlugin): ConfigPlugin {
+  if (typeof plugin === "string") return redactString(plugin)
+  return {
+    ...plugin,
+    package: redactString(plugin.package),
+    ...(plugin.options === undefined ? {} : { options: redactRecord(plugin.options) }),
+  }
+}
+
+function mapValues<T>(record: Readonly<Record<string, T>>, map: (value: T) => T) {
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]))
+}
+
 function redactRecord<T extends Readonly<Record<string, unknown>>>(
   value: T,
   passthrough: ReadonlySet<string> = noPassthrough,
@@ -161,6 +306,17 @@ function redactHeaders(headers: Readonly<Record<string, string>>) {
   if (entries.length === 0) return headers
   const next = entries.map(([key]) => [key, REDACTED] as const)
   return next.every(([, value], index) => value === entries[index]?.[1]) ? headers : Object.fromEntries(next)
+}
+
+// Console's gateway token is `ocgw_<base64url claims>.<signature>`. The app reads the workspace from the claims, which
+// grant nothing without the signature.
+function redactMcpHeaders(headers: Readonly<Record<string, string>>) {
+  return Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => {
+      const claims = name.toLowerCase() === "authorization" ? /^Bearer ocgw_[^.]+\./.exec(value)?.[0] : undefined
+      return [name, claims === undefined ? REDACTED : `${claims}${REDACTED}`]
+    }),
+  )
 }
 
 function maskStrings(value: unknown): unknown {

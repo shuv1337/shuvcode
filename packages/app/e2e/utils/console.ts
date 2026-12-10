@@ -1,6 +1,7 @@
 export const CONSOLE_URL = "https://opencode.ai/console"
 
-// An MCP server OpenCode Console delivers through its gateway, with the gateway token that names its workspace.
+// An MCP server OpenCode Console delivers through its gateway, with the gateway token that names its workspace. The
+// server redacts the token's signature from config reads.
 // `protocol` is the pin Console sets while the member hasn't connected their account.
 export function consoleGateway(slug: string, options: { workspace?: string; protocol?: "2026-07-28" } = {}) {
   const claims = Buffer.from(JSON.stringify({ u: "user_fixture", w: options.workspace ?? "org_acme", d: 1 }))
@@ -9,7 +10,7 @@ export function consoleGateway(slug: string, options: { workspace?: string; prot
     type: "remote",
     url: `${CONSOLE_URL}/api/integration-gateway/${slug}/mcp`,
     oauth: false,
-    headers: { authorization: `Bearer ocgw_${claims.toString("base64url")}.signature` },
+    headers: { authorization: `Bearer ocgw_${claims.toString("base64url")}.[redacted]` },
     protocol: options.protocol,
   }
 }

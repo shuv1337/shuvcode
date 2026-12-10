@@ -3,10 +3,11 @@ import { ShellSelect } from "@opencode/core/shell/select"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
+import { redactConfigEntries } from "../redact"
 
 export const ConfigHandler = HttpApiBuilder.group(Api, "server.config", (handlers) =>
   handlers
-    .handle("config.get", () => Config.Service.use((config) => config.entries()))
+    .handle("config.get", () => Config.Service.use((config) => config.entries()).pipe(Effect.map(redactConfigEntries)))
     .handle(
       "config.update",
       Effect.fnUntraced(function* (ctx) {
