@@ -758,6 +758,10 @@ describe("route redaction", () => {
     expect(redactText(`detail="connection failed password=example" note='token=abc ok'`)).toBe(
       `detail="connection failed password=${REDACTED}" note='token=${REDACTED} ok'`,
     )
+    expect(redactText(String.raw`detail="connection failed password=\"example value\" code=7" path="C:\tmp\x"`)).toBe(
+      String.raw`detail="connection failed password=\"${REDACTED}\" code=7" path="C:\tmp\x"`,
+    )
+    expect(redactText(String.raw`detail="token=a\b mode=fast"`)).toBe(String.raw`detail="token=${REDACTED} mode=fast"`)
   })
 
   test("resolves the redacted plugin target a client lists back to the real one", () => {

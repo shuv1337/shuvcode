@@ -189,8 +189,14 @@ export function redactText(value: string) {
     )
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi, redactUrl)
     .replace(/\b(Bearer|Basic)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
-    .replace(/\b([A-Za-z][\w.-]*)=(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/g, redactAssignment)
+    .replace(assignment, redactAssignment)
 }
+
+// Quoted values may escape their own quote, such as `detail="password=\\"a b\\""`.
+const assignment = /\b([A-Za-z][\w.-]*)=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"'&,;]+)/g
+// Inside a quoted value, a nested value is quoted with escaped quotes.
+const nestedAssignment =
+  /\b([A-Za-z][\w.-]*)=(?:\\(["'])(?:(?!\\\2)[\s\S])*\\\2|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:[^\s"'&,;\\]|\\(?!["']))+)/g
 
 // A quoted value under a non-secret key can itself quote an assignment, such as `detail="password=..."`.
 function redactAssignment(match: string, key: string): string {
@@ -198,9 +204,14 @@ function redactAssignment(match: string, key: string): string {
   const quoted = quote === '"' || quote === "'"
   if (isSecretKey(key)) return quoted ? `${key}=${quote}${REDACTED}${quote}` : `${key}=${REDACTED}`
   if (!quoted) return match
-  const inner = match
-    .slice(key.length + 2, -1)
-    .replace(/\b([A-Za-z][\w.-]*)=(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/g, redactAssignment)
+  const inner = match.slice(key.length + 2, -1).replace(nestedAssignment, (nested, name: string, escaped?: string) => {
+    if (!isSecretKey(name)) return nested
+    if (escaped) return `${name}=\\${escaped}${REDACTED}\\${escaped}`
+    const nestedQuote = nested[name.length + 1]
+    return nestedQuote === '"' || nestedQuote === "'"
+      ? `${name}=${nestedQuote}${REDACTED}${nestedQuote}`
+      : `${name}=${REDACTED}`
+  })
   return `${key}=${quote}${inner}${quote}`
 }
 
