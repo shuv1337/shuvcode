@@ -620,6 +620,35 @@ describe("redactConfigEntries", () => {
     expect(result.info.formatter).toMatchObject({ custom: { command: masked } })
   })
 
+  test("redacts credential-bearing resources in permissions and policies", () => {
+    const target = "git+https://user:policy-pass@github.com/acme/plugin.git"
+    const masked = "git+https://%5Bredacted%5D:%5Bredacted%5D@github.com/acme/plugin.git"
+    const [result] = redactConfigEntries([
+      document({
+        permissions: [{ action: "shell", resource: "curl https://user:perm-pass@api.example.com", effect: "allow" }],
+        policies: [
+          { action: "plugin.use", resource: target, effect: "allow" },
+          { action: "experimental.server.pair", resource: "*", effect: "deny" },
+        ],
+        experimental: { policies: [{ action: "plugin.use", resource: target, effect: "allow" }] },
+        agents: { build: { permissions: [{ action: "plugin.use", resource: target, effect: "allow" }] } },
+      }),
+    ])
+    if (result?.type !== "document") throw new Error("Expected a config document")
+
+    expect(result.info.permissions).toEqual([
+      { action: "shell", resource: "curl https://%5Bredacted%5D:%5Bredacted%5D@api.example.com/", effect: "allow" },
+    ])
+    expect(result.info.policies).toEqual([
+      { action: "plugin.use", resource: masked, effect: "allow" },
+      { action: "experimental.server.pair", resource: "*", effect: "deny" },
+    ])
+    expect(result.info.experimental?.policies).toEqual([{ action: "plugin.use", resource: masked, effect: "allow" }])
+    expect(result.info.agents?.["build"]?.permissions).toEqual([
+      { action: "plugin.use", resource: masked, effect: "allow" },
+    ])
+  })
+
   test("leaves already redacted documents unchanged", () => {
     const once = redactConfigEntries([
       document({
@@ -664,6 +693,25 @@ describe("route redaction", () => {
       body: { token: REDACTED, mode: "fast" },
     })
     expect(agent.request.headers["Authorization"]).toBe("agent-header")
+  })
+
+  test("redacts credential-bearing agent permission resources", () => {
+    const agent: Agent.Info = deepFreeze({
+      ...Agent.Info.default(Agent.ID.make("reviewer")),
+      permissions: [
+        { action: "plugin.use", resource: "git+https://user:agent-pass@github.com/acme/plugin.git", effect: "allow" },
+        { action: "shell", resource: "git *", effect: "allow" },
+      ],
+    })
+
+    expect(redactAgent(agent).permissions).toEqual([
+      {
+        action: "plugin.use",
+        resource: "git+https://%5Bredacted%5D:%5Bredacted%5D@github.com/acme/plugin.git",
+        effect: "allow",
+      },
+      { action: "shell", resource: "git *", effect: "allow" },
+    ])
   })
 
   test("keeps reference repository URLs valid without their credentials", () => {

@@ -131,6 +131,7 @@ function redactVariant(variant: Model.Info["variants"][number]): Model.Info["var
 export function redactAgent(agent: Agent.Info): Agent.Info {
   return {
     ...agent,
+    permissions: redactRules(agent.permissions),
     request: {
       settings: redactRecord(agent.request.settings, providerPassthrough),
       headers: redactHeaders(agent.request.headers),
@@ -247,11 +248,11 @@ function redactConfigInfo(info: ConfigInfo): ConfigInfo {
     ...(info.agents === undefined
       ? {}
       : {
-          agents: mapValues(info.agents, (agent) =>
-            agent.request === undefined
-              ? agent
-              : { ...agent, request: { ...agent.request, ...redactOverlays(agent.request) } },
-          ),
+          agents: mapValues(info.agents, (agent) => ({
+            ...agent,
+            ...(agent.permissions === undefined ? {} : { permissions: redactRules(agent.permissions) }),
+            ...(agent.request === undefined ? {} : { request: { ...agent.request, ...redactOverlays(agent.request) } }),
+          })),
         }),
     ...(info.lsp === undefined || typeof info.lsp === "boolean" ? {} : { lsp: mapValues(info.lsp, redactLsp) }),
     ...(info.formatter === undefined || typeof info.formatter === "boolean"
@@ -265,10 +266,25 @@ function redactConfigInfo(info: ConfigInfo): ConfigInfo {
     ...(info.references === undefined ? {} : { references: mapValues(info.references, redactReference) }),
     ...(info.plugins === undefined ? {} : { plugins: info.plugins.map(redactPlugin) }),
     ...(info.providers === undefined ? {} : { providers: mapValues(info.providers, redactConfigProvider) }),
-    ...(info.experimental?.machine_relays === undefined || info.experimental.machine_relays === false
+    ...(info.permissions === undefined ? {} : { permissions: redactRules(info.permissions) }),
+    ...(info.policies === undefined ? {} : { policies: redactRules(info.policies) }),
+    ...(info.experimental === undefined
       ? {}
-      : { experimental: { ...info.experimental, machine_relays: info.experimental.machine_relays.map(redactUrl) } }),
+      : {
+          experimental: {
+            ...info.experimental,
+            ...(info.experimental.machine_relays === undefined || info.experimental.machine_relays === false
+              ? {}
+              : { machine_relays: info.experimental.machine_relays.map(redactUrl) }),
+            ...(info.experimental.policies === undefined ? {} : { policies: redactRules(info.experimental.policies) }),
+          },
+        }),
   }
+}
+
+// A rule's resource can name a credential-bearing target, such as the exact Git URL a `plugin.use` policy allows.
+function redactRules<R extends { readonly resource: string }>(rules: readonly R[]): R[] {
+  return rules.map((rule) => ({ ...rule, resource: redactText(rule.resource) }))
 }
 
 function redactConfigProvider(provider: ConfigProvider): ConfigProvider {
