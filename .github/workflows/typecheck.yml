@@ -59,3 +59,8 @@ jobs:
           }
           if (failed) process.exit(1)
           '
+
+      - name: Typecheck app end-to-end tests and probes
+        if: ${{ !cancelled() }}
+        working-directory: packages/app
+        run: bun run typecheck:e2e

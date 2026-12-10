@@ -337,8 +337,8 @@ for (const [locale, dict] of [
       ],
       sessionStatus: { [id]: { type: "busy" }, [childID]: { type: "busy" } },
       seed: { locale },
-      pageMessages: () => ({
-        items: [
+      pageMessages: () => {
+        const items: SessionMessageInfo[] = [
           { id: "msg_activity_user", type: "user", text: "Inspect the activity capsule", time: { created: 1 } },
           {
             id: "msg_activity_assistant",
@@ -372,8 +372,10 @@ for (const [locale, dict] of [
             ],
             time: { created: 2 },
           },
-        ],
-      }),
+        ]
+
+        return { items }
+      },
       shellCommands: [
         {
           id: "shell_activity_settings",
@@ -2455,9 +2457,7 @@ test("providers: a disconnect that finds no stored credentials keeps the provide
 })
 
 // Console sends a workspace without balance or invoicing its priced `opencode` models disabled, so only free ones list.
-for (const models of [
-  { paid: { id: "paid", name: "Paid Model", cost: { input: 3 }, limit: { context: 200_000 } } },
-]) {
+for (const models of [{ paid: { id: "paid", name: "Paid Model", cost: { input: 3 }, limit: { context: 200_000 } } }]) {
   const name = Object.values(models)[0].name
 
   test(`providers: a Console sign-in without Go or workspace connections lists ${name} at once`, async ({
