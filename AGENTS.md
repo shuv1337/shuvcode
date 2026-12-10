@@ -269,6 +269,13 @@ const table = sqliteTable("session", {
 - Test actual implementation, do not duplicate logic into tests
 - Tests cannot run from repo root (guard: `do-not-run-tests-from-root`); run from package directories such as `packages/core`.
 - Before writing or changing tests, read the matching skill in `.opencode/skills`: `unit-tests` (bun test), `tui-tests` (OpenTUI renderer tests), `app-e2e-tests` (Playwright in `packages/app/e2e`) or `component-tests` (Playwright on Lab pages, `packages/lab`). They cover what has made tests slow or flaky in CI.
+- Two host conditions make local runs differ from CI on Linux. The GitLab OAuth tests (`packages/core/test/plugin/provider-gitlab-oauth.test.ts`) bind `127.0.0.1:8080`, the callback port registered with the bundled GitLab application, and fail with `EADDRINUSE` when another service owns it. A checkout under a directory with its own `node_modules` (such as `~/node_modules`) resolves undeclared dependencies from it, which hides a missing dependency that CI would catch. Run the tests in an unprivileged user, mount and network namespace with loopback up and the ancestor `node_modules` hidden. This needs no root, container or bind mount:
+
+  ```bash
+  unshare --user --map-root-user --mount --net sh -c 'ip link set lo up && mount -t tmpfs tmpfs "$HOME/node_modules" && bun run script/test.ts test/plugin/provider-gitlab-oauth.test.ts'
+  ```
+
+  Drop the `mount` step when there is no ancestor `node_modules`. The namespace has no network beyond loopback, so tests that download (npm, Git remotes) need a normal run.
 
 ## Checks
 

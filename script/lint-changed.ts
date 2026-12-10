@@ -2,9 +2,12 @@
 // Fails when a GUI package file this branch adds or edits has any oxlint problem, including warn-level rules (anti-slop):
 // a change that touches a file leaves the whole file clean. Untouched files and other packages are not checked.
 // Usage: bun script/lint-changed.ts [base-ref] [--committed]
-//   (default base: merge base with upstream/dev, origin/dev, or dev)
+//   (base: the argument, else LINT_BASE, else the merge base with the fork's default branch, origin/integration-v2 or
+//   integration-v2, which is what CI's `lint:changed HEAD^1` compares a PR against; upstream/dev, origin/dev or dev
+//   when neither exists)
 // --committed (the pre-push hook): only files changed in commits since the base, so uncommitted or untracked work in
-// progress doesn't block a push it isn't part of, and a clone without a dev ref skips the check instead of failing.
+// progress doesn't block a push it isn't part of, and a clone without any of those refs skips the check instead of
+// failing.
 import { $ } from "bun"
 
 type Diagnostic = {
@@ -69,13 +72,13 @@ process.exit(report.diagnostics.length > 0 ? 1 : 0)
 
 async function resolveBase(explicit: string | undefined) {
   if (explicit) return (await $`git rev-parse ${explicit}`.text()).trim()
-  const refs = ["upstream/dev", "origin/dev", "dev"]
+  const refs = ["origin/integration-v2", "integration-v2", "upstream/dev", "origin/dev", "dev"]
   const found = await Promise.all(
     refs.map(async (ref) => (await $`git rev-parse --verify --quiet ${ref}`.nothrow().quiet()).exitCode === 0),
   )
   const ref = refs.find((_, index) => found[index])
   if (!ref && committed) {
-    console.warn("lint:changed: no upstream/dev, origin/dev or dev ref found; skipping")
+    console.warn(`lint:changed: no ${refs.join(", ")} ref found; skipping`)
     process.exit(0)
   }
   if (!ref) throw new Error("lint:changed: no v2 ref found; pass a base ref")

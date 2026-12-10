@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import os from "os"
 import path from "path"
-import { nodeBinDirectory, prependNodeBin } from "../../script/node-bin"
+import { nodeBinDirectory, nodeExecutable, prependNodeBin } from "../../script/node-bin"
 
 const describeUnix = process.platform === "win32" ? describe.skip : describe
 
@@ -35,7 +35,7 @@ describe("prependNodeBin", () => {
   })
 })
 
-describeUnix("nodeBinDirectory", () => {
+describeUnix("nodeExecutable", () => {
   test("uses the binary resolved before HOME changes", async () => {
     await using tmp = await tempdir()
     const home = path.join(tmp.path, "home")
@@ -61,11 +61,14 @@ describeUnix("nodeBinDirectory", () => {
     })
     expect(broken.exitCode).not.toBe(0)
 
-    const bin = await nodeBinDirectory(parent)
-    expect(bin).toBe(real)
+    const executable = await nodeExecutable(parent)
+    expect(executable).toBe(realNode)
     const child = Bun.spawnSync({
       cmd: ["node"],
-      env: prependNodeBin({ HOME: isolated, PATH: parent.PATH }, bin),
+      env: prependNodeBin(
+        { HOME: isolated, PATH: parent.PATH },
+        await nodeBinDirectory(executable, path.join(tmp.path, "node-bin")),
+      ),
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -77,7 +80,7 @@ describeUnix("nodeBinDirectory", () => {
     await using tmp = await tempdir()
     const empty = path.join(tmp.path, "empty")
     await fs.mkdir(empty)
-    expect(await nodeBinDirectory({ PATH: empty })).toBeUndefined()
+    expect(await nodeExecutable({ PATH: empty })).toBeUndefined()
   })
 
   test("returns undefined when node exits non-zero", async () => {
@@ -85,7 +88,7 @@ describeUnix("nodeBinDirectory", () => {
     const shim = path.join(tmp.path, "shim")
     await fs.mkdir(shim)
     await writeExec(path.join(shim, "node"), "#!/bin/sh\nexit 1\n")
-    expect(await nodeBinDirectory({ PATH: shim })).toBeUndefined()
+    expect(await nodeExecutable({ PATH: shim })).toBeUndefined()
   })
 
   test("returns undefined when node does not print an absolute path", async () => {
@@ -93,7 +96,7 @@ describeUnix("nodeBinDirectory", () => {
     const shim = path.join(tmp.path, "shim")
     await fs.mkdir(shim)
     await writeExec(path.join(shim, "node"), "#!/bin/sh\nprintf '%s' node\n")
-    expect(await nodeBinDirectory({ PATH: shim })).toBeUndefined()
+    expect(await nodeExecutable({ PATH: shim })).toBeUndefined()
   })
 
   test("returns undefined when the resolved file is not named node", async () => {
@@ -103,7 +106,34 @@ describeUnix("nodeBinDirectory", () => {
     const other = path.join(tmp.path, "nodejs")
     await writeExec(other, "#!/bin/sh\nprintf '%s' ok\n")
     await writeExec(path.join(shim, "node"), `#!/bin/sh\nprintf '%s' ${shQuote(other)}\n`)
-    expect(await nodeBinDirectory({ PATH: shim })).toBeUndefined()
+    expect(await nodeExecutable({ PATH: shim })).toBeUndefined()
+  })
+})
+
+describeUnix("nodeBinDirectory", () => {
+  test("does not shadow tools ahead of node's real directory", async () => {
+    await using tmp = await tempdir()
+    const portable = path.join(tmp.path, "portable")
+    const system = path.join(tmp.path, "system")
+    await fs.mkdir(portable)
+    await fs.mkdir(system)
+    const node = path.join(system, "node")
+    await writeExec(node, "#!/bin/sh\nprintf '%s' node\n")
+    await writeExec(path.join(system, "pwsh"), "#!/bin/sh\nprintf '%s' system\n")
+    await writeExec(path.join(portable, "pwsh"), "#!/bin/sh\nprintf '%s' portable\n")
+
+    const env = prependNodeBin(
+      { PATH: [portable, system].join(path.delimiter) },
+      await nodeBinDirectory(node, path.join(tmp.path, "node-bin")),
+    )
+    const run = (cmd: string) => Bun.spawnSync({ cmd: [cmd], env, stdout: "pipe" }).stdout.toString()
+    expect(run("pwsh")).toBe("portable")
+    expect(run("node")).toBe("node")
+  })
+
+  test("returns undefined when node was not resolved", async () => {
+    await using tmp = await tempdir()
+    expect(await nodeBinDirectory(undefined, path.join(tmp.path, "node-bin"))).toBeUndefined()
   })
 })
 
