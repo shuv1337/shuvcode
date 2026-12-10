@@ -205,7 +205,7 @@ function redactAssignment(match: string, key: string): string {
   if (isSecretKey(key)) return quoted ? `${key}=${quote}${REDACTED}${quote}` : `${key}=${REDACTED}`
   if (!quoted) return match
   const inner = match.slice(key.length + 2, -1).replace(nestedAssignment, (nested, name: string, escaped?: string) => {
-    if (!isSecretKey(name)) return nested
+    if (!isSecretKey(name)) return escaped ? nested : redactAssignment(nested, name)
     if (escaped) return `${name}=\\${escaped}${REDACTED}\\${escaped}`
     const nestedQuote = nested[name.length + 1]
     return nestedQuote === '"' || nestedQuote === "'"
