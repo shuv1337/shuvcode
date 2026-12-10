@@ -47,7 +47,8 @@ const secretSuffixes = [
   "authkey",
 ]
 // Secret-named keys that hold limits, such as `maxToken`, keep their numbers.
-const limitKey = /^(?:max|min)[a-z]*tokens?$|^minp$|(?:limit|count|budget|timeout|ttl)$/
+const limitKey =
+  /^(?:max|min)(?:input|output|completion|context|prompt|total|new|thinking)?tokens?$|^minp$|(?:limit|count|budget|timeout|ttl)$/
 const secretQueryKeys = new Set(["key", "sig", "signature", "auth", "code"])
 const pemPrivateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/
 
@@ -152,20 +153,28 @@ export function redactPluginInfo(plugin: Plugin.Info): Plugin.Info {
     plugin.state.status === "failed"
       ? {
           ...plugin.state,
-          error: redactText(plugin.state.error),
-          ...(plugin.state.ref === undefined ? {} : { ref: redactText(plugin.state.ref) }),
+          error: redactPluginText(plugin.state.error, plugin.source),
+          ...(plugin.state.ref === undefined ? {} : { ref: redactPluginText(plugin.state.ref, plugin.source) }),
         }
       : plugin.state
   return { ...plugin, source, state }
 }
 
 /**
+ * Redacts a plugin's own target wherever its text quotes it, then scans for other credentials. The scan is best-effort:
+ * a secret quoted in free form can still pass.
+ */
+export function redactPluginText(text: string, source: Plugin.Info["source"]) {
+  if (source.type !== "package" || source.target === "") return redactText(text)
+  return redactText(text.replaceAll(source.target, redactUrl(source.target)))
+}
+
+/**
  * Finds the inventory target a client named. Clients only see redacted targets, so a target matches when it is the
- * real one or its redacted form; a redacted form shared by two targets is ambiguous.
+ * input or its redacted form is; more than one match is ambiguous.
  */
 export function resolvePluginTarget(targets: readonly string[], input: string) {
-  if (targets.includes(input)) return { type: "found" as const, target: input }
-  const [target, ...others] = new Set(targets.filter((target) => redactUrl(target) === input))
+  const [target, ...others] = new Set(targets.filter((target) => target === input || redactUrl(target) === input))
   if (target === undefined) return { type: "missing" as const }
   if (others.length) return { type: "ambiguous" as const }
   return { type: "found" as const, target }
@@ -179,10 +188,12 @@ export function redactText(value: string) {
       REDACTED,
     )
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi, redactUrl)
-    .replace(/\b(Bearer|Basic)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]+/g, `$1 ${REDACTED}`)
-    .replace(/\b([A-Za-z][\w.-]*)=("?)([^\s"&,;]+)\2/g, (match, key: string, quote: string) =>
-      isSecretKey(key) ? `${key}=${quote}${REDACTED}${quote}` : match,
-    )
+    .replace(/\b(Bearer|Basic)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
+    .replace(/\b([A-Za-z][\w.-]*)=(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/g, (match, key: string) => {
+      if (!isSecretKey(key)) return match
+      const quote = match[key.length + 1]
+      return quote === '"' || quote === "'" ? `${key}=${quote}${REDACTED}${quote}` : `${key}=${REDACTED}`
+    })
 }
 
 type ConfigInfo = (typeof Config.Document.Encoded)["info"]

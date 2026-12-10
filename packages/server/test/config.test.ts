@@ -443,9 +443,17 @@ it.live("redacts credentials from agent, reference and plugin reads", () =>
     expect(update.status).toBe(503)
     expect(update.text).toContain(`Failed to install ${target}`)
     expect(update.text).not.toContain("plugin-secret")
-    const unknown = yield* post("/api/plugin/update", { targets: ["git+https://127.0.0.1:9/acme/other.git"] })
-    expect(unknown.status).toBe(400)
-    expect(unknown.text).toContain("not in the current server inventory")
+    // A stale target with credentials fails without being echoed back.
+    const stale = "git+https://user:stale-secret@127.0.0.1:9/acme/other.git"
+    for (const [route, body] of [
+      ["/api/plugin/update", { targets: [stale] }],
+      ["/api/plugin/check", { target: stale }],
+    ] as const) {
+      const unknown = yield* post(route, body)
+      expect(unknown.status).toBe(400)
+      expect(unknown.text).toContain("not in the current server inventory")
+      expect(unknown.text).not.toContain("stale-secret")
+    }
   }),
 )
 

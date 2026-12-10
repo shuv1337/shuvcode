@@ -5,7 +5,7 @@ import { Cause, Effect, Exit } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
 import { response } from "../location"
-import { redactPluginInfo, redactText, resolvePluginTarget } from "../redact"
+import { redactPluginInfo, redactPluginText, resolvePluginTarget } from "../redact"
 
 export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handlers) =>
   handlers
@@ -76,7 +76,9 @@ export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handler
             updates.update(target).pipe(
               Effect.exit,
               Effect.map((exit) =>
-                Exit.isFailure(exit) ? [redactText(`${target}: ${Cause.pretty(exit.cause)}`)] : [],
+                Exit.isFailure(exit)
+                  ? [redactPluginText(`${target}: ${Cause.pretty(exit.cause)}`, { type: "package", target })]
+                  : [],
               ),
             ),
           { concurrency: "unbounded" },
@@ -94,7 +96,8 @@ function packageTargets(inventory: readonly Plugin.Info[]) {
   return [...new Set(inventory.flatMap((plugin) => (plugin.source.type === "package" ? [plugin.source.target] : [])))]
 }
 
-// Clients name a plugin by the redacted target they listed; the credential-bearing target never leaves the server.
+// Clients name a plugin by the redacted target they listed; the credential-bearing target never leaves the server, and
+// errors don't echo the input, which may be a stale target with credentials.
 function resolve(targets: readonly string[], input: string, field: "target" | "targets") {
   const resolved = resolvePluginTarget(targets, input)
   if (resolved.type === "found") return Effect.succeed(resolved.target)
@@ -102,8 +105,8 @@ function resolve(targets: readonly string[], input: string, field: "target" | "t
     new InvalidRequestError({
       message:
         resolved.type === "ambiguous"
-          ? `Plugin package matches more than one package in the current server inventory: ${input}`
-          : `Plugin package is not in the current server inventory: ${input}`,
+          ? "Plugin package matches more than one package in the current server inventory"
+          : "Plugin package is not in the current server inventory",
       field,
     }),
   )

@@ -247,6 +247,10 @@ describe("redactProvider", () => {
         nestedHeaders: { password: 6789 },
         tls: tlsValue({ cert: certificate, key: 1, passphrase: 2468 }),
         minioAccessKey: 13579,
+        minioSessionToken: 97531,
+        maxOutputTokens: 2048,
+        temperature: 0.2,
+        topP: 0.9,
         maxTokens: 1024,
         maxOutputToken: 512,
         minP: 0.1,
@@ -258,6 +262,10 @@ describe("redactProvider", () => {
       nestedHeaders: { password: REDACTED },
       tls: { cert: certificate, key: REDACTED, passphrase: REDACTED },
       minioAccessKey: REDACTED,
+      minioSessionToken: REDACTED,
+      maxOutputTokens: 2048,
+      temperature: 0.2,
+      topP: 0.9,
       maxTokens: 1024,
       maxOutputToken: 512,
       minP: 0.1,
@@ -695,6 +703,21 @@ describe("route redaction", () => {
     expect(redactPluginInfo(plain)).toEqual(plain)
   })
 
+  test("redacts the plugin's own target wherever its failure text quotes it", () => {
+    const target = "git+https://us'er:pa'ss@github.com/acme/plugin.git"
+    const plugin: Plugin.Info = {
+      source: { type: "package", target },
+      features: { server: true },
+      state: { status: "failed", error: `fatal: could not read '${target}'`, ref: "err_1" },
+    }
+    const error = redactPluginInfo(plugin).state
+    if (error.status !== "failed") throw new Error("Expected a failed plugin")
+
+    expect(error.error).not.toContain("pa'ss")
+    expect(error.error).not.toContain("us'er")
+    expect(error.error).toContain("@github.com/acme/plugin.git")
+  })
+
   test("redacts credentials in the failure text of any plugin", () => {
     const plugin: Plugin.Info = {
       source: { type: "package", target: "acme-plugin" },
@@ -724,6 +747,12 @@ describe("route redaction", () => {
       `GET https://api.example.com/v1?api_key=${REDACTED} failed with Authorization: Bearer ${REDACTED}, token=${REDACTED} mode=fast\n${REDACTED}`,
     )
     expect(redactText("Plugin failed to load")).toBe("Plugin failed to load")
+    expect(redactText(`authorization: bearer lower-token; BASIC upper-token`)).toBe(
+      `authorization: bearer ${REDACTED}; BASIC ${REDACTED}`,
+    )
+    expect(redactText(`password="a b c" secret='d e' mode="x y"`)).toBe(
+      `password="${REDACTED}" secret='${REDACTED}' mode="x y"`,
+    )
   })
 
   test("resolves the redacted plugin target a client lists back to the real one", () => {
@@ -736,6 +765,8 @@ describe("route redaction", () => {
       target: "acme-plugin",
     })
     expect(resolvePluginTarget([secret], secret)).toEqual({ type: "found", target: secret })
+    // A target whose raw text equals another target's redacted form collides with it.
+    expect(resolvePluginTarget([secret, redacted], redacted)).toEqual({ type: "ambiguous" })
     expect(resolvePluginTarget([secret, "git+https://other:pass@github.com/acme/plugin.git"], redacted)).toEqual({
       type: "ambiguous",
     })
