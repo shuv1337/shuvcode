@@ -1,7 +1,7 @@
 import { createMemo, createSignal } from "solid-js"
 import type { ConfigFlag } from "@opencode/schema/config/flag"
 import { useConfig, useNewDesigns } from "../config"
-import { flagEnabled, flagState } from "../config/flag"
+import { flagEnabled, flagState } from "../config/flag-state"
 import { useTuiApp } from "../context/runtime"
 import { DIALOG_LIST_INSET } from "../ui/dialog"
 import { DialogSelect } from "../ui/dialog-select"

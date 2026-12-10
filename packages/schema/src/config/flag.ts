@@ -38,6 +38,8 @@ export const registry = {
     "In the TUI, show videos inline, in a fullscreen viewer and in picture-in-picture, and attach videos to prompts.",
   mcp_apps:
     "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model.",
+  desktop_update:
+    "Let shuvcode upgrade also refresh an installed Shuvcode Desktop app (a Linux AppImage or a macOS app bundle) from the Desktop assets of the release it installs. Stable (latest channel) installs only; pass --skip-desktop to leave the app alone for one upgrade.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 

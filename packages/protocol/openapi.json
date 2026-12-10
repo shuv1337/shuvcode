@@ -21068,6 +21068,9 @@
               "mcp_apps": {
                 "type": "boolean"
               },
+              "desktop_update": {
+                "type": "boolean"
+              },
               "video_generate": {
                 "anyOf": [
                   {

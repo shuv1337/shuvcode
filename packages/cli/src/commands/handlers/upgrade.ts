@@ -31,6 +31,8 @@ export default Runtime.handler(
       const version = target.trim().replace(/^v/, "")
       if (version === OPENCODE_VERSION) {
         log.warn(`Shuvcode upgrade skipped: ${version} is already installed`)
+        // Rerunning the upgrade is how a Desktop refresh that failed gets retried.
+        if (!input.skipDesktop) yield* refreshDesktop(updater, version)
         outro("Done")
         return
       }
@@ -42,6 +44,7 @@ export default Runtime.handler(
         Effect.tap(() => Effect.sync(() => progress.stop("Upgrade complete"))),
         Effect.tapCause(() => Effect.sync(() => progress.stop("Upgrade failed", 1))),
       )
+      if (!input.skipDesktop) yield* refreshDesktop(updater, version)
       outro("Done")
     },
     (effect) =>
@@ -54,6 +57,28 @@ export default Runtime.handler(
       ),
   ),
 )
+
+// Desktop is refreshed after the CLI and never fails the upgrade: every outcome is reported and the command goes on.
+const refreshDesktop = Effect.fnUntraced(function* (updater: Updater.Interface, version: string) {
+  const progress = spinner()
+  const downloading = { started: false }
+  const result = yield* updater.desktop(version, (name) => {
+    downloading.started = true
+    progress.start(`Downloading ${name}...`)
+  })
+  if (!result || result.type === "absent") return
+  if (result.type === "updated") {
+    progress.stop(`Shuvcode Desktop updated to ${version}: ${result.path}`)
+    log.info("Restart Shuvcode Desktop to use the new version.")
+    return
+  }
+  if (downloading.started) progress.stop("Shuvcode Desktop update failed", 1)
+  if (result.type === "current") return log.info(`Shuvcode Desktop is already ${version}: ${result.path}`)
+  if (result.type === "skipped") return log.warn(`Shuvcode Desktop was not updated. ${result.message}`)
+  log.warn(
+    `Shuvcode Desktop was not updated. ${result.message}\nThe CLI upgrade is unaffected; run shuvcode upgrade again to retry.`,
+  )
+})
 
 function formatUpgradeError(error: Updater.UpgradeError) {
   const clean = (value: string) => stripVTControlCharacters(value).replaceAll("\r", "").trim()
