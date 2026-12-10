@@ -82,6 +82,10 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           Flag.withDescription("Installation method to use"),
           Flag.optional,
         ),
+        skipDesktop: Flag.Boolean("skip-desktop").pipe(
+          Flag.withDescription("Leave an installed Shuvcode Desktop app as it is"),
+          Flag.withDefault(false),
+        ),
       },
     }),
     Spec.make("uninstall", {

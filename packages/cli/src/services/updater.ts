@@ -1,3 +1,4 @@
+import { resolveFlag } from "@opencode/tui/config/flag-state"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { EffectFlock } from "@opencode/util/effect-flock"
@@ -7,6 +8,7 @@ import { ChildProcess } from "effect/process"
 import { parse, type ParseError } from "jsonc-parser"
 import path from "node:path"
 import { stripVTControlCharacters } from "node:util"
+import { DesktopUpdate } from "./desktop-update"
 import { RetainedImage } from "./retained-image"
 import { action, parseReleaseVersion, type Policy } from "./updater-action"
 import { errorMessage } from "../util/error"
@@ -22,6 +24,7 @@ export const methods = ["npm", "pnpm", "bun", "yarn"] as const
 export type Method = (typeof methods)[number]
 export type RunResult = { readonly type: "available" | "installed"; readonly version: string }
 export type CheckResult = RunResult | { readonly type: "unavailable"; readonly message: string }
+export type DesktopResult = DesktopUpdate.Result | { readonly type: "failed"; readonly message: string }
 
 export class UpgradeError extends Error {
   readonly title: string
@@ -100,12 +103,22 @@ export interface Interface {
   readonly managed: (version?: string) => Effect.Effect<UpgradeError | undefined, Error>
   readonly latest: () => Effect.Effect<string, Error>
   readonly upgrade: (method: Method, version: string) => Effect.Effect<void, Error>
+  /**
+   * Refreshes an installed Shuvcode Desktop from the release's Desktop asset. A Desktop problem is a result, never a
+   * failure, so it cannot fail an upgrade. Returns nothing while the `desktop_update` flag is off.
+   */
+  readonly desktop: (version: string, onDownload?: (name: string) => void) => Effect.Effect<DesktopResult | undefined>
   readonly removal: (
     method: Method,
   ) => { readonly command: ReadonlyArray<string>; readonly run: Effect.Effect<void, Error> } | undefined
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/cli/Updater") {}
+
+/** The build channel the Desktop refresh checks, so a test can run it as a release build. */
+export const Channel = Context.Reference<string>("@opencode/cli/Updater/Channel", {
+  defaultValue: () => OPENCODE_CHANNEL,
+})
 
 export interface Manifest {
   readonly name: string
@@ -152,9 +165,22 @@ export function decodePolicy(text: string): Policy | undefined {
   if (input.autoupdate === true) return "auto"
 }
 
+/** The boolean `experimental` settings of a global config document, which hold its feature flags. */
+export function decodeExperimental(text: string): Record<string, boolean> | undefined {
+  const errors: ParseError[] = []
+  const input: unknown = parse(text, errors, { allowTrailingComma: true })
+  if (errors.length || typeof input !== "object" || input === null || !("experimental" in input)) return
+  const value = input.experimental
+  if (typeof value !== "object" || value === null) return
+  return Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"),
+  )
+}
+
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const global = yield* Global.Service
+  const channel = yield* Channel
   const appProcess = yield* AppProcess.Service
   const flock = yield* EffectFlock.Service
   const installedVersion = yield* Ref.make(OPENCODE_VERSION)
@@ -198,15 +224,18 @@ const make = Effect.gen(function* () {
       : undefined
   const npm = prefixNpm ?? "npm"
 
-  const readPolicy = Effect.fnUntraced(function* () {
-    const values = yield* Effect.forEach(["config.json", "opencode.json", "opencode.jsonc"], (name) =>
+  const readConfig = <A>(names: ReadonlyArray<string>, decode: (text: string) => A | undefined) =>
+    Effect.forEach(names, (name) =>
       fs.readFileString(path.join(global.config, name)).pipe(
-        Effect.map(decodePolicy),
+        Effect.map(decode),
         Effect.orElseSucceed(() => undefined),
       ),
     )
-    return values.findLast((value) => value !== undefined) ?? "notify"
-  })
+
+  const readPolicy = () =>
+    readConfig(["config.json", "opencode.json", "opencode.jsonc"], decodePolicy).pipe(
+      Effect.map((values) => values.findLast((value) => value !== undefined) ?? "notify"),
+    )
 
   const exec = Effect.fnUntraced(function* (command: string[], timeout: Duration.Input = "30 seconds") {
     // npm and the launchers it links run under the Node in the same prefix, which may not be on PATH.
@@ -650,7 +679,36 @@ const make = Effect.gen(function* () {
     Effect.catch((error) => Effect.logWarning("update check failed", { error }).pipe(Effect.as(undefined))),
   )
 
-  return Service.of({ run, check, apply, method, managed, latest, upgrade, removal })
+  const desktop = Effect.fn("cli.updater.desktop")(function* (input: string, onDownload?: (name: string) => void) {
+    if (channel !== DesktopUpdate.channel) return undefined
+    // The upgrade runs without a server, so it reads the global config documents itself, in Core's order.
+    const documents = yield* readConfig(["opencode.json", "opencode.jsonc"], decodeExperimental)
+    if (!resolveFlag("desktop_update", documents, channel).enabled) return undefined
+    return yield* DesktopUpdate.refresh(
+      {
+        platform: process.platform,
+        arch: process.arch,
+        launcher: path.join(global.home, ".local", "bin", "shuvcode-desktop"),
+        directories:
+          process.platform === "darwin"
+            ? ["/Applications", path.join(global.home, "Applications")]
+            : [path.join(global.home, "Applications")],
+        record: path.join(global.state, "desktop-update.json"),
+        // Another upgrade may be downloading the app; wait longer than one download.
+        lock: flock.acquire("desktop-upgrade", undefined, { timeoutMs: Duration.toMillis("35 minutes") }),
+        fetch: (url, init) => fetch(url, init),
+        extract: (archive, directory) =>
+          DesktopUpdate.unpack(archive, directory).pipe(Effect.provideService(AppProcess.Service, appProcess)),
+      },
+      input.trim().replace(/^v/, ""),
+      onDownload,
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.catch((cause) => Effect.succeed<DesktopResult>({ type: "failed", message: errorDetail(cause) })),
+    )
+  })
+
+  return Service.of({ run, check, apply, method, managed, latest, upgrade, removal, desktop })
 })
 
 export const layer = Layer.effect(Service, make)

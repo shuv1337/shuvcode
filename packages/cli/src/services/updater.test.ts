@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { action } from "./updater-action"
+import { action, compareReleases } from "./updater-action"
 import { decodePolicy } from "./updater"
 
 describe("updater", () => {
@@ -83,5 +83,29 @@ describe("updater", () => {
   test("rejects versions longer than semver's limit before trimming", () => {
     expect(action("1.2.3", `${" ".repeat(251)}1.2.3`, "notify")).toBe("none")
     expect(action("1.2.3", `1.2.4+${"a".repeat(250)}`, "notify")).toBe("notify")
+  })
+
+  test("orders release versions by semver precedence", () => {
+    const ascending = [
+      "2.4.9-shuv.3",
+      "2.5.0-alpha",
+      "2.5.0-alpha.1",
+      "2.5.0-shuv.2",
+      "2.5.0-shuv.10",
+      "2.5.0-shuv.beta",
+      "2.5.0",
+      "2.5.1-shuv.1",
+      "2.10.0-shuv.1",
+      "10.0.0-shuv.1",
+    ]
+    ascending.forEach((version, index) => {
+      expect(compareReleases(version, version)).toBe(0)
+      ascending.slice(index + 1).forEach((higher) => {
+        expect([version, higher, compareReleases(version, higher)]).toEqual([version, higher, -1])
+        expect([higher, version, compareReleases(higher, version)]).toEqual([higher, version, 1])
+      })
+    })
+    expect(compareReleases("v2.5.0-shuv.1", "2.5.0-shuv.1")).toBe(0)
+    expect(compareReleases("2.5.0-shuv.1", "latest")).toBeUndefined()
   })
 })

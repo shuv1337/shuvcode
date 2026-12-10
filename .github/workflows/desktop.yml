@@ -1,0 +1,142 @@
+name: desktop
+
+# Builds and packages Shuvcode Desktop, unsigned, and stages the release assets with their checksums.
+# publish.yml calls it to gate a release and collect the assets. Pull requests that touch Desktop, the
+# scripts that release and update it, or these workflows run it too, so both targets stay proven
+# before a release depends on them. A pull request run uploads nothing and needs no secrets.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version, as publish.yml receives it"
+        required: true
+        type: string
+      channel:
+        description: "npm dist-tag of the release; Desktop is built for the channels desktop-release.ts lists assets for"
+        required: true
+        type: string
+      cli-artifact:
+        description: "Artifact holding the release's packages/cli/dist, whose CLI the app bundles"
+        required: true
+        type: string
+      build:
+        description: "false skips the Desktop build, for an emergency release"
+        required: false
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - packages/desktop/**
+      - packages/cli/script/desktop-release.ts
+      - packages/cli/src/services/desktop-update.ts
+      - .github/workflows/desktop.yml
+      - .github/workflows/publish.yml
+      - .github/actions/setup-bun/**
+
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    # Pull requests from forks do not get macOS runners; a branch in this repository does.
+    if: >-
+      github.repository == 'shuv1337/shuvcode' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    name: desktop ${{ matrix.target }}
+    # A release that skips Desktop must not wait for a macOS runner to do nothing.
+    runs-on: ${{ (github.event_name == 'pull_request' || inputs.build) && matrix.os || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            cli: linux-x64-baseline
+            os: ubuntu-latest
+          # The production icon is an Icon Composer file, which needs the macOS 26 toolchain.
+          - target: darwin-arm64
+            cli: darwin-arm64
+            os: macos-26
+    env:
+      # A pull request builds what a stable release would.
+      OPENCODE_CHANNEL: ${{ inputs.channel || 'latest' }}
+      OPENCODE_TARGET: ${{ matrix.target }}
+      REQUESTED: ${{ github.event_name == 'pull_request' || inputs.build }}
+    steps:
+      - name: Skip Desktop
+        if: env.REQUESTED != 'true'
+        run: echo "::notice::The Desktop build was skipped by request, so this release has no Desktop assets."
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        if: env.REQUESTED == 'true'
+
+      - uses: ./.github/actions/setup-bun
+        if: env.REQUESTED == 'true'
+        with:
+          bun-version: "1.4.4"
+          install-flags: --frozen-lockfile
+
+      # Later steps run only when the release's channel has Desktop assets. Any other channel passes
+      # without building, so it cannot hold up the npm release.
+      - name: Plan Desktop assets
+        id: plan
+        if: env.REQUESTED == 'true'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # A pull request has no release version; the CLI manifest's is a valid one.
+          version="${VERSION:-$(jq -r .version packages/cli/package.json)}"
+          echo "OPENCODE_VERSION=$version" >> "$GITHUB_ENV"
+          assets="$(OPENCODE_VERSION="$version" bun packages/cli/script/desktop-release.ts --list)"
+          if [ -n "$assets" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            printf 'Desktop assets for this release:\n%s\n' "$assets"
+          else
+            echo "::notice::The $OPENCODE_CHANNEL channel has no Desktop release assets, so Desktop was not built."
+          fi
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.plan.outputs.build == 'true' && inputs.cli-artifact != ''
+        with:
+          name: ${{ inputs.cli-artifact }}
+          path: packages/cli/dist
+
+      # A pull request has no release build to bundle, so it compiles this target's CLI as build-cli does.
+      - name: Build the CLI to bundle
+        if: steps.plan.outputs.build == 'true' && inputs.cli-artifact == ''
+        run: bun packages/cli/script/build.ts --skip-install
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUN_COMPILE_RELEASE: bun-v1.4.4
+          OPENCODE_TARGET: ${{ matrix.cli }}
+
+      - name: Build Desktop
+        if: steps.plan.outputs.build == 'true'
+        run: bun run --cwd packages/desktop build
+
+      - name: Package Desktop
+        if: steps.plan.outputs.build == 'true'
+        run: bun run --cwd packages/desktop pack
+        env:
+          OPENCODE_DESKTOP_LINUX_TARGETS: AppImage
+
+      - name: Stage Desktop release assets
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          bun packages/cli/script/desktop-release.ts --outdir="$RUNNER_TEMP/shuvcode-desktop"
+          ls -la "$RUNNER_TEMP/shuvcode-desktop"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.plan.outputs.build == 'true' && github.event_name != 'pull_request'
+        with:
+          name: shuvcode-desktop-${{ matrix.target }}
+          path: ${{ runner.temp }}/shuvcode-desktop/
+          if-no-files-found: error
+          # The AppImage and the gzipped app are already compressed.
+          compression-level: 0

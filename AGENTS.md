@@ -29,9 +29,22 @@ identity facts when merging or refactoring:
   curl installer and no `opencode.ai` update service.
 - Publishing is guarded to `shuv1337/shuvcode` and CLI packages only
   (`packages/cli/script/publish.ts`); OpenCode infra trees (`packages/console`,
-  `packages/data`, `services/*`, enterprise, desktop) stay in the repo but
+  `packages/data`, `services/*`, enterprise) stay in the repo but
   are outside fork CI and publish. Upstream relocated stats to `packages/data`,
   the API worker to `services/legacy`, and V1 web docs to `services/site`.
+- Stable releases also carry Shuvcode Desktop (`packages/desktop`), unsigned:
+  a Linux x64 AppImage and a macOS arm64 app tarball, each with a `.sha256`
+  file. `.github/workflows/desktop.yml` builds them around the release's own
+  CLI; `publish.yml` calls it, and it gates `stage-npm`, so a stable release
+  never reaches npm without them. Other npm channels have no Desktop assets and
+  release without them, and the `desktop` input of `publish.yml` skips Desktop
+  for an emergency release. The same workflow runs on pull requests that touch
+  Desktop, its release scripts or the release workflows, so keep it green.
+  Asset names come from `packages/cli/src/services/desktop-update.ts`
+  (`bun packages/cli/script/desktop-release.ts --list`), which
+  `shuvcode upgrade` also uses to refresh an installed app behind the
+  `desktop_update` flag. Desktop is not published to npm and stays outside the
+  fork's test CI.
 - Host deploys from a jj merge or other detached working copy must set
   `OPENCODE_CHANNEL=integration-v2` before `bun run --cwd packages/cli build`.
   `git branch --show-current` is empty there, and a merge working copy has no

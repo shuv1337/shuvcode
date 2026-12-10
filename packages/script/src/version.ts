@@ -16,6 +16,22 @@ function channelName(value: string) {
   return `branch-${channel}`
 }
 
+/**
+ * The channel a caller named, or undefined when it named none. Scripts, the release workflow's shell steps and npm
+ * all read OPENCODE_CHANNEL, and each would read anything but a literal dist-tag differently: the scripts would trim
+ * " latest " and npm expands `${VAR}` references, so either could publish to latest while Desktop planned a preview.
+ */
+export function explicitChannel(value: string | undefined) {
+  if (!value) return
+  if (value !== value.trim())
+    throw new Error(`The channel must not have leading or trailing whitespace, got ${JSON.stringify(value)}`)
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(value))
+    throw new Error(
+      `The channel must be a literal dist-tag of letters, digits, dots, underscores, slashes and hyphens, got ${JSON.stringify(value)}`,
+    )
+  return value
+}
+
 export async function resolveChannel(input: {
   readonly channel?: string
   readonly bump?: string
@@ -24,7 +40,8 @@ export async function resolveChannel(input: {
   readonly github?: { readonly headRef?: string; readonly refName?: string; readonly refType?: string }
   readonly detachedBranches?: () => Promise<readonly string[]>
 }) {
-  if (input.channel?.trim()) return input.channel.trim()
+  const explicit = explicitChannel(input.channel)
+  if (explicit) return explicit
   if (input.bump) return "latest"
   if (input.version && !input.version.startsWith("0.0.0-")) return "latest"
   const branch = (await input.branch().catch(() => "")).trim()

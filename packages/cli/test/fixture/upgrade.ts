@@ -34,6 +34,20 @@ await Effect.runPromise(
           record({ method, version })
           return process.env.UPGRADE_TEST_INSTALL_ERROR ? Effect.fail(new Error("Permission denied")) : Effect.void
         }),
+      // Unset, this is a build with the desktop_update flag off: the handler asks and gets nothing back.
+      desktop: (version, onDownload) =>
+        Effect.sync((): Updater.DesktopResult | undefined => {
+          const outcome = process.env.UPGRADE_TEST_DESKTOP
+          if (!outcome) return undefined
+          record({ desktop: version })
+          const path = "/home/test/Applications/shuvcode-desktop.AppImage"
+          if (outcome === "current") return { type: "current", path }
+          if (outcome === "skipped")
+            return { type: "skipped", message: "The installed app is newer than this release." }
+          onDownload?.("shuvcode-desktop-test.AppImage")
+          if (outcome === "updated") return { type: "updated", path }
+          return { type: "failed", message: "The download failed its SHA-256 check." }
+        }),
     }),
     Effect.provide(NodeServices.layer),
   ),
