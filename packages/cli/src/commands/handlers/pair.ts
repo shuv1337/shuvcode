@@ -18,7 +18,7 @@ export default Runtime.handler(
       return yield* Effect.fail(
         new Error("Pairing requires the background service; run `shuvcode service unset disabled` first"),
       )
-    if (input.remote && Option.isSome(input.url))
+    if (input.remote && input.url.length > 0)
       return yield* Effect.fail(new Error("--remote cannot be combined with --url"))
     if (input.remote && config.remote === undefined) {
       yield* ServiceConfig.assertRemoteAllowed()
@@ -57,7 +57,7 @@ export default Runtime.handler(
       ].join(EOL) + EOL,
     )
 
-    if (input.remote || Option.isSome(input.url)) return
+    if (input.remote || input.url.length > 0) return
     const url = new URL(endpoint.url)
     if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return
     process.stderr.write(
@@ -124,7 +124,8 @@ const pairingURLs = Effect.fnUntraced(function* (
   input: Runtime.Input<typeof Commands.commands.pair>,
 ) {
   if (input.remote) return [yield* remoteURL(client)]
-  return yield* serverURLs(client, input.url)
+  if (input.url.length > 0) return input.url
+  return yield* serverURLs(client, Option.none())
 })
 
 // The service attaches the tunnel in the background, so wait for its URL to appear in server info.

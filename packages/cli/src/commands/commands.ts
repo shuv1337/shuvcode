@@ -21,7 +21,6 @@ const serverURLFlag = (description: string) =>
       parseServerURL,
       () => "Expected an HTTP(S) server URL without credentials, query parameters, or a fragment",
     ),
-    Flag.optional,
   )
 
 const PermissionParams = {
@@ -543,7 +542,7 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
           description: "Add a machine and print a one-time join string",
           params: {
             name: Argument.String("name").pipe(Argument.withDescription("Name of the machine")),
-            url: serverURLFlag("Use an external HTTP(S) server URL in the join string"),
+            url: serverURLFlag("Use an external HTTP(S) server URL in the join string").pipe(Flag.optional),
             replace: Flag.Boolean("replace").pipe(
               Flag.withDescription("Replace the key of an already-paired machine"),
               Flag.withDefault(false),
@@ -586,7 +585,9 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
       description: "Print one-time links to connect a browser or app",
       connectionFlags: "unsupported",
       params: {
-        url: serverURLFlag("Use an external HTTP(S) server URL in pairing links"),
+        url: serverURLFlag("Use an external HTTP(S) server URL in pairing links (repeat for more URLs)").pipe(
+          Flag.atLeast(0),
+        ),
         remote: Flag.Boolean("remote").pipe(
           Flag.withDescription(
             "Pair through the ShuvTunnel remote address, enabling remote access if needed (exposes the server to the internet)",
