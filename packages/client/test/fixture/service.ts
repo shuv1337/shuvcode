@@ -38,13 +38,22 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
   if (!owner) {
     if (mode === "coordinated") {
       // The real CLI waits for the incumbent to answer before exiting cleanly after a failed bind.
-      while (!(await Bun.file(winnerProbed).exists())) await Bun.sleep(5)
+      const deadline = Date.now() + 10_000
+      while (!(await Bun.file(winnerProbed).exists())) {
+        if (Date.now() > deadline) {
+          process.stderr.write("losing contender: the winner was never probed\n")
+          process.exit(1)
+        }
+        await Bun.sleep(5)
+      }
     }
     process.exit(mode === "coordinated-failed-loser" ? 1 : 0)
   }
   if (mode === "coordinated" || mode === "coordinated-failed-loser") {
     while ((await Bun.file(registration + ".starts").text()).trim().split("\n").length < 2) await Bun.sleep(10)
     if (mode === "coordinated-failed-loser") await Bun.sleep(Number(delay ?? 1_500))
+    // A slow winner stays unregistered across several spawn delays, so only the contender cap prevents a third start.
+    if (mode === "coordinated" && delay !== undefined) await Bun.sleep(Number(delay))
   } else await Bun.sleep(Number(delay))
   if (mode === "delayed-failed") process.exit(1)
 }

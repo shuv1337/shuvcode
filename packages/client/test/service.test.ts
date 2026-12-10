@@ -304,7 +304,7 @@ test("waits for a slow winner while bounding lock probes", async () => {
       {
         file: registration,
         version: "test",
-        command: fixture.command("coordinated"),
+        command: fixture.command("coordinated", "300"),
       },
       { spawnDelay: 50 },
     ),
