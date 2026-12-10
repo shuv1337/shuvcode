@@ -8,10 +8,11 @@ type ServerConfig = NonNullable<
 
 const consoleUrl = "https://opencode.ai/console"
 
-const token = (claims: { u: string; w?: string; d?: number }) =>
-  `Bearer ocgw_${Buffer.from(JSON.stringify(claims)).toString("base64url")}.signature`
+// Config reads carry only the token's workspace claim, and its signature redacted; the server masks a token without one.
+const token = (workspace: string) =>
+  `Bearer ocgw_${Buffer.from(JSON.stringify({ w: workspace })).toString("base64url")}.[redacted]`
 
-const gateway = (slug: string, authorization = token({ u: "user_1", w: "org_1", d: 1 })): ServerConfig => ({
+const gateway = (slug: string, authorization = token("org_1")): ServerConfig => ({
   type: "remote",
   url: `${consoleUrl}/api/integration-gateway/${slug}/mcp`,
   oauth: false,
@@ -57,13 +58,13 @@ test("console MCPs recognize only managed gateway entries and sort by name", () 
 test("the workspace comes from the gateway token's claims, and a token it can't read names none", () => {
   const workspace = (config: ServerConfig) => consoleMcps([document({ slack: config })])[0].workspace
 
-  expect(workspace(gateway("slack", token({ u: "user_1", w: "wrk_2", d: 1 })))).toBe("wrk_2")
+  expect(workspace(gateway("slack", token("wrk_2")))).toBe("wrk_2")
   expect(workspace({ type: "remote", url: `${consoleUrl}/api/integration-gateway/slack/mcp`, oauth: false })).toBe(
     undefined,
   )
   expect(workspace(gateway("slack", "Bearer oc_sk_key"))).toBeUndefined()
   expect(workspace(gateway("slack", "Bearer ocgw_!!!.signature"))).toBeUndefined()
-  expect(workspace(gateway("slack", token({ u: "user_1" })))).toBeUndefined()
+  expect(workspace(gateway("slack", "[redacted]"))).toBeUndefined()
 })
 
 test("a same-named server in the effective config marks Console's as overridden", () => {
@@ -78,7 +79,7 @@ test("a same-named server in the effective config marks Console's as overridden"
 })
 
 test("MCP links open the workspace's pages, or Console's home without a workspace", () => {
-  const [github] = consoleMcps([document({ github: gateway("github", token({ u: "user_1", w: "org 1", d: 1 })) })])
+  const [github] = consoleMcps([document({ github: gateway("github", token("org 1")) })])
 
   expect(consoleMcpLinks(github)).toEqual({
     manage: `${consoleUrl}/org%201/extensions/mcp/github`,

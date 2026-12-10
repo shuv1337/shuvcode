@@ -127,7 +127,10 @@ it.live("sets and clears the global mcp_apps flag without replacing unrelated JS
 
     expect((yield* patch(true)).status).toBe(204)
     expect(yield* Effect.promise(() => fs.readFile(config, "utf8"))).toContain("// keep this comment")
-    expect((yield* readConfigDoc(server, config))?.info.experimental).toMatchObject({ subagent_depth: 2, mcp_apps: true })
+    expect((yield* readConfigDoc(server, config))?.info.experimental).toMatchObject({
+      subagent_depth: 2,
+      mcp_apps: true,
+    })
 
     expect((yield* patch(false)).status).toBe(204)
     expect((yield* readConfigDoc(server, config))?.info.experimental?.mcp_apps).toBe(false)
@@ -268,6 +271,189 @@ it.live("overrides legacy small_model with an empty native title entry when clea
 
     const after = yield* readConfigDoc(server, config)
     expect(after?.info.agents?.title?.model).toBeUndefined()
+  }),
+)
+
+it.live("redacts secrets from config reads and keeps them through an update", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-redact-")))
+    const global = path.join(tmp.path, "global")
+    const config = path.join(global, "opencode.jsonc")
+    const claims = Buffer.from(JSON.stringify({ u: "user_1", w: "wrk_1" })).toString("base64url")
+    const secrets = ["gateway-signature", "mcp-env-token", "oauth-client-secret", "provider-api-key", "model-header"]
+    yield* Effect.promise(() => fs.mkdir(global, { recursive: true }))
+    yield* Effect.promise(() =>
+      fs.writeFile(
+        config,
+        JSON.stringify(
+          {
+            shell: "bash",
+            mcp: {
+              servers: {
+                console: {
+                  type: "remote",
+                  url: "https://opencode.ai/console/api/integration-gateway/slack/mcp",
+                  oauth: false,
+                  disabled: true,
+                  headers: { authorization: `Bearer ocgw_${claims}.gateway-signature` },
+                },
+                oauth: {
+                  type: "remote",
+                  url: "https://mcp.example.com/mcp",
+                  disabled: true,
+                  oauth: { client_id: "public-client", client_secret: "oauth-client-secret" },
+                },
+                local: { type: "local", command: ["mcp"], disabled: true, environment: { TOKEN: "mcp-env-token" } },
+              },
+            },
+            providers: {
+              custom: {
+                settings: { apiKey: "provider-api-key", baseURL: "https://api.example.com/v1" },
+                models: { chat: { headers: { Authorization: "model-header" } } },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      ),
+    )
+    const server = yield* startServer(global)
+    const read = Effect.promise(() =>
+      fetch(new URL("/api/config", server.base), { headers: server.headers }).then((response) => response.text()),
+    )
+
+    const before = yield* read
+    secrets.forEach((secret) => expect(before).not.toContain(secret))
+    const document = Schema.decodeUnknownSync(Schema.Array(Config.Entry))(JSON.parse(before)).find(
+      (entry): entry is Config.Document => entry.type === "document" && entry.path === config,
+    )
+    if (!document) throw new Error("Expected the global config document")
+    expect(document.info.mcp?.servers?.["console"]).toMatchObject({
+      url: "https://opencode.ai/console/api/integration-gateway/slack/mcp",
+      headers: {
+        authorization: `Bearer ocgw_${Buffer.from(JSON.stringify({ w: "wrk_1" })).toString("base64url")}.[redacted]`,
+      },
+    })
+    expect(document.info.mcp?.servers?.["oauth"]).toMatchObject({
+      oauth: { client_id: "public-client", client_secret: "[redacted]" },
+    })
+    expect(document.info.providers?.["custom"]?.settings).toMatchObject({
+      apiKey: "[redacted]",
+      baseURL: "https://api.example.com/v1",
+    })
+
+    // A client that edits what it read and sends the whole document back still changes only the patched field.
+    const update = yield* Effect.promise(() =>
+      fetch(new URL("/api/experimental/config", server.base), {
+        method: "PATCH",
+        headers: { ...server.headers, "content-type": "application/json" },
+        body: JSON.stringify({ ...Schema.encodeSync(Config.Document)(document).info, shell: "/bin/zsh" }),
+      }),
+    )
+    expect(update.status).toBe(204)
+
+    const text = yield* Effect.promise(() => fs.readFile(config, "utf8"))
+    expect(text).toContain('"shell": "/bin/zsh"')
+    expect(text).not.toContain("[redacted]")
+    secrets.forEach((secret) => expect(text).toContain(secret))
+    const after = yield* read
+    expect(after).toContain('"shell":"/bin/zsh"')
+    secrets.forEach((secret) => expect(after).not.toContain(secret))
+  }),
+)
+
+it.live("redacts credentials from agent, reference and plugin reads", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-routes-redact-")))
+    const global = path.join(tmp.path, "global")
+    yield* Effect.promise(() => fs.mkdir(global, { recursive: true }))
+    yield* Effect.promise(() =>
+      fs.writeFile(
+        path.join(global, "opencode.json"),
+        JSON.stringify({
+          agents: {
+            reviewer: {
+              description: "Reviews changes",
+              request: { headers: { Authorization: "agent-header-secret" }, body: { token: "agent-body-secret" } },
+            },
+          },
+          references: { repo: { repository: "https://user:reference-secret@example.com/acme/repo.git" } },
+          // Port 9 refuses the connection, so the plugin fails without network access.
+          plugins: ["git+https://user:plugin-secret@127.0.0.1:9/acme/missing-plugin.git"],
+        }),
+      ),
+    )
+    const server = yield* startServer(global)
+    // Config agents, references and plugins activate after the server answers, so read until each one is listed.
+    const read = (route: string, ready: (text: string) => boolean) =>
+      Effect.promise(async () => {
+        const url = new URL(route, server.base)
+        url.searchParams.set("location[directory]", global)
+        const deadline = Date.now() + 15_000
+        while (true) {
+          const text = await fetch(url, { headers: server.headers }).then((response) => response.text())
+          if (ready(text) || Date.now() > deadline) return text
+          await Bun.sleep(50)
+        }
+      })
+
+    const agents = yield* read("/api/agent", (text) => text.includes('"reviewer"'))
+    expect(agents).toContain('"reviewer"')
+    expect(agents).toContain('"Authorization":"[redacted]"')
+    expect(agents).not.toContain("agent-header-secret")
+    expect(agents).not.toContain("agent-body-secret")
+    const agent = yield* read("/api/agent/reviewer", () => true)
+    expect(agent).toContain('"Authorization":"[redacted]"')
+    expect(agent).not.toContain("agent-header-secret")
+    expect(agent).not.toContain("agent-body-secret")
+
+    const references = yield* read("/api/reference", (text) => text.includes("acme/repo"))
+    expect(references).toContain("https://%5Bredacted%5D:%5Bredacted%5D@example.com/acme/repo.git")
+    expect(references).not.toContain("reference-secret")
+
+    const plugins = yield* read("/api/plugin", (text) => text.includes("missing-plugin"))
+    const target = "git+https://%5Bredacted%5D:%5Bredacted%5D@127.0.0.1:9/acme/missing-plugin.git"
+    expect(plugins).toContain(target)
+    expect(plugins).not.toContain("plugin-secret")
+
+    // Clients send back the redacted target they listed; the server resolves it to the real one.
+    const post = (route: string, body: unknown) =>
+      Effect.promise(async () => {
+        const url = new URL(route, server.base)
+        url.searchParams.set("location[directory]", global)
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+        return { status: response.status, text: await response.text() }
+      })
+    const checkAll = yield* post("/api/plugin/check", {})
+    expect(checkAll.status).toBe(200)
+    expect(checkAll.text).toContain(target)
+    expect(checkAll.text).not.toContain("plugin-secret")
+    const checkOne = yield* post("/api/plugin/check", { target })
+    expect(checkOne.status).toBe(200)
+    expect(checkOne.text).toContain(target)
+    expect(checkOne.text).toContain('"opencode.agent"')
+    expect(checkOne.text).not.toContain("plugin-secret")
+    const update = yield* post("/api/plugin/update", { targets: [target] })
+    // The update reaches git with the real target, which port 9 refuses; the failure names only the redacted target.
+    expect(update.status).toBe(503)
+    expect(update.text).toContain(`Failed to install ${target}`)
+    expect(update.text).not.toContain("plugin-secret")
+    // A stale target with credentials fails without being echoed back.
+    const stale = "git+https://user:stale-secret@127.0.0.1:9/acme/other.git"
+    for (const [route, body] of [
+      ["/api/plugin/update", { targets: [stale] }],
+      ["/api/plugin/check", { target: stale }],
+    ] as const) {
+      const unknown = yield* post(route, body)
+      expect(unknown.status).toBe(400)
+      expect(unknown.text).toContain("not in the current server inventory")
+      expect(unknown.text).not.toContain("stale-secret")
+    }
   }),
 )
 
