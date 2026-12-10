@@ -30,11 +30,15 @@ File names inside them are upstream formats and stay as upstream:
 - `~/.local/share/shuvcode/tool-output/` — full output of truncated tool
   results. A separate hourly sweep deletes each file 7 days after it was
   written.
-- `$TMPDIR/shuvcode` (normally `/tmp/shuvcode`) — scratch space the server
-  creates at startup and offers agents as pre-approved. Shuvcode never empties
-  it, but the OS may: `/tmp` is usually a tmpfs cleared at reboot, and
-  `systemd-tmpfiles` ages out old files. Keep logs and evidence that must
-  outlive a session somewhere durable instead.
+- `$TMPDIR/shuvcode` (normally `/tmp/shuvcode`) — the server's shared temporary
+  root for uploads, generated media, and other temporary files.
+- `$TMPDIR/shuvcode/sessions/` — private, pre-approved scratch directories
+  created on demand for local sessions. An hourly sweep removes a directory
+  after 24 hours without changes anywhere in it, keeping sessions with active
+  execution or background jobs. Deleting a session also removes its scratch
+  directory. The sweep only covers session scratch; the OS may clear other
+  temporary files on reboot or on its own schedule. Keep files that must
+  outlive a session somewhere durable.
 
 Preview channels use `service-<channel>.json` and `opencode-<channel>.db`.
 `shuvcode debug paths` prints the resolved set. Nothing reads

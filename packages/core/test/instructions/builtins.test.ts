@@ -1,13 +1,16 @@
 import { describe, expect } from "bun:test"
 import os from "os"
+import path from "path"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Location } from "@opencode/core/location"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { AbsolutePath } from "@opencode/core/schema"
 import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
+import { SessionID } from "@opencode/schema/session-id"
 import { location } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 import { readInitial, readUpdate } from "../lib/instructions"
@@ -27,7 +30,7 @@ const locationLayer = Layer.succeed(
   ),
 )
 const it = testEffect(
-  AppNodeBuilder.build(InstructionBuiltIns.node, [
+  AppNodeBuilder.build(LayerNode.group([InstructionBuiltIns.node, FSUtil.node]), [
     Location.node.replace(locationLayer),
     Global.node.replace(Global.layerWith({ config: temporary, tmp: temporary })),
   ]),
@@ -50,10 +53,35 @@ describe("InstructionBuiltIns", () => {
           `  Workspace root folder: ${projectDirectory}`,
           "  Is directory a git repo: yes",
           `  Platform: ${process.platform}`,
-          `  Prefer ${temporary} over generic system temporary directories such as /tmp; it is pre-created and approved for external access.`,
           "</env>",
         ].join("\n"),
       )
+    }),
+  )
+
+  it.live("prepares a separate scratch directory for each local session", () =>
+    Effect.gen(function* () {
+      const context = yield* InstructionBuiltIns.Service
+      const fs = yield* FSUtil.Service
+      const sessionID = SessionID.create()
+      const load = (id: SessionID) =>
+        context.load({ sessionID: id }).pipe(
+          Effect.flatMap(readInitial),
+          Effect.map(({ text }) => text.match(/  Use (.+) as this session's scratch directory instead of \/tmp;/)?.[1]),
+          Effect.flatMap(Effect.fromNullishOr),
+        )
+      const first = yield* load(sessionID)
+      const second = yield* load(SessionID.create())
+      expect(first).not.toBe(second)
+      expect(yield* load(sessionID)).toBe(first)
+      for (const directory of [first, second]) {
+        expect(path.dirname(directory)).toBe(path.join(temporary, "sessions"))
+        expect(yield* fs.isDir(directory)).toBe(true)
+        if (process.platform !== "win32") {
+          expect((yield* fs.stat(directory)).mode & 0o777).toBe(0o700)
+          expect((yield* fs.stat(path.dirname(directory))).mode & 0o777).toBe(0o700)
+        }
+      }
     }),
   )
 

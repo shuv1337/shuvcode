@@ -10,7 +10,7 @@ import { SkillNotFoundError } from "./error.js"
 export const get = Effect.fn("SessionSkill.get")(function* (input: { session: Session.Info; skill: Skill.ID }) {
   const instances = yield* Instance.Service
   const skills = yield* Plugin.awaitActivation.pipe(Effect.andThen(Skill.Service), instances.provide(input.session))
-  const skill = yield* skills.get(input.skill)
+  const skill = yield* skills.snapshot(input.skill)
   if (!skill) return yield* new SkillNotFoundError({ skill: input.skill })
-  return { ...skill, content: yield* skills.instructions(skill.id) }
+  return { ...skill.info, content: yield* skill.instructions }
 })

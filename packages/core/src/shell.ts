@@ -15,7 +15,6 @@ import {
   Option,
   type PlatformError,
   Schema,
-  Schedule,
   type Scope,
   Stream,
 } from "effect"
@@ -220,7 +219,7 @@ export const cleanup = Effect.fn("Shell.cleanup")(function* () {
     files.flat().filter((file) => processes.get(file)?.lifecycle.status !== "running"),
     RETENTION,
   )
-  const cutoff = Date.now() - Duration.toMillis(RETENTION)
+  const cutoff = yield* FileRetention.cutoff(RETENTION)
   yield* Effect.forEach(
     processes.values(),
     (process) =>
@@ -242,7 +241,7 @@ const cleanupNode = makeGlobalNode({
       // idle periodic timer open.
       const host = yield* EnvironmentHost.Service
       if (!host.available) return
-      yield* cleanup().pipe(Effect.repeat(Schedule.spaced(Duration.hours(1))), Effect.forkScoped)
+      yield* FileRetention.hourly(cleanup())
     }),
   ),
   deps: [EnvironmentHost.node, FSUtil.node, Global.node, PersistentPty.node],
