@@ -49,8 +49,26 @@ default. `bun dev --download-server <version>` instead downloads that CLI versio
 
 ## Desktop updates
 
-Shuvcode desktop builds have separate production, beta and dev identities. Desktop auto-updates are disabled
-until Shuvcode has a desktop release channel.
+Shuvcode desktop builds have separate production, beta and dev identities. The app does not update itself.
+
+Each Shuvcode release on GitHub carries unsigned production builds, made by `.github/workflows/publish.yml` around
+that release's CLI, each with a `.sha256` file beside it:
+
+| Asset                                                | Platform                    |
+| ---------------------------------------------------- | --------------------------- |
+| `shuvcode-desktop-<version>-linux-x64.AppImage`      | Linux x64                   |
+| `shuvcode-desktop-<version>-darwin-arm64.app.tar.gz` | macOS arm64, `Shuvcode.app` |
+
+`shuvcode upgrade` refreshes an installed app from them after it upgrades the CLI, behind the `desktop_update` flag
+(`OPENCODE_FLAGS=desktop_update`, or `experimental.desktop_update: true` in the global config). It finds the AppImage
+that `~/.local/bin/shuvcode-desktop` links to, or the only `shuvcode-desktop*.AppImage` in `~/Applications`, and
+`Shuvcode.app` in `/Applications` or `~/Applications`. The download is checked against its SHA-256 and then replaces
+the app at the same path, so launchers and desktop entries keep working; restart the app to use it. Anything else
+(another platform, several copies, a release without Desktop assets) is reported and skipped, and a Desktop problem
+never fails the CLI upgrade. `--skip-desktop` leaves the app alone.
+
+The macOS build is ad hoc signed, not notarized. A copy downloaded in a browser is quarantined and Gatekeeper refuses
+it until `xattr -dr com.apple.quarantine Shuvcode.app`; the copy `shuvcode upgrade` installs is not quarantined.
 
 ## Startup benchmark
 
