@@ -52,6 +52,9 @@ describe("publishDispatch", () => {
 
   test("defaults to latest only when no channel is given", () => {
     expect(() => publishDispatch({ version: "2.5.0-shuv.1", channel: "" })).toThrow("must not be empty")
+    for (const channel of ["1", "2.x", "2.5.0"])
+      expect(() => publishDispatch({ version: "2.5.0-shuv.1", channel })).toThrow("not a version range")
+    expect(publishDispatch({ version: "2.5.0-shuv.1", channel: "beta" }).channel).toBe("beta")
     expect(() => publishDispatch({ version: "2.5.0-shuv.1", channel: " latest" })).toThrow(
       "must not have leading or trailing whitespace",
     )

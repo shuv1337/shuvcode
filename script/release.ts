@@ -65,7 +65,7 @@ if (values.print) process.exit(0)
 
 const head = (await $`gh api repos/${REPOSITORY}/commits/${REF} --jq .sha`.text()).trim()
 const answer = prompt(
-  `Release ${version} on channel ${dispatch.channel} from ${REPOSITORY}@${REF} (${head})${values["skip-desktop"] ? " without Desktop" : ""}? [y/N]`,
+  `Release ${version} on channel ${dispatch.channel} from ${REPOSITORY}@${REF} (${head}), ${values["skip-desktop"] ? "without" : "with"} Desktop? [y/N]`,
 )
 if (answer?.trim().toLowerCase() !== "y" && answer?.trim().toLowerCase() !== "yes") {
   console.log("Release cancelled")

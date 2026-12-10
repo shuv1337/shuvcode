@@ -19,6 +19,11 @@ export function publishDispatch(input: {
 }) {
   const channel = input.channel === undefined ? "latest" : explicitChannel(input.channel)
   if (channel === undefined) throw new Error("The channel must not be empty; leave it out to release on latest")
+  // npm refuses a dist-tag that is also a valid SemVer range, such as `1` or `2.x`.
+  if (semver.validRange(channel) !== null)
+    throw new Error(
+      `The channel must be a dist-tag name such as beta, not a version range, got ${JSON.stringify(channel)}`,
+    )
   if (semver.valid(input.version) !== input.version || !forkVersion(input.version, channel))
     throw new Error(
       channel === "latest"
