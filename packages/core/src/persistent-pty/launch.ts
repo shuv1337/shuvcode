@@ -95,9 +95,11 @@ export function plist(input: {
 
 /**
  * How a job's process ended, from `launchctl print`: an exit code, or the signal that killed it, which launchd reports
- * instead of an exit code. A process still running reports "(never exited)" and neither.
+ * instead of an exit code. A process still running reports "(never exited)" and neither, or an earlier run's status,
+ * so an explicit running state wins.
  */
 export function exitStatus(print: string) {
+  if (/^\s*state = running\s*$/m.test(print)) return undefined
   const code = /last exit code = (.+)/.exec(print)?.[1]?.trim()
   if (code !== undefined && code !== "(never exited)") return code
   return /last terminating signal = (.+)/.exec(print)?.[1]?.trim()

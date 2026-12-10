@@ -64,6 +64,7 @@ test("plist runs the daemon once with escaped arguments and only the variables i
 
 test("exitStatus tells a running job from one whose process ended", () => {
   expect(exitStatus("\tstate = running\n\tlast exit code = (never exited)\n")).toBeUndefined()
+  expect(exitStatus("\tstate = running\n\tlast exit code = 1\n")).toBeUndefined()
   expect(exitStatus("\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n")).toBe("78: EX_CONFIG")
   // Recorded from macOS 27.3 after SIGKILL: launchd reports the signal and no exit code.
   expect(exitStatus("\tstate = not running\n\tlast terminating signal = Killed: 9\n")).toBe("Killed: 9")
