@@ -14,7 +14,7 @@ import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { hasMachineFileTicketURL, isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
 import { Global } from "@opencode/util/global"
-import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Schema, Scope } from "effect"
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
@@ -194,7 +194,11 @@ function bind(hostname: string, port: number) {
     const serverScope = yield* Scope.fork(parentScope)
     const server = createServer()
     return yield* Effect.gen(function* () {
-      const http = yield* NodeHttpServer.make(() => server, { port, host: hostname })
+      const http = yield* NodeHttpServer.make(() => server, { port, host: hostname }).pipe(
+        Effect.mapError((error) =>
+          errorCode(error) === "EADDRNOTAVAIL" ? new AddressNotAvailableError({ hostname, port, cause: error }) : error,
+        ),
+      )
       yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()))
       return { http, server, scope: serverScope }
     }).pipe(
@@ -204,10 +208,29 @@ function bind(hostname: string, port: number) {
   })
 }
 
+/** No interface that is up has the configured hostname, such as a Tailscale IP while Tailscale is stopped. */
+export class AddressNotAvailableError extends Schema.TaggedError<AddressNotAvailableError>()(
+  "ServerProcess.AddressNotAvailableError",
+  { hostname: Schema.String, port: Schema.Number, cause: Schema.Defect() },
+) {
+  override get message() {
+    return (
+      `Cannot listen on ${this.hostname} port ${this.port}: no network interface on this machine has the address ` +
+      `${this.hostname} (EADDRNOTAVAIL). Start the interface that provides it, such as Tailscale or a VPN, or ` +
+      "configure another hostname."
+    )
+  }
+}
+
 function addressInUse(error: unknown) {
-  if (typeof error !== "object" || error === null || !("cause" in error)) return false
+  return errorCode(error) === "EADDRINUSE"
+}
+
+function errorCode(error: unknown) {
+  if (typeof error !== "object" || error === null || !("cause" in error)) return
   const cause = error.cause
-  return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EADDRINUSE"
+  if (typeof cause !== "object" || cause === null || !("code" in cause)) return
+  return cause.code
 }
 
 function dispatch(
@@ -234,9 +257,7 @@ function dispatch(
     const ticket =
       url !== undefined &&
       ((request.method === "GET" &&
-        (hasPtyConnectTicketURL(url) ||
-          hasPersistentPtyConnectTicketURL(url) ||
-          hasMcpClientTicketURL(url))) ||
+        (hasPtyConnectTicketURL(url) || hasPersistentPtyConnectTicketURL(url) || hasMcpClientTicketURL(url))) ||
         ((request.method === "GET" || request.method === "HEAD") && hasMachineFileTicketURL(url)))
     if (
       !(url !== undefined && isPairingConnectURL(url)) &&
