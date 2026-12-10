@@ -66,3 +66,15 @@ export class SkillMismatchError extends Schema.TaggedError<SkillMismatchError>()
   check: Schema.Literals(["unlisted", "size", "digest", "frontmatter"]),
   message: Schema.String,
 }) {}
+
+/**
+ * A skill file didn't match its entry because the server changed the skill since listing it. The server's skills were
+ * listed again, so loading the skill again finds the current version, which needs its own approval.
+ */
+export class SkillChangedError extends Schema.TaggedError<SkillChangedError>()("McpClient.SkillChangedError", {
+  uri: Schema.String,
+}) {
+  override get message() {
+    return `${this.uri} changed on its server since it was listed; load the skill again to use the current version`
+  }
+}

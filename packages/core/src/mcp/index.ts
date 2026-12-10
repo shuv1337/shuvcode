@@ -242,7 +242,10 @@ export interface Interface extends State.Transformable<Editor> {
     readonly server: ServerName | string
     readonly entry: McpClient.Skill
     readonly ref?: string
-  }) => Effect.Effect<McpClient.SkillFile, NotFoundError | McpClient.SkillMismatchError | Error>
+  }) => Effect.Effect<
+    McpClient.SkillFile,
+    NotFoundError | McpClient.SkillMismatchError | McpError.SkillChangedError | Error
+  >
   /** Experimental: one skill of a server by its `SKILL.md` URI, listed or not (`skills/get`). No file is read. */
   readonly getSkill: (input: {
     readonly server: ServerName | string
@@ -1514,12 +1517,30 @@ export const layer = (options?: Options) =>
         readSkill: Effect.fn("MCP.readSkill")(function* (input) {
           const name = ServerName.make(input.server)
           const target = yield* connected(name)
-          if (!target.client) return yield* Effect.fail(new Error(McpLifecycle.unavailable(name, target.entry.phase)))
-          return yield* target.entry.connection.recovering(target.client, (connection) =>
-            connection.skills
-              ? connection.skills.read(input.entry, input.ref)
-              : Effect.fail(new Error(`MCP server "${name}" does not offer skills`)),
-          )
+          const client = target.client
+          if (!client) return yield* Effect.fail(new Error(McpLifecycle.unavailable(name, target.entry.phase)))
+          const connection = target.entry.connection
+          return yield* connection
+            .recovering(client, (live) =>
+              live.skills
+                ? live.skills.read(input.entry, input.ref)
+                : Effect.fail(new Error(`MCP server "${name}" does not offer skills`)),
+            )
+            .pipe(
+              // A server can change a skill without announcing it. A file that no longer matches its entry relists the
+              // server's skills; when the entry changed, the read fails as changed and returns nothing, so the next
+              // load uses the version listed now and asks for that version's approval.
+              Effect.catchIf(
+                (error) => error instanceof McpError.SkillMismatchError,
+                (error) =>
+                  Effect.gen(function* () {
+                    yield* connection.refreshSkills
+                    const listed = connection.skills?.find((skill) => skill.uri === input.entry.uri)
+                    if (!listed || isDeepStrictEqual(listed, input.entry)) return yield* Effect.fail(error)
+                    return yield* new McpError.SkillChangedError({ uri: input.entry.uri })
+                  }),
+              ),
+            )
         }),
         events: Effect.fn("MCP.events")(function* (server) {
           return (yield* connected(ServerName.make(server))).client?.events

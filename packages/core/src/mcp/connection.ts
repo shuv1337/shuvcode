@@ -128,6 +128,8 @@ export interface Connection {
     run: (client: McpClient.Connection) => Effect.Effect<A, E>,
   ) => Effect.Effect<A, E>
   readonly catalog: (client: McpClient.Connection) => Effect.Effect<Catalog, Error>
+  /** Lists the live connection's skills again and reports the change. A failed list keeps the last one. */
+  readonly refreshSkills: Effect.Effect<void>
 }
 
 interface Connected {
@@ -160,6 +162,7 @@ export const invalid = (events: Events, error: McpError.InvalidConfigError): Con
   stop: Effect.void,
   recovering: (client, run) => run(client),
   catalog: readCatalog,
+  refreshSkills: Effect.void,
 })
 
 export function make(input: Input): Connection {
@@ -380,5 +383,14 @@ export function make(input: Input): Connection {
     stop,
     recovering,
     catalog: (client) => recovering(client, readCatalog),
+    // Built on use: a pool's lock reads its slot, which doesn't exist yet while the slot makes this connection.
+    refreshSkills: Effect.suspend(() =>
+      input.lock(
+        Effect.suspend(() => {
+          const live = current()
+          return live ? refreshSkills(live.client) : Effect.void
+        }),
+      ),
+    ),
   }
 }

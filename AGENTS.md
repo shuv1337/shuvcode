@@ -6,6 +6,7 @@
 - Default new branches and worktrees to `integration-v2`, or `origin/integration-v2` when the local `integration-v2` ref is unavailable, and default pull requests to target `integration-v2` on `origin`, not `upstream`. Use another base or target branch when the requester explicitly instructs it.
 - Local `main` ref may not exist; use `integration-v2` or `origin/integration-v2` for diffs. Use `upstream/dev` to compare with or sync from upstream. If upstream moves V2 work again, confirm the current default with `git ls-remote --symref upstream HEAD` before syncing.
 - Before syncing `upstream/dev` into `integration-v2`, run `git fetch upstream dev` and refresh fork refs with `git fetch --prune origin`. Choose `base=integration-v2` when `git show-ref --verify --quiet refs/heads/integration-v2` succeeds, otherwise `base=origin/integration-v2`; verify the chosen base matches the refreshed default before continuing. Inventory local branches with `git branch --no-merged "$base"` and fork remote-tracking branches with `git for-each-ref --no-merged="$base" --format='%(refname:short)' refs/remotes/origin/`. Exclude `upstream/*` from this fork inventory.
+- Never fetch upstream tags in bulk (`git fetch --tags upstream`, `git fetch --multiple origin upstream --tags`): the fork and upstream share historical tag names that point at different commits, so the fetch fails with `would clobber existing tag`, and forcing it overwrites fork tags. Fetch the one upstream release tag a sync needs into a remote namespace, for example `git fetch --no-tags upstream "+refs/tags/v2.5.0:refs/remotes/upstream/tags/v2.5.0"`, and refer to it as `upstream/tags/v2.5.0`.
 - Review each unmerged fork branch's unique changes and PR status, distinguishing intentionally open work from fixes missing from the default. Record an explicit disposition for each: already landed by an equivalent change (with its reference), intentionally open and preserved across the sync (with its PR or work reference), a missing fix to reconcile before syncing, or obsolete work with a recorded decision. Do not automatically merge or delete every unmerged branch; landing or discarding work still requires authorization.
 - Title sync PRs `chore(sync): ...` and release-prep PRs `chore(release): ...`, or add the `upstream-sync` label. Either one makes `test.yml` run its `unit` and `e2e` jobs on the PR, the same suite that gates `publish.yml`. Both must pass before merge; a failure that also fails on `integration-v2` needs a recorded disposition, not a silent merge. Other PRs get only `typecheck.yml`; add the `full-tests` label to run the full suite on risky ones, such as CI, build, or cross-package runtime changes. Any PR event restarts a gated PR's suite, including description edits and new labels; batch those edits while the suite runs.
 - When a pull request changes more than 300 files, fetch it (`git fetch origin pull/<number>/head`) and review the complete change with `git diff <base>...FETCH_HEAD`. GitHub's diff endpoint returns HTTP 406 past that cap, so `gh pr diff` and Plannotator `--no-local` omit file hunks. Inspect how a merge commit resolved conflicts with `git show --remerge-diff <merge-commit>` (`git log` accepts the same option).
@@ -32,6 +33,12 @@ identity facts when merging or refactoring:
   `packages/data`, `services/*`, enterprise) stay in the repo but
   are outside fork CI and publish. Upstream relocated stats to `packages/data`,
   the API worker to `services/legacy`, and V1 web docs to `services/site`.
+- Releases are dispatched with `./script/release.ts <version>`, which runs
+  `publish.yml` on `shuv1337/shuvcode` from `integration-v2` with its
+  `version`, `channel` and `desktop` inputs; `--print` shows the
+  `gh workflow run` command without dispatching. Keep this fork version of the
+  script when merging `upstream/dev`; upstream's version dispatches upstream's
+  release workflow from `dev`.
 - Stable releases also carry Shuvcode Desktop (`packages/desktop`), unsigned:
   a Linux x64 AppImage and a macOS arm64 app tarball, each with a `.sha256`
   file. `.github/workflows/desktop.yml` builds them around the release's own
@@ -72,6 +79,7 @@ identity facts when merging or refactoring:
 - Pass a directory after the script when needed, for example `bun run dev:live /path/to/project`.
 - The script discovers the server with `shuvcode service status`, injects its private local credential from `shuvcode service get password`, and uses the `dev` TUI storage channel so tabs and other client-local state match the installed client.
 - Prefer `dev:live` over plain `bun run dev` for this workflow. An implicit managed-service connection may replace the live server when the worktree client version differs; explicit `--server` warns and continues without replacing it.
+- For an isolated server instead (`shuvcode serve` or `bun run dev serve` with a temporary `HOME` and `XDG_*`), also unset `OPENCODE_CONFIG_DIR`, for example `env -u OPENCODE_CONFIG_DIR HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ... shuvcode serve`. Agent shells export it as `~/.config/shuvcode`, and it takes precedence over `HOME` and `XDG_CONFIG_HOME`, so without it the isolated server loads the real user config.
 
 ## Live Desktop Diagnostics
 

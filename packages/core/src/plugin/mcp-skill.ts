@@ -53,6 +53,28 @@ export const Plugin = define({
       })
     const cache = new Map<string, McpClient.SkillFile>()
 
+    // Takes a server's current skill list, reloading the skills when it changed.
+    const relist = (server: string) =>
+      mcp.skills().pipe(
+        Effect.flatMap(accept),
+        Effect.flatMap((listed) => {
+          const next = listed.filter((skill) => skill.server === server)
+          // A version covers a skill's URI and every file's digest, so equal versions mean the same list. A server
+          // listing none may still have confirmed skills, which a change must clear.
+          if (
+            next.length > 0 &&
+            isDeepStrictEqual(
+              next.map((skill) => skill.version),
+              state.listed.flatMap((skill) => (skill.server === server ? [skill.version] : [])),
+            )
+          )
+            return Effect.void
+          state.confirmed = state.confirmed.filter((skill) => skill.server !== server)
+          state.listed = [...state.listed.filter((skill) => skill.server !== server), ...next]
+          return skills.reload()
+        }),
+      )
+
     const read = (skill: Served, id: Skill.ID, digest: string, file?: Skill.FilePath) =>
       Effect.suspend(() => {
         const key = cacheKey(skill, digest, file)
@@ -67,35 +89,18 @@ export const Plugin = define({
                 reason:
                   error instanceof McpError.SkillMismatchError
                     ? { _tag: "Mismatch", file: file ?? Skill.manifest, check: error.check, detail: error.message }
-                    : { _tag: "Unavailable", file: file ?? Skill.manifest, detail: error.message },
+                    : error instanceof McpError.SkillChangedError
+                      ? { _tag: "Changed", file: file ?? Skill.manifest, detail: error.message }
+                      : { _tag: "Unavailable", file: file ?? Skill.manifest, detail: error.message },
               }),
           ),
+          // Registers the version listed now before failing, so loading the skill again finds it.
+          Effect.tapError((error) => (error.reason._tag === "Changed" ? relist(skill.server) : Effect.void)),
         )
       })
 
     yield* bus.subscribe(Mcp.SkillsChanged).pipe(
-      Stream.runForEach((event) =>
-        mcp.skills().pipe(
-          Effect.flatMap(accept),
-          Effect.flatMap((listed) => {
-            const server = event.data.server
-            const next = listed.filter((skill) => skill.server === server)
-            // A version covers a skill's URI and every file's digest, so equal versions mean the same list. A server
-            // listing none may still have confirmed skills, which a change must clear.
-            if (
-              next.length > 0 &&
-              isDeepStrictEqual(
-                next.map((skill) => skill.version),
-                state.listed.flatMap((skill) => (skill.server === server ? [skill.version] : [])),
-              )
-            )
-              return Effect.void
-            state.confirmed = state.confirmed.filter((skill) => skill.server !== server)
-            state.listed = [...state.listed.filter((skill) => skill.server !== server), ...next]
-            return skills.reload()
-          }),
-        ),
-      ),
+      Stream.runForEach((event) => relist(event.data.server)),
       Effect.forkScoped({ startImmediately: true }),
     )
 

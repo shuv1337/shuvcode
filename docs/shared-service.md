@@ -22,6 +22,19 @@ File names inside them are upstream formats and stay as upstream:
 - `~/.local/share/shuvcode/log/opencode.log`
 - `~/.cache/shuvcode/bin/opencode-pty/<version>/` — the persistent-terminal
   sidecar
+- `~/.local/share/shuvcode/shell/<project-id>/sh_*.out` — shell command
+  output. An hourly sweep deletes a finished command's file 7 days after it
+  was last written. Removing a shell from the TUI or web app ("Kill shell
+  command", or cancelling its job) deletes its file at once; the agent's own
+  stop keeps it.
+- `~/.local/share/shuvcode/tool-output/` — full output of truncated tool
+  results. A separate hourly sweep deletes each file 7 days after it was
+  written.
+- `$TMPDIR/shuvcode` (normally `/tmp/shuvcode`) — scratch space the server
+  creates at startup and offers agents as pre-approved. Shuvcode never empties
+  it, but the OS may: `/tmp` is usually a tmpfs cleared at reboot, and
+  `systemd-tmpfiles` ages out old files. Keep logs and evidence that must
+  outlive a session somewhere durable instead.
 
 Preview channels use `service-<channel>.json` and `opencode-<channel>.db`.
 `shuvcode debug paths` prints the resolved set. Nothing reads
@@ -39,9 +52,14 @@ shuvcode service status
 The default port is `4919` (`0x1337`); the `local` channel uses `4920`.
 Configure while the server is stopped; `service set` does not restart it.
 
-`service start`, the TUI, `shuvcode run`, and every other client call the same
-`Service.ensure`: if a compatible server is registered, they reuse it;
-otherwise they spawn `shuvcode serve --service` and wait for it to register.
+`service start`, the TUI, `shuvcode run`, and every other command that needs a
+server call the same `Service.ensure`: if a ready server is registered, they
+reuse it; otherwise they spawn `shuvcode serve --service` and wait for it to
+register. Only the TUI (`shuvcode` and `shuvcode mini`) also checks the
+version: it replaces a registered server whose version differs from its own.
+`service start`, `run`, `api` and the other commands reuse a server of any
+version, and `service status` only prints the registered URL.
+
 The server keeps running after the client exits. Nothing starts it at boot; a
 remote-only host needs one `shuvcode service start` after a reboot.
 
@@ -57,6 +75,24 @@ remote-only host needs one `shuvcode service start` after a reboot.
   host with a `2.0.3-shuv.1` → `2.0.3-shuv.2` upgrade: the sidecar and its
   child pids were unchanged across the replacement.
 - `shuvcode service stop` stops the server and the sidecar.
+
+After installing a new version, `shuvcode service start` leaves the old server
+running. To upgrade and keep persistent terminals, open the new TUI once and
+confirm the version the server reports:
+
+```sh
+npm install -g shuvcode@<version>
+shuvcode --version                            # prints "shuvcode v<version>"
+shuvcode                                      # replaces the old server; quit once it opens
+shuvcode api get /api/info                    # "version": "<version>"
+```
+
+The `version` field of `/api/info` has no `v`: it must equal what
+`shuvcode --version` prints after `shuvcode v`.
+
+On a host with no terminal to open the TUI in, `shuvcode service restart`
+replaces the server too, but shuts persistent terminals down; check
+`/api/info` the same way afterwards.
 
 ## Durable session logs
 
@@ -89,8 +125,12 @@ http://127.0.0.1:4919`). The password is the one in
 `~/.config/shuvcode/service.json`; `shuvcode service set password <value>`
 rotates it for every client.
 
-Unauthenticated requests get `401`; `/api/status` reports the server version
-and pid.
+Unauthenticated requests get `401`. The health endpoint is `GET /api/info`
+(`server.info`). It reports the server version, pid and URLs, and answers
+while the server is still starting: `200` when ready, `503` while starting or
+stopping, `500` if startup failed.
+There is no `/api/status`: it returns `401` without the credential and `404`
+with it. `shuvcode api get /api/info` sends the credential for you.
 
 ## Cutover from the systemd-managed host
 
