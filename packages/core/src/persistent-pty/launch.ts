@@ -93,10 +93,14 @@ export function plist(input: {
   ].join("\n")
 }
 
-/** `launchctl print` of a job whose process has exited reports how; one still running says "(never exited)". */
+/**
+ * How a job's process ended, from `launchctl print`: an exit code, or the signal that killed it, which launchd reports
+ * instead of an exit code. A process still running reports "(never exited)" and neither.
+ */
 export function exitStatus(print: string) {
-  const status = /last exit code = (.+)/.exec(print)?.[1]?.trim()
-  return status === undefined || status === "(never exited)" ? undefined : status
+  const code = /last exit code = (.+)/.exec(print)?.[1]?.trim()
+  if (code !== undefined && code !== "(never exited)") return code
+  return /last terminating signal = (.+)/.exec(print)?.[1]?.trim()
 }
 
 export class LaunchctlError extends Error {

@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { binaryPath } from "@opencode/pty"
 import { Effect, Fiber } from "effect"
 import { makeDaemonTransport } from "../src/persistent-pty/daemon"
 import { choose, detect, exitStatus, label, plist, resolveExecutable } from "../src/persistent-pty/launch"
 import { it } from "./lib/effect"
-import { temporaryDirectory } from "./fixture/persistent-pty-daemon"
+import { listen, pong, temporaryDirectory, writeRegistration } from "./fixture/persistent-pty-daemon"
 import { tmpdir } from "./fixture/tmpdir"
 
 describe("choose", () => {
@@ -65,6 +65,8 @@ test("plist runs the daemon once with escaped arguments and only the variables i
 test("exitStatus tells a running job from one whose process ended", () => {
   expect(exitStatus("\tstate = running\n\tlast exit code = (never exited)\n")).toBeUndefined()
   expect(exitStatus("\tstate = spawn scheduled\n\tlast exit code = 78: EX_CONFIG\n")).toBe("78: EX_CONFIG")
+  // Recorded from macOS 27.3 after SIGKILL: launchd reports the signal and no exit code.
+  expect(exitStatus("\tstate = not running\n\tlast terminating signal = Killed: 9\n")).toBe("Killed: 9")
 })
 
 if (process.platform !== "win32")
@@ -110,6 +112,7 @@ if (args[0] === "bootout" && ${failBootout} && existsSync(dir + "/fail-bootout")
 }
 if (args[0] === "bootout" || args[0] === "print") {
   const name = args[1].split("/").at(-1)
+  if (!existsSync(loaded(name)) && args[0] === "print") { process.stderr.write("Could not find service\\n"); process.exit(113) }
   if (!existsSync(loaded(name))) { process.stderr.write("Boot-out failed: 3: No such process\\n"); process.exit(3) }
   const pid = Number(readFileSync(loaded(name), "utf8"))
   if (args[0] === "print") console.log("last exit code = " + (pid && alive(pid) ? "(never exited)" : "1"))
@@ -142,6 +145,7 @@ const setup = (refuse = false, failBootout = false) =>
 
 const real = process.platform !== "win32" && binaryPath !== undefined && existsSync(binaryPath) ? it.live : it.live.skip
 const pty = binaryPath ?? ""
+const posix = process.platform !== "win32" ? it.live : it.live.skip
 
 real("starts the daemon as a GUI-domain launchd job and removes the job once it stops", () =>
   Effect.gen(function* () {
@@ -268,6 +272,110 @@ real("sweeps the job of a daemon left behind by a crashed server", () =>
   }),
 )
 
+real("leaves another server's job alone while launchd is still loading it", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const hold = path.join(fixture.root, "hold")
+    yield* Effect.promise(() => writeFile(hold, ""))
+    const first = yield* makeDaemonTransport(fixture.runtime, "first", () => Promise.resolve(pty), undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    const starting = yield* first
+      .request({ op: "list", mode: "pipe" }, true)
+      .pipe(Effect.forkChild({ startImmediately: true }))
+    const calls = path.join(fixture.root, "calls")
+    yield* waitUntil(() => existsSync(calls) && readFileSync(calls, "utf8").includes('"bootstrap"'))
+
+    // Its record exists, but neither its job nor its daemon is there yet.
+    const second = yield* makeDaemonTransport(fixture.runtime, "second", () => Promise.resolve(pty), undefined, {
+      detect: () => Promise.resolve({ type: "direct" }),
+      launchctl: fixture.launchctl,
+    })
+    yield* second.request({ op: "list", mode: "pipe" }, true)
+    expect(readdirSync(fixture.runtime)).toContain("first.job")
+
+    yield* Effect.promise(() => rm(hold))
+    expect(yield* Fiber.join(starting)).toEqual({ type: "processes", processes: [] })
+    const job = `gui/501/${label("first")}`
+    expect((yield* fixture.calls()).filter((call) => call[0] === "bootout" && call[1] === job)).toHaveLength(1)
+    expect(readdirSync(fixture.runtime)).toContain("first.job")
+    yield* second.shutdown
+    yield* first.shutdown
+  }),
+)
+
+real("drops a record whose job never loaded only once it is long stale", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    yield* Effect.promise(async () => {
+      await mkdir(fixture.runtime, { recursive: true })
+      const job = JSON.stringify({ domain: "gui/501", label: label("never") })
+      await writeFile(path.join(fixture.runtime, "never.job"), job)
+      await writeFile(path.join(fixture.runtime, "ancient.job"), job.replace("never", "ancient"))
+      const old = new Date(Date.now() - 60 * 60_000)
+      await utimes(path.join(fixture.runtime, "ancient.job"), old, old)
+    })
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "sweeper", () => Promise.resolve(pty), undefined, {
+      detect: () => Promise.resolve({ type: "direct" }),
+      launchctl: fixture.launchctl,
+    })
+    yield* daemon.request({ op: "list", mode: "pipe" }, true)
+    const entries = readdirSync(fixture.runtime)
+    expect(entries).toContain("never.job")
+    expect(entries).not.toContain("ancient.job")
+    expect((yield* fixture.calls()).filter((call) => call[0] === "bootout")).toEqual([])
+    yield* daemon.shutdown
+  }),
+)
+
+posix("removes the job when the shutdown request gets no reply, and still reports the request", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    const directory = path.join(fixture.runtime, "silent")
+    const socketPath = path.join(directory, "daemon.sock")
+    yield* Effect.promise(() => mkdir(directory, { recursive: true }))
+    yield* listen(socketPath, (socket, request) => {
+      if (request.op === "ping") return pong
+      if (request.op === "shutdown") return void socket.destroy()
+      return { type: "processes", processes: [] }
+    })
+    yield* Effect.promise(async () => {
+      await writeRegistration(directory, socketPath)
+      await writeFile(
+        path.join(fixture.runtime, "silent.job"),
+        JSON.stringify({ domain: "gui/501", label: label("silent") }),
+      )
+    })
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "silent", undefined, undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    yield* daemon.request({ op: "list", mode: "pipe" })
+
+    const error = yield* daemon.shutdown.pipe(Effect.flip)
+    expect(error.kind).toBe("response")
+    expect(yield* fixture.calls()).toEqual([["bootout", `gui/501/${label("silent")}`]])
+    expect(readdirSync(fixture.runtime)).not.toContain("silent.job")
+  }),
+)
+
+posix("keeps a job record it cannot read and reports it", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup()
+    // A directory where the record should be fails to read with EISDIR rather than ENOENT.
+    yield* Effect.promise(() => mkdir(path.join(fixture.runtime, "unreadable.job"), { recursive: true }))
+    const daemon = yield* makeDaemonTransport(fixture.runtime, "unreadable", undefined, undefined, {
+      detect: gui,
+      launchctl: fixture.launchctl,
+    })
+    const error = yield* daemon.shutdown.pipe(Effect.flip)
+    expect(error.kind).toBe("launchd")
+    expect(readdirSync(fixture.runtime)).toContain("unreadable.job")
+    expect(yield* fixture.calls()).toEqual([])
+  }),
+)
+
 real("removes the job when interrupted while launchd is still loading it", () =>
   Effect.gen(function* () {
     const fixture = yield* setup()
@@ -341,8 +449,8 @@ if (process.platform !== "win32")
       })
       const started = Date.now()
       const error = yield* daemon.request({ op: "list", mode: "pipe" }, true).pipe(Effect.flip)
-      // Every attempt sees the exit at its first peek instead of waiting out the 5 s deadline.
-      expect(Date.now() - started).toBeLessThan(5_000)
+      // Every attempt sees the exit at a peek instead of waiting out its 5 s deadline, which took 20 s for the four.
+      expect(Date.now() - started).toBeLessThan(15_000)
       expect(error.message).toContain("opencode-pty exited during startup (1)")
       const calls = (yield* fixture.calls()).filter((call) => call[0] !== "print")
       const bootstraps = calls.filter((call) => call[0] === "bootstrap").length

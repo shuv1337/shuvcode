@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
-import { Cause, Data, Duration, Effect, Schema, Semaphore } from "effect"
+import { Cause, Data, Duration, Effect, Exit, Schema, Semaphore } from "effect"
 import type { Handoff } from "@opencode/schema/persistent-pty"
 import {
   detect,
@@ -443,19 +443,23 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
     Effect.tryPromise({
       try: async () => {
         const record = path.join(root, `${name}.job`)
-        const text = await readFile(record, "utf8").catch(() => undefined)
-        if (text === undefined) return
-        const job = decodeJob(text)
-        await launchctl(["bootout", `${job.domain}/${job.label}`], command).catch((error) => {
-          if (!(error instanceof LaunchctlError && error.absent)) throw error
-        })
-        await rm(record, { force: true })
+        const job = await readJob(record)
+        if (job) await bootout(job, record)
       },
       catch: (cause) => failure("launchd", cause),
     })
 
-  // A server that crashed, or one that shut down without stopping its daemon, can leave a job behind once that daemon
-  // exits. Jobs whose daemon still answers belong to a live server and stay.
+  const bootout = async (job: { domain: string; label: string }, record: string) => {
+    await launchctl(["bootout", `${job.domain}/${job.label}`], command).catch((error) => {
+      if (!(error instanceof LaunchctlError && error.absent)) throw error
+    })
+    await rm(record, { force: true })
+  }
+
+  // A server that crashed, or one that shut down without stopping its daemon, leaves a job behind once that daemon
+  // exits. Another server may be starting a job right now, before launchd has loaded it or its daemon has registered,
+  // so only launchd's own word that the job ran and exited removes one. A record whose job never loaded is dropped
+  // long after any start could still be under way.
   const sweepJobs = Effect.gen(function* () {
     const names = yield* Effect.promise(() =>
       readdir(root).then(
@@ -466,21 +470,34 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
     yield* Effect.forEach(
       names.filter((name) => name !== id),
       (name) =>
-        discover(path.join(root, name)).pipe(
-          Effect.asVoid,
+        sweepJob(name).pipe(
           Effect.catch((error) =>
-            error.kind === "connect"
-              ? removeJob(name).pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning("Could not remove a stale opencode-pty launchd job", { cause: error.message }),
-                  ),
-                )
-              : Effect.void,
+            Effect.logWarning("Could not remove a stale opencode-pty launchd job", { cause: error.message }),
           ),
         ),
       { discard: true },
     )
   })
+
+  const sweepJob = (name: string) =>
+    Effect.tryPromise({
+      try: async () => {
+        const record = path.join(root, `${name}.job`)
+        const job = await readJob(record)
+        if (!job) return
+        const state = await launchctl(["print", `${job.domain}/${job.label}`], command).then(
+          (output) => (exitStatus(output) === undefined ? "running" : "exited"),
+          (error) => {
+            if (error instanceof LaunchctlError && error.absent) return "unloaded"
+            throw error
+          },
+        )
+        if (state === "exited") return bootout(job, record)
+        if (state === "unloaded" && Date.now() - (await stat(record)).mtimeMs > STALE_RECORD)
+          await rm(record, { force: true })
+      },
+      catch: (cause) => failure("launchd", cause),
+    })
 
   // An unreachable daemon, or one left by another release, can still hold this directory's lock, so retry once in a
   // fresh directory. A binary that cannot be spawned, or that speaks another protocol, fails the same way again.
@@ -565,13 +582,29 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
     return yield* attempt.pipe(Effect.catch((error) => (error.kind === "registration" ? attempt : Effect.fail(error))))
   })
 
-  // The launchd job goes too, whoever started it and however its daemon ended.
+  // The launchd job goes too, whoever started it and however its daemon ended, even when the shutdown request failed.
+  // Both failures are kept.
   const shutdown = Effect.gen(function* () {
-    const response = yield* requestIfRunning({ op: "shutdown" })
-    registration = undefined
-    const stopped = response === undefined || (yield* stoppedBy(Date.now() + 5_000))
-    yield* removeJob(id)
-    if (!stopped) return yield* Effect.fail(new DaemonError({ kind: "connect", message: "opencode-pty did not stop" }))
+    const stopped = yield* stopDaemon.pipe(Effect.exit)
+    const removed = yield* removeJob(id).pipe(Effect.exit)
+    if (Exit.isFailure(stopped))
+      return yield* Effect.failCause(
+        Exit.isFailure(removed) ? Cause.combine(stopped.cause, removed.cause) : stopped.cause,
+      )
+    if (Exit.isFailure(removed)) return yield* Effect.failCause(removed.cause)
+    return stopped.value
+  })
+
+  const stopDaemon = Effect.gen(function* () {
+    const response = yield* requestIfRunning({ op: "shutdown" }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          registration = undefined
+        }),
+      ),
+    )
+    if (response !== undefined && !(yield* stoppedBy(Date.now() + 5_000)))
+      return yield* Effect.fail(new DaemonError({ kind: "connect", message: "opencode-pty did not stop" }))
     return response
   })
 
@@ -912,7 +945,18 @@ async function* decoder(socket: net.Socket) {
 
 const decodeWireResponse = Schema.decodeUnknownSync(Schema.fromJsonString(WireResponse))
 
-/** `<root>/<name>.job`: the launchd job that runs the daemon named `<name>`. */
+// Well past the startup deadline, so a record written by a start still under way is never taken for an orphan.
+const STALE_RECORD = 10 * 60_000
+
+/** `<root>/<name>.job`: the launchd job that runs the daemon named `<name>`. Missing means there is none. */
+async function readJob(record: string) {
+  const text = await readFile(record, "utf8").catch((error) => {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
+    throw error
+  })
+  return text === undefined ? undefined : decodeJob(text)
+}
+
 const decodeJob = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ domain: Schema.String, label: Schema.String })),
 )
