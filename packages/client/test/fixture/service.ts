@@ -2,6 +2,7 @@ import { appendFile, rename, rm, writeFile } from "node:fs/promises"
 
 const [registration, mode, delay] = process.argv.slice(2)
 if (registration === undefined || mode === undefined) throw new Error("Missing service fixture arguments")
+const winnerProbed = registration + ".winner-probed"
 if (mode === "failed") process.exit(1)
 if (mode === "stderr-failed") {
   process.stderr.write("x".repeat(16_384) + "\nactionable startup failure\n")
@@ -34,7 +35,13 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
   const owner = await writeFile(registration + ".owner", String(process.pid), { flag: "wx" })
     .then(() => true)
     .catch(() => false)
-  if (!owner) process.exit(mode === "coordinated-failed-loser" ? 1 : 0)
+  if (!owner) {
+    if (mode === "coordinated") {
+      // The real CLI waits for the incumbent to answer before exiting cleanly after a failed bind.
+      while (!(await Bun.file(winnerProbed).exists())) await Bun.sleep(5)
+    }
+    process.exit(mode === "coordinated-failed-loser" ? 1 : 0)
+  }
   if (mode === "coordinated" || mode === "coordinated-failed-loser") {
     while ((await Bun.file(registration + ".starts").text()).trim().split("\n").length < 2) await Bun.sleep(10)
     if (mode === "coordinated-failed-loser") await Bun.sleep(Number(delay ?? 1_500))
@@ -76,6 +83,7 @@ const server = Bun.serve({
     if (mode === "protocol" && (await Bun.file(registration + ".missing-health").exists()))
       return new Response(null, { status: 404 })
     requests += 1
+    if (mode === "coordinated" && requests === 1) await writeFile(winnerProbed, "")
     if (mode === "starting") await writeFile(registration + ".status-request", "")
     if (mode === "hanging" || controlled === "hang") {
       await appendFile(registration + ".requests", process.pid + "\n")
