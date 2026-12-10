@@ -122,6 +122,19 @@ it.effect("leaves a linked scratch root alone and removes only the targeted sess
   }),
 )
 
+it.effect("recreates the shared temp root when the OS removed it", () =>
+  Effect.gen(function* () {
+    const { fs, tmp } = yield* setup
+    const temp = path.join(tmp, "removed-by-os")
+    const sessionID = SessionID.create()
+    const directory = yield* SessionScratch.prepare(fs, temp, sessionID).pipe(Effect.flatMap(Effect.fromNullishOr))
+    yield* fs.remove(temp, { recursive: true })
+
+    expect(yield* SessionScratch.prepare(fs, temp, sessionID)).toBe(directory)
+    expect(yield* fs.isDir(directory)).toBe(true)
+  }),
+)
+
 it.effect("cleans up fresh scratch when the server receives the session-deleted event", () =>
   Effect.gen(function* () {
     const { fs, tmp, prepare } = yield* setup

@@ -27,6 +27,8 @@ export const prepare = Effect.fn("SessionScratch.prepare")(function* (
 ) {
   const root = scratchRoot(tmp)
   const directory = path.join(root, directoryName(sessionID))
+  // The OS temp cleaner can remove the shared temp root while a server keeps running.
+  yield* fs.ensureDir(tmp)
   if (!(yield* ensurePrivateDirectory(fs, root))) return
   if (!(yield* ensurePrivateDirectory(fs, directory))) return
   const now = yield* DateTime.nowAsDate
