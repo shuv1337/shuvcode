@@ -1,4 +1,4 @@
-import { flagEnabled } from "@opencode/tui/config/flag-state"
+import { resolveFlag } from "@opencode/tui/config/flag-state"
 import { Global } from "@opencode/util/global"
 import { AppProcess } from "@opencode/util/process"
 import { EffectFlock } from "@opencode/util/effect-flock"
@@ -115,6 +115,11 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/cli/Updater") {}
 
+/** The build channel the Desktop refresh checks, so a test can run it as a release build. */
+export const Channel = Context.Reference<string>("@opencode/cli/Updater/Channel", {
+  defaultValue: () => OPENCODE_CHANNEL,
+})
+
 export interface Manifest {
   readonly name: string
   readonly bin?: Record<string, string>
@@ -160,7 +165,7 @@ export function decodePolicy(text: string): Policy | undefined {
   if (input.autoupdate === true) return "auto"
 }
 
-/** The boolean `experimental` settings of a host config document, which hold its feature flags. */
+/** The boolean `experimental` settings of a global config document, which hold its feature flags. */
 export function decodeExperimental(text: string): Record<string, boolean> | undefined {
   const errors: ParseError[] = []
   const input: unknown = parse(text, errors, { allowTrailingComma: true })
@@ -175,6 +180,7 @@ export function decodeExperimental(text: string): Record<string, boolean> | unde
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const global = yield* Global.Service
+  const channel = yield* Channel
   const appProcess = yield* AppProcess.Service
   const flock = yield* EffectFlock.Service
   const installedVersion = yield* Ref.make(OPENCODE_VERSION)
@@ -218,17 +224,18 @@ const make = Effect.gen(function* () {
       : undefined
   const npm = prefixNpm ?? "npm"
 
-  const readConfig = Effect.fnUntraced(function* <A>(decode: (text: string) => A | undefined) {
-    const values = yield* Effect.forEach(["config.json", "opencode.json", "opencode.jsonc"], (name) =>
+  const readConfig = <A>(names: ReadonlyArray<string>, decode: (text: string) => A | undefined) =>
+    Effect.forEach(names, (name) =>
       fs.readFileString(path.join(global.config, name)).pipe(
         Effect.map(decode),
         Effect.orElseSucceed(() => undefined),
       ),
     )
-    return values.findLast((value) => value !== undefined)
-  })
 
-  const readPolicy = () => readConfig(decodePolicy).pipe(Effect.map((policy) => policy ?? "notify"))
+  const readPolicy = () =>
+    readConfig(["config.json", "opencode.json", "opencode.jsonc"], decodePolicy).pipe(
+      Effect.map((values) => values.findLast((value) => value !== undefined) ?? "notify"),
+    )
 
   const exec = Effect.fnUntraced(function* (command: string[], timeout: Duration.Input = "30 seconds") {
     // npm and the launchers it links run under the Node in the same prefix, which may not be on PATH.
@@ -673,9 +680,10 @@ const make = Effect.gen(function* () {
   )
 
   const desktop = Effect.fn("cli.updater.desktop")(function* (input: string, onDownload?: (name: string) => void) {
-    // Only stable releases carry the production app's assets.
-    if (OPENCODE_CHANNEL !== "latest") return undefined
-    if (!flagEnabled("desktop_update", yield* readConfig(decodeExperimental), OPENCODE_CHANNEL)) return undefined
+    if (channel !== DesktopUpdate.channel) return undefined
+    // The upgrade runs without a server, so it reads the global config documents itself, in Core's order.
+    const documents = yield* readConfig(["opencode.json", "opencode.jsonc"], decodeExperimental)
+    if (!resolveFlag("desktop_update", documents, channel).enabled) return undefined
     return yield* DesktopUpdate.refresh(
       {
         platform: process.platform,
@@ -685,13 +693,12 @@ const make = Effect.gen(function* () {
           process.platform === "darwin"
             ? ["/Applications", path.join(global.home, "Applications")]
             : [path.join(global.home, "Applications")],
+        record: path.join(global.state, "desktop-update.json"),
+        // Another upgrade may be downloading the app; wait longer than one download.
+        lock: flock.acquire("desktop-upgrade", undefined, { timeoutMs: Duration.toMillis("35 minutes") }),
         fetch: (url, init) => fetch(url, init),
         extract: (archive, directory) =>
-          exec(["tar", "-xzf", archive, "-C", directory], "5 minutes").pipe(
-            Effect.flatMap((result) =>
-              result.code === 0 ? Effect.void : Effect.fail(new Error(resultDetail(result))),
-            ),
-          ),
+          DesktopUpdate.unpack(archive, directory).pipe(Effect.provideService(AppProcess.Service, appProcess)),
       },
       input.trim().replace(/^v/, ""),
       onDownload,

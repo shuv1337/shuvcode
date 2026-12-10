@@ -32,11 +32,16 @@ identity facts when merging or refactoring:
   `packages/data`, `services/*`, enterprise) stay in the repo but
   are outside fork CI and publish. Upstream relocated stats to `packages/data`,
   the API worker to `services/legacy`, and V1 web docs to `services/site`.
-- `publish.yml` also builds Shuvcode Desktop (`packages/desktop`) around the
-  release's own CLI and attaches it to the GitHub release, unsigned: a Linux x64
-  AppImage and a macOS arm64 app tarball, each with a `.sha256` file. The
-  Desktop jobs gate `stage-npm`, so a release never reaches npm without them.
-  Asset names come from `packages/cli/src/services/desktop-update.ts`, which
+- Stable releases also carry Shuvcode Desktop (`packages/desktop`), unsigned:
+  a Linux x64 AppImage and a macOS arm64 app tarball, each with a `.sha256`
+  file. `.github/workflows/desktop.yml` builds them around the release's own
+  CLI; `publish.yml` calls it, and it gates `stage-npm`, so a stable release
+  never reaches npm without them. Other npm channels have no Desktop assets and
+  release without them, and the `desktop` input of `publish.yml` skips Desktop
+  for an emergency release. The same workflow runs on pull requests that touch
+  Desktop, its release scripts or the release workflows, so keep it green.
+  Asset names come from `packages/cli/src/services/desktop-update.ts`
+  (`bun packages/cli/script/desktop-release.ts --list`), which
   `shuvcode upgrade` also uses to refresh an installed app behind the
   `desktop_update` flag. Desktop is not published to npm and stays outside the
   fork's test CI.

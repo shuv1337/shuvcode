@@ -42,7 +42,8 @@ await Effect.runPromise(
           record({ desktop: version })
           const path = "/home/test/Applications/shuvcode-desktop.AppImage"
           if (outcome === "current") return { type: "current", path }
-          if (outcome === "skipped") return { type: "skipped", message: "Release has no Desktop asset." }
+          if (outcome === "skipped")
+            return { type: "skipped", message: "The installed app is newer than this release." }
           onDownload?.("shuvcode-desktop-test.AppImage")
           if (outcome === "updated") return { type: "updated", path }
           return { type: "failed", message: "The download failed its SHA-256 check." }

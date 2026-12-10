@@ -13,6 +13,11 @@ on:
         required: false
         type: string
         default: latest
+      desktop:
+        description: "Build and attach Desktop (turn off only for an emergency release without it)"
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.version }}
@@ -115,59 +120,22 @@ jobs:
 
   # Desktop bundles the CLI this release publishes, so it packages the build-cli output instead of
   # compiling its own, and runs alongside the test suite. It gates stage-npm, the first step that
-  # cannot be undone: a Desktop failure stops the release before npm sees any of it, and every
-  # published release carries the Desktop assets `shuvcode upgrade` looks for. Builds are unsigned.
+  # cannot be undone: a Desktop failure stops the release before npm sees any of it, and a stable
+  # release carries the Desktop assets `shuvcode upgrade` looks for. desktop.yml decides what to
+  # build: nothing on a channel without Desktop assets, and nothing when the `desktop` input is off.
+  # Either way the job passes, so every job below keeps its plain `needs` gate.
   build-desktop:
     if: github.repository == 'shuv1337/shuvcode'
-    name: build-desktop ${{ matrix.target }}
     needs:
       - build-cli
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: linux-x64
-            os: ubuntu-latest
-          # The production icon is an Icon Composer file, which needs the macOS 26 toolchain.
-          - target: darwin-arm64
-            os: macos-26
-    env:
-      OPENCODE_TARGET: ${{ matrix.target }}
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - uses: ./.github/actions/setup-bun
-        with:
-          bun-version: "1.4.4"
-          install-flags: --frozen-lockfile
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: shuvcode-cli
-          path: packages/cli/dist
-
-      - name: Build Desktop
-        run: bun run --cwd packages/desktop build
-
-      - name: Package Desktop
-        run: bun run --cwd packages/desktop pack
-        env:
-          OPENCODE_DESKTOP_LINUX_TARGETS: AppImage
-
-      - name: Stage Desktop release assets
-        run: bun packages/cli/script/desktop-release.ts --outdir="$RUNNER_TEMP/shuvcode-desktop"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: shuvcode-desktop-${{ matrix.target }}
-          path: ${{ runner.temp }}/shuvcode-desktop/
-          if-no-files-found: error
-          # The AppImage and the gzipped app are already compressed.
-          compression-level: 0
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ inputs.version }}
+      channel: ${{ inputs.channel || 'latest' }}
+      cli-artifact: shuvcode-cli
+      build: ${{ inputs.desktop }}
 
   # Wrappers pin every platform package as an exact optional dependency. Publish the platform
   # packages first and wait until npm serves all of them, so no install can resolve a wrapper
@@ -209,6 +177,18 @@ jobs:
         with:
           name: shuvcode-node-cli
           path: packages/cli/dist/node
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.desktop
+        with:
+          pattern: shuvcode-desktop-*
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+
+      # Every Desktop asset this release lists must be here and intact before npm sees anything.
+      - name: Verify Desktop release assets
+        if: inputs.desktop
+        run: bun packages/cli/script/desktop-release.ts --verify="$RUNNER_TEMP/release-assets"
 
       - name: Publish platform packages and pack wrappers
         run: bun packages/cli/script/publish.ts --phase=platforms --pack-wrappers="$RUNNER_TEMP/shuvcode-wrappers"
@@ -330,25 +310,17 @@ jobs:
           path: ${{ runner.temp }}/shuvcode-wrappers
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.desktop
         with:
           pattern: shuvcode-desktop-*
           path: ${{ runner.temp }}/release-assets
           merge-multiple: true
 
-      # Checked before the wrappers are published, so a damaged Desktop artifact cannot leave npm
-      # ahead of a release that never gets created.
+      # stage-npm already checked these. Check the copies this job uploads, before the wrappers are
+      # published, so a damaged download cannot leave npm ahead of a release that never gets created.
       - name: Verify Desktop release assets
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/release-assets"
-          for asset in \
-            "shuvcode-desktop-${VERSION#v}-linux-x64.AppImage" \
-            "shuvcode-desktop-${VERSION#v}-darwin-arm64.app.tar.gz"; do
-            test -s "$asset"
-            sha256sum --check "$asset.sha256"
-          done
+        if: inputs.desktop
+        run: bun packages/cli/script/desktop-release.ts --verify="$RUNNER_TEMP/release-assets"
 
       - name: Publish npm packages
         run: bun packages/cli/script/publish.ts --phase=wrappers --wrappers-dir="$RUNNER_TEMP/shuvcode-wrappers"

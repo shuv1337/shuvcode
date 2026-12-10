@@ -39,7 +39,7 @@ export const registry = {
   mcp_apps:
     "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model.",
   desktop_update:
-    "Let shuvcode upgrade also refresh an installed Shuvcode Desktop app (a Linux AppImage or a macOS app bundle) from the Desktop assets of the release it installs. Stable (latest channel) installs only; pass --skip-desktop to leave the app alone for one upgrade.",
+    "Let shuvcode upgrade also refresh an installed production Shuvcode Desktop app (a Linux AppImage or a macOS app bundle) from the Desktop assets of the stable release it installs; --skip-desktop leaves the app alone for one upgrade. The upgrade command runs without a server, so it resolves this flag from OPENCODE_FLAGS and the global opencode.json and opencode.jsonc only: project, system and managed config do not apply.",
 } as const satisfies Record<string, string>
 export type Key = keyof typeof registry
 

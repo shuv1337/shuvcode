@@ -1,15 +1,20 @@
 import { NodeServices } from "@effect/platform-node"
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect, FileSystem } from "effect"
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { gunzipSync } from "node:zlib"
-import { stageDesktopAsset } from "../script/desktop-release"
+import { desktopAssets, stageDesktopAsset, verifyDesktopAssets } from "../script/desktop-release"
 import { DesktopUpdate } from "../src/services/desktop-update"
 import { testEffect } from "../../core/test/lib/effect"
 
 const it = testEffect(NodeServices.layer)
 const version = "2.5.1-shuv.1"
+const release = { version, channel: "latest" }
+const names = [
+  "shuvcode-desktop-2.5.1-shuv.1-linux-x64.AppImage",
+  "shuvcode-desktop-2.5.1-shuv.1-darwin-arm64.app.tar.gz",
+]
 
 const workspace = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -26,7 +31,7 @@ it.live("stages the AppImage under the name and checksum the upgrade command dow
     yield* test.fs.writeFileString(path.join(test.packed, "shuvcode-desktop-linux-amd64.deb"), "package")
 
     const staged = yield* Effect.promise(() =>
-      stageDesktopAsset({ version, target: "linux-x64", packed: test.packed, outdir: test.outdir }),
+      stageDesktopAsset({ ...release, target: "linux-x64", packed: test.packed, outdir: test.outdir }),
     )
 
     expect((yield* test.fs.readDirectory(test.outdir)).sort()).toEqual([
@@ -37,13 +42,13 @@ it.live("stages the AppImage under the name and checksum the upgrade command dow
 
     // An installed app is refreshed from exactly these two files, served as the release serves them.
     const applications = path.join(test.root, "Applications")
-    const image = path.join(applications, "shuvcode-desktop.AppImage")
+    const image = path.join(applications, "shuvcode-desktop-2.4.4-shuv.1.AppImage")
     yield* test.fs.makeDirectory(applications)
     yield* test.fs.writeFileString(image, "old app")
-    const release = DesktopUpdate.asset(version, "linux", "x64")
+    const published = DesktopUpdate.asset(version, "linux", "x64")
     const files = new Map([
-      [release?.url, staged.file],
-      [release?.checksum, `${staged.file}.sha256`],
+      [published?.url, staged.file],
+      [published?.checksum, `${staged.file}.sha256`],
     ])
     const result = yield* DesktopUpdate.refresh(
       {
@@ -51,6 +56,8 @@ it.live("stages the AppImage under the name and checksum the upgrade command dow
         arch: "x64",
         launcher: path.join(test.root, "bin", "shuvcode-desktop"),
         directories: [applications],
+        record: path.join(test.root, "state", "desktop-update.json"),
+        lock: Effect.void,
         fetch: async (url) => {
           const file = files.get(url)
           return file ? new Response(Bun.file(file)) : new Response("Not Found", { status: 404 })
@@ -70,7 +77,7 @@ it.live("stages the macOS app tarball gzipped, with the checksum of the gzipped 
     yield* test.fs.writeFileString(path.join(test.packed, "shuvcode-desktop-mac-arm64.app.tar"), "app tarball")
 
     const staged = yield* Effect.promise(() =>
-      stageDesktopAsset({ version, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
+      stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
     )
 
     expect(staged.name).toBe("shuvcode-desktop-2.5.1-shuv.1-darwin-arm64.app.tar.gz")
@@ -85,17 +92,75 @@ it.live("stages the macOS app tarball gzipped, with the checksum of the gzipped 
 it.live("refuses a target without a release asset and an ambiguous pack output", () =>
   Effect.gen(function* () {
     const test = yield* workspace
-    const stage = (target: string) =>
+    const stage = (target: string, channel = "latest") =>
       Effect.tryPromise({
-        try: () => stageDesktopAsset({ version, target, packed: test.packed, outdir: test.outdir }),
+        try: () => stageDesktopAsset({ version, channel, target, packed: test.packed, outdir: test.outdir }),
         catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
       }).pipe(Effect.flip)
 
     expect(yield* stage("windows-x64")).toContain("No Desktop release asset is defined for target windows-x64")
+    // A production asset name is only ever given to a production build.
+    yield* test.fs.writeFileString(path.join(test.packed, "only.AppImage"), "a preview build")
+    expect(yield* stage("linux-x64", "beta")).toContain("on the beta channel")
+    expect(yield* stage("linux-x64", "canary")).toContain("on the canary channel")
+    yield* test.fs.remove(path.join(test.packed, "only.AppImage"))
     expect(yield* stage("linux-x64")).toContain("found none")
     yield* test.fs.writeFileString(path.join(test.packed, "a.AppImage"), "a")
     yield* test.fs.writeFileString(path.join(test.packed, "b.AppImage"), "b")
     expect(yield* stage("linux-x64")).toContain("found a.AppImage, b.AppImage")
     expect(yield* test.fs.exists(test.outdir)).toBe(false)
+  }),
+)
+
+test("lists Desktop assets for stable releases only", async () => {
+  expect(desktopAssets(release).map((asset) => asset.name)).toEqual(names)
+  expect(desktopAssets({ version, channel: "beta" })).toEqual([])
+  expect(desktopAssets({ version: "0.0.0-canary-42", channel: "canary" })).toEqual([])
+
+  // The release workflow reads this output, so nothing else may reach stdout.
+  const list = async (channel: string) => {
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "../script/desktop-release.ts"), "--list"], {
+      env: { ...process.env, OPENCODE_VERSION: version, OPENCODE_CHANNEL: channel },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited])
+    return { stdout, exitCode }
+  }
+  const [stable, canary] = await Promise.all([list("latest"), list("canary")])
+  expect(stable).toEqual({ stdout: `${names.join("\n")}\n`, exitCode: 0 })
+  expect(canary).toEqual({ stdout: "", exitCode: 0 })
+})
+
+it.live("verifies that a directory holds every asset of the release, intact", () =>
+  Effect.gen(function* () {
+    const test = yield* workspace
+    const verify = (channel = "latest") =>
+      Effect.tryPromise({
+        try: () => verifyDesktopAssets({ version, channel, directory: test.outdir }),
+        catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+      })
+    const stage = (target: string, file: string) =>
+      Effect.gen(function* () {
+        yield* test.fs.remove(test.packed, { recursive: true })
+        yield* test.fs.makeDirectory(test.packed)
+        yield* test.fs.writeFileString(path.join(test.packed, file), `packed ${target}`)
+        yield* Effect.promise(() => stageDesktopAsset({ ...release, target, packed: test.packed, outdir: test.outdir }))
+      })
+
+    // A leg of the build matrix that produced nothing is caught before anything is published.
+    yield* stage("linux-x64", "shuvcode-desktop-linux-x86_64.AppImage")
+    expect(yield* verify().pipe(Effect.flip)).toContain(`${names[1]} is missing or empty`)
+
+    yield* stage("darwin-arm64", "shuvcode-desktop-mac-arm64.app.tar")
+    expect(yield* verify()).toEqual(names)
+
+    yield* test.fs.writeFileString(path.join(test.outdir, names[0]), "damaged in transit")
+    expect(yield* verify().pipe(Effect.flip)).toContain(`${names[0]} is `)
+    yield* test.fs.remove(path.join(test.outdir, `${names[1]}.sha256`))
+    expect(yield* verify().pipe(Effect.flip)).toContain(`${names[1]}.sha256 is missing`)
+
+    // Another channel has no Desktop assets to hold up its release.
+    expect(yield* verify("canary")).toEqual([])
   }),
 )

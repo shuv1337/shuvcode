@@ -1,19 +1,31 @@
-import { Effect, FileSystem, Stream } from "effect"
+import { AppProcess } from "@opencode/util/process"
+import { Effect, Exit, FileSystem, Option, Schema, type Scope, Stream } from "effect"
+import { ChildProcess } from "effect/process"
 import { createHash } from "node:crypto"
 import path from "node:path"
+import { compareReleases, parseReleaseVersion } from "./updater-action"
 
 export const repository = "shuv1337/shuvcode"
 
-// publish.yml builds one Desktop asset per entry and names it with `asset`, so the names stay in step.
+// Desktop is released for stable builds only, so every asset named here is a production build.
+export const channel = "latest"
+
+// publish.yml builds one Desktop asset per entry and names it with `assetName`, so the names stay in step.
 export const targets = [
   { name: "linux-x64", platform: "linux", arch: "x64", extension: "AppImage" },
   { name: "darwin-arm64", platform: "darwin", arch: "arm64", extension: "app.tar.gz" },
 ] as const
 
-/** The production app bundle, and the file inside it that records the release it was built for. */
+/** The production app bundle, its identifier, and the file inside it that records the release it was built for. */
 export const bundle = "Shuvcode.app"
+// Matches the production app id in packages/desktop/src/main/identity.ts.
+export const bundleID = "dev.shuv.shuvcode.desktop"
 export const bundledVersion = path.join("Contents", "Resources", "shuvcode-cli.version")
-const appImage = /^shuvcode-desktop(?:[-_.].*)?\.AppImage$/i
+
+// Production builds are versioned <upstream>-shuv.<n>; preview builds are 0.0.0-<channel>-<build>.
+const forkVersion = /^\d+\.\d+\.\d+-shuv\.\d+$/
+// A production AppImage is named after its release, as the release asset is; AppImageLauncher adds the hash.
+const appImage = /^shuvcode-desktop-(\d+\.\d+\.\d+-shuv\.\d+)(?:-linux-x64)?(?:_[0-9a-f]{32})?\.AppImage$/
 
 export interface Host {
   readonly platform: string
@@ -22,14 +34,19 @@ export interface Host {
   readonly launcher: string
   /** Directories that hold AppImages on Linux and app bundles on macOS. */
   readonly directories: ReadonlyArray<string>
+  /** Where the last refresh is recorded. A refreshed AppImage keeps its file name, which then names an older release. */
+  readonly record: string
+  /** Held for the whole refresh, so two upgrades cannot replace the app at once. */
+  readonly lock: Effect.Effect<void, Error, Scope.Scope>
   readonly fetch: (url: string, init: RequestInit) => Promise<Response>
   /** Unpacks a `.tar.gz` archive into an existing directory. */
   readonly extract: (archive: string, directory: string) => Effect.Effect<void, Error>
 }
 
+/** An install proven to be production Shuvcode Desktop, with the release its name or bundle says it is. */
 export type Install =
-  | { readonly type: "appimage"; readonly path: string }
-  | { readonly type: "bundle"; readonly path: string }
+  | { readonly type: "appimage"; readonly path: string; readonly version: string }
+  | { readonly type: "bundle"; readonly path: string; readonly version: string }
   | { readonly type: "unsupported"; readonly message: string }
 
 export type Result =
@@ -37,6 +54,10 @@ export type Result =
   | { readonly type: "skipped"; readonly message: string }
   | { readonly type: "current"; readonly path: string }
   | { readonly type: "updated"; readonly path: string }
+
+const Refreshed = Schema.fromJsonString(
+  Schema.Struct({ path: Schema.String, version: Schema.String, sha256: Schema.String }),
+)
 
 export function assetName(version: string, target: (typeof targets)[number]) {
   return `shuvcode-desktop-${version}-${target.name}.${target.extension}`
@@ -59,49 +80,113 @@ export function parseChecksum(text: string, name: string) {
     .toLowerCase()
 }
 
+/** The bundle identifier in an XML `Info.plist`. */
+export function bundleIdentifier(plist: string) {
+  return /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1]
+}
+
+/** Unpacks a `.tar.gz` archive with the system tar, keeping the symlinks and modes an app bundle depends on. */
+export const unpack = Effect.fn("cli.desktop-update.unpack")(function* (archive: string, directory: string) {
+  const appProcess = yield* AppProcess.Service
+  const result = yield* appProcess.run(ChildProcess.make("tar", ["-xpzf", archive, "-C", directory]), {
+    timeout: "5 minutes",
+    maxOutputBytes: 100_000,
+    maxErrorBytes: 100_000,
+  })
+  if (result.exitCode !== 0)
+    return yield* Effect.fail(
+      new Error(`tar exited with code ${result.exitCode}: ${result.stderr.toString("utf8").trim()}`),
+    )
+})
+
+const unsupported = (message: string) => ({ type: "unsupported", message }) satisfies Install
+
+const isType = (file: string, type: FileSystem.File.Type) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    return yield* fs.stat(file).pipe(
+      Effect.map((info) => info.type === type),
+      Effect.orElseSucceed(() => false),
+    )
+  })
+
+/** A directory that is not a link, carries the production bundle identifier, and records a release version. */
+const inspectBundle = Effect.fnUntraced(function* (app: string) {
+  const fs = yield* FileSystem.FileSystem
+  const real = (yield* Effect.isFailure(fs.readLink(app))) && (yield* isType(app, "Directory"))
+  if (!real) return unsupported(`${app} is not an app bundle, so it was left as it is.`)
+  const id = bundleIdentifier(
+    yield* fs.readFileString(path.join(app, "Contents", "Info.plist")).pipe(Effect.orElseSucceed(() => "")),
+  )
+  if (id !== bundleID)
+    return unsupported(
+      `${app} is not the production Shuvcode Desktop app (bundle identifier ${id ?? "unknown"}), so it was left as it is.`,
+    )
+  const version = (yield* fs.readFileString(path.join(app, bundledVersion)).pipe(Effect.orElseSucceed(() => ""))).trim()
+  if (!forkVersion.test(version))
+    return unsupported(`${app} does not record which Shuvcode release it is, so it was left as it is.`)
+  return { type: "bundle", path: app, version } satisfies Install
+})
+
 export const locate = Effect.fnUntraced(function* (host: Host) {
   const fs = yield* FileSystem.FileSystem
+  const present = (file: string) =>
+    Effect.isSuccess(fs.readLink(file)).pipe(
+      Effect.flatMap((link) => (link ? Effect.succeed(true) : fs.exists(file))),
+      Effect.orElseSucceed(() => false),
+    )
   if (host.platform === "darwin") {
     const bundles = yield* Effect.filter(
       host.directories.map((directory) => path.join(directory, bundle)),
-      (candidate) => fs.exists(candidate).pipe(Effect.orElseSucceed(() => false)),
+      present,
     )
     if (bundles.length === 0) return
-    if (bundles.length === 1) return { type: "bundle", path: bundles[0] } satisfies Install
-    return {
-      type: "unsupported",
-      message: `Found ${bundles.join(" and ")}. Keep one copy of ${bundle} so the upgrade knows which to update.`,
-    } satisfies Install
+    if (bundles.length === 1) return yield* inspectBundle(bundles[0])
+    return unsupported(
+      `Found ${bundles.join(" and ")}. Keep one copy of ${bundle} so the upgrade knows which to update.`,
+    )
   }
   if (host.platform !== "linux") return
-  // A dangling launcher link falls through to the directory scan.
-  const launcher = yield* fs.realPath(host.launcher).pipe(Effect.orElseSucceed(() => undefined))
-  if (launcher !== undefined) {
-    if (appImage.test(path.basename(launcher))) return { type: "appimage", path: launcher } satisfies Install
-    return {
-      type: "unsupported",
-      message: `${host.launcher} does not link to a Shuvcode Desktop AppImage.`,
-    } satisfies Install
+  if (yield* present(host.launcher)) {
+    // Only this link is followed. It must be a link, and lead to a regular file named as a production AppImage.
+    const target = (yield* Effect.isSuccess(fs.readLink(host.launcher)))
+      ? yield* fs.realPath(host.launcher).pipe(Effect.orElseSucceed(() => undefined))
+      : undefined
+    const version = target === undefined ? undefined : appImage.exec(path.basename(target))?.[1]
+    if (target === undefined || version === undefined || !(yield* isType(target, "File")))
+      return unsupported(`${host.launcher} does not link to a production Shuvcode Desktop AppImage.`)
+    return { type: "appimage", path: target, version } satisfies Install
   }
   const images = (yield* Effect.forEach(host.directories, (directory) =>
-    fs.readDirectory(directory).pipe(
-      Effect.orElseSucceed((): string[] => []),
-      Effect.map((names) => names.filter((name) => appImage.test(name)).map((name) => path.join(directory, name))),
-    ),
-  ))
-    .flat()
-    .sort()
+    Effect.gen(function* () {
+      const names = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed((): string[] => []))
+      // A link could lead anywhere, so only regular files in the directory itself count.
+      return yield* Effect.filter(
+        names.flatMap((name) => {
+          const version = appImage.exec(name)?.[1]
+          return version ? [{ type: "appimage", path: path.join(directory, name), version } satisfies Install] : []
+        }),
+        (image) =>
+          Effect.isFailure(fs.readLink(image.path)).pipe(
+            Effect.flatMap((regular) => (regular ? isType(image.path, "File") : Effect.succeed(false))),
+          ),
+      )
+    }),
+  )).flat()
   if (images.length === 0) return
-  if (images.length === 1) return { type: "appimage", path: images[0] } satisfies Install
-  return {
-    type: "unsupported",
-    message: `Found ${images.length} Shuvcode Desktop AppImages (${images.join(", ")}). Keep one, or link ${host.launcher} to the one to update.`,
-  } satisfies Install
+  if (images.length === 1) return images[0]
+  return unsupported(
+    `Found ${images.length} Shuvcode Desktop AppImages (${images
+      .map((image) => image.path)
+      .sort()
+      .join(", ")}). Keep one, or link ${host.launcher} to the one to update.`,
+  )
 })
 
 /**
- * Brings an installed Shuvcode Desktop to `version` from that release's Desktop asset. `onDownload` runs once the
- * asset is known to be needed, before the download starts.
+ * Brings an installed Shuvcode Desktop up to `version` from that release's Desktop asset. It never replaces anything
+ * it has not proven to be the production app, and never an app that is already on `version` or newer. `onDownload`
+ * runs once the asset is known to be needed, before the download starts.
  */
 export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
   host: Host,
@@ -109,6 +194,8 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
   onDownload: (name: string) => void = () => {},
 ) {
   const fs = yield* FileSystem.FileSystem
+  if (!parseReleaseVersion(version)) return yield* Effect.fail(new Error(`Invalid version: ${version}`))
+  yield* host.lock
   const install = yield* locate(host)
   if (!install) return { type: "absent" } satisfies Result
   if (install.type === "unsupported") return { type: "skipped", message: install.message } satisfies Result
@@ -119,13 +206,42 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
       message: `Shuvcode publishes no Desktop build for ${host.platform} ${host.arch}, so ${install.path} was left as it is.`,
     } satisfies Result
 
-  const readVersion = (app: string) =>
-    fs.readFileString(path.join(app, bundledVersion)).pipe(
-      Effect.map((text) => text.trim()),
-      Effect.orElseSucceed(() => undefined),
+  const digest = (file: string) =>
+    Effect.gen(function* () {
+      const hash = createHash("sha256")
+      yield* fs.stream(file).pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))))
+      return hash.digest("hex")
+    })
+  // What the install is right now. An AppImage's own name goes stale once it is refreshed in place, so the record of
+  // that refresh wins while the file is still the one it describes.
+  const standing = Effect.fnUntraced(function* (current: Exclude<Install, { type: "unsupported" }>) {
+    if (current.type === "bundle") return { installed: current.version, sha256: undefined }
+    const sha256 = yield* digest(current.path)
+    const record = Option.getOrUndefined(
+      Schema.decodeUnknownOption(Refreshed)(yield* fs.readFileString(host.record).pipe(Effect.orElseSucceed(() => ""))),
     )
-  if (install.type === "bundle" && (yield* readVersion(install.path)) === version)
-    return { type: "current", path: install.path } satisfies Result
+    const recorded = record?.path === current.path && record.sha256 === sha256 && forkVersion.test(record.version)
+    return { installed: recorded ? record.version : current.version, sha256 }
+  })
+  const remember = (sha256: string) =>
+    Effect.gen(function* () {
+      yield* fs.makeDirectory(path.dirname(host.record), { recursive: true })
+      yield* fs.writeFileString(`${host.record}.tmp`, JSON.stringify({ path: install.path, version, sha256 }))
+      yield* fs.rename(`${host.record}.tmp`, host.record)
+    }).pipe(Effect.ignore)
+  const settled = (installed: string) => {
+    const order = compareReleases(installed, version)
+    if (order === undefined || order < 0) return
+    if (order === 0) return { type: "current", path: install.path } satisfies Result
+    return {
+      type: "skipped",
+      message: `${install.path} is Shuvcode Desktop ${installed}, newer than ${version}, so it was left as it is.`,
+    } satisfies Result
+  }
+
+  const before = yield* standing(install)
+  const done = settled(before.installed)
+  if (done) return done
 
   const request = (url: string, timeout: number) =>
     Effect.tryPromise({
@@ -160,10 +276,10 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
   )
   if (!expected) return yield* Effect.fail(new Error(`${release.checksum} has no SHA-256 for ${release.name}`))
 
-  if (install.type === "appimage") {
-    const installed = createHash("sha256")
-    yield* fs.stream(install.path).pipe(Stream.runForEach((chunk) => Effect.sync(() => installed.update(chunk))))
-    if (installed.digest("hex") === expected) return { type: "current", path: install.path } satisfies Result
+  // The file is this release already, whatever its name says.
+  if (before.sha256 === expected) {
+    yield* remember(expected)
+    return { type: "current", path: install.path } satisfies Result
   }
 
   onDownload(release.name)
@@ -194,27 +310,67 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
       new Error(`${release.name} failed its SHA-256 check: expected ${expected}, received ${actual}`),
     )
 
+  const next = path.join(staging, "unpacked", bundle)
+  if (install.type === "bundle") {
+    yield* fs.makeDirectory(path.dirname(next))
+    yield* host.extract(download, path.dirname(next))
+    const unpacked = yield* inspectBundle(next)
+    if (unpacked.type !== "bundle" || unpacked.version !== version)
+      return yield* Effect.fail(
+        new Error(
+          `${release.name} does not hold ${bundle} ${version}: ${unpacked.type === "bundle" ? `found ${unpacked.version}` : unpacked.message}`,
+        ),
+      )
+  }
+
+  // The download took a while. Replace only the install that was examined before it, exactly as it was then.
+  const again = yield* locate(host)
+  const after = again && again.type === install.type && again.path === install.path ? yield* standing(again) : undefined
+  if (!after || after.installed !== before.installed || after.sha256 !== before.sha256)
+    return {
+      type: "skipped",
+      message: `${install.path} changed while its update was downloading, so it was left as it is. Run shuvcode upgrade again.`,
+    } satisfies Result
+
   if (install.type === "appimage") {
-    yield* fs.chmod(download, ((yield* fs.stat(install.path)).mode & 0o777) | 0o111)
+    // Keep the install's permissions. One nobody can run only gains execute for its owner.
+    const mode = (yield* fs.stat(install.path)).mode & 0o777
+    yield* fs.chmod(download, mode & 0o111 ? mode : mode | 0o100)
     yield* fs.rename(download, install.path)
+    yield* remember(expected)
     return { type: "updated", path: install.path } satisfies Result
   }
 
-  const unpacked = path.join(staging, "unpacked")
-  yield* fs.makeDirectory(unpacked)
-  yield* host.extract(download, unpacked)
-  const next = path.join(unpacked, bundle)
-  const found = yield* readVersion(next)
-  if (found !== version)
-    return yield* Effect.fail(
-      new Error(`${release.name} holds ${found ? `${bundle} ${found}` : `no ${bundle}`}, expected ${version}`),
-    )
-  // A directory cannot be renamed over another, so move the old bundle aside and put it back if the swap fails.
-  const previous = path.join(staging, "previous.app")
-  yield* fs.rename(install.path, previous)
-  yield* fs
-    .rename(next, install.path)
-    .pipe(Effect.tapError(() => fs.rename(previous, install.path).pipe(Effect.ignore)))
+  // A directory cannot be renamed over another, so the old bundle is moved aside first. It is parked outside the
+  // staging directory, which is deleted when this ends, and the swap cannot be interrupted halfway: whatever
+  // happens, one of the two bundles ends up at the install path, and the old one is deleted only once the new one
+  // is there. Should putting the old one back fail too, it stays parked and the error says where.
+  yield* Effect.uninterruptible(
+    Effect.gen(function* () {
+      const parking = yield* fs.makeTempDirectory({
+        directory: path.dirname(install.path),
+        prefix: ".shuvcode-desktop-previous-",
+      })
+      const previous = path.join(parking, bundle)
+      const discard = fs.remove(parking, { recursive: true }).pipe(Effect.ignore)
+      yield* fs.rename(install.path, previous).pipe(Effect.tapError(() => discard))
+      const moved = yield* Effect.exit(fs.rename(next, install.path))
+      if (Exit.isSuccess(moved)) return yield* discard
+      yield* fs
+        .rename(previous, install.path)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new Error(
+                `The update failed and ${install.path} could not be put back. Your app is at ${previous}; move it back to ${install.path}.`,
+                { cause },
+              ),
+          ),
+        )
+      yield* discard
+      return yield* moved
+    }),
+  )
   return { type: "updated", path: install.path } satisfies Result
 }, Effect.scoped)
 

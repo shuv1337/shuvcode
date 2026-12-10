@@ -72,7 +72,7 @@ const refreshDesktop = Effect.fnUntraced(function* (updater: Updater.Interface, 
     log.info("Restart Shuvcode Desktop to use the new version.")
     return
   }
-  if (downloading.started) progress.stop("Shuvcode Desktop update failed", 1)
+  if (downloading.started) progress.stop("Shuvcode Desktop was not updated", 1)
   if (result.type === "current") return log.info(`Shuvcode Desktop is already ${version}: ${result.path}`)
   if (result.type === "skipped") return log.warn(`Shuvcode Desktop was not updated. ${result.message}`)
   log.warn(

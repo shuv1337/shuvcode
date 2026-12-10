@@ -51,21 +51,39 @@ default. `bun dev --download-server <version>` instead downloads that CLI versio
 
 Shuvcode desktop builds have separate production, beta and dev identities. The app does not update itself.
 
-Each Shuvcode release on GitHub carries unsigned production builds, made by `.github/workflows/publish.yml` around
-that release's CLI, each with a `.sha256` file beside it:
+Each stable Shuvcode release on GitHub carries unsigned production builds, made by `.github/workflows/desktop.yml`
+around that release's CLI, each with a `.sha256` file beside it:
 
 | Asset                                                | Platform                    |
 | ---------------------------------------------------- | --------------------------- |
 | `shuvcode-desktop-<version>-linux-x64.AppImage`      | Linux x64                   |
 | `shuvcode-desktop-<version>-darwin-arm64.app.tar.gz` | macOS arm64, `Shuvcode.app` |
 
-`shuvcode upgrade` refreshes an installed app from them after it upgrades the CLI, behind the `desktop_update` flag
-(`OPENCODE_FLAGS=desktop_update`, or `experimental.desktop_update: true` in the global config). It finds the AppImage
-that `~/.local/bin/shuvcode-desktop` links to, or the only `shuvcode-desktop*.AppImage` in `~/Applications`, and
-`Shuvcode.app` in `/Applications` or `~/Applications`. The download is checked against its SHA-256 and then replaces
-the app at the same path, so launchers and desktop entries keep working; restart the app to use it. Anything else
-(another platform, several copies, a release without Desktop assets) is reported and skipped, and a Desktop problem
-never fails the CLI upgrade. `--skip-desktop` leaves the app alone.
+`bun packages/cli/script/desktop-release.ts --list` prints the assets of a release (from `OPENCODE_VERSION` and
+`OPENCODE_CHANNEL`); the release workflow builds, verifies and uploads that list. Only the `latest` channel has
+Desktop assets, so a name above is always a production build; releases on other npm channels go out without Desktop.
+The same workflow runs on pull requests that touch Desktop or its release scripts, without uploading anything.
+
+`shuvcode upgrade` refreshes an installed app from those assets after it upgrades the CLI, behind the `desktop_update`
+flag. The upgrade command runs without a server, so it reads the flag from `OPENCODE_FLAGS` and the global
+`opencode.json` and `opencode.jsonc` only (`experimental.desktop_update: true`, or `experimental.all_flags`); project,
+system and managed config do not apply.
+
+It only touches an app it can prove is production Shuvcode Desktop:
+
+- Linux: the AppImage `~/.local/bin/shuvcode-desktop` links to, or else the only one in `~/Applications`, in both
+  cases a regular file named `shuvcode-desktop-<version>[-linux-x64].AppImage` with a release version
+  (AppImageLauncher's `_<hash>` suffix is fine). Other links are not followed.
+- macOS: `Shuvcode.app` in `/Applications` or `~/Applications`, a real directory whose `Info.plist` has the
+  production bundle identifier and which records its release.
+
+The download is checked against its SHA-256 and then replaces the app at the same path, with the same permissions, so
+launchers and desktop entries keep working; restart the app to use it. On macOS the old bundle is moved aside first
+and put back if the new one cannot be moved in. An app already on the requested release or a newer one is left alone,
+as is one that changed while its update was downloading. Because a refreshed AppImage keeps its file name, the
+release it now holds is recorded in `desktop-update.json` in the state directory. Anything else (another platform or
+build, several copies, a release without Desktop assets) is reported and skipped, and a Desktop problem never fails
+the CLI upgrade. `--skip-desktop` leaves the app alone.
 
 The macOS build is ad hoc signed, not notarized. A copy downloaded in a browser is quarantined and Gatekeeper refuses
 it until `xattr -dr com.apple.quarantine Shuvcode.app`; the copy `shuvcode upgrade` installs is not quarantined.

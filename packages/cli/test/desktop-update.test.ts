@@ -1,44 +1,52 @@
 import { NodeServices } from "@effect/platform-node"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { AppProcess } from "@opencode/util/process"
 import { describe, expect, test } from "bun:test"
-import { Effect, FileSystem, PlatformError } from "effect"
+import { Deferred, Effect, Fiber, FileSystem, PlatformError } from "effect"
+import { ChildProcess } from "effect/process"
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { DesktopUpdate } from "../src/services/desktop-update"
 import { testEffect } from "../../core/test/lib/effect"
 
 const it = testEffect(NodeServices.layer)
-// Creating a symlink needs a privilege Windows accounts usually lack.
+// Symlinks need a privilege Windows accounts usually lack, and Windows keeps no POSIX modes.
 const unix = process.platform === "win32" ? it.live.skip : it.live
 
 const version = "2.5.1-shuv.1"
-const download = `https://github.com/shuv1337/shuvcode/releases/download/v${version}`
-const linux = `shuvcode-desktop-${version}-linux-x64.AppImage`
+const older = "2.4.4-shuv.1"
+const download = (release: string) => `https://github.com/shuv1337/shuvcode/releases/download/v${release}`
+const linux = (release = version) => `shuvcode-desktop-${release}-linux-x64.AppImage`
 const mac = `shuvcode-desktop-${version}-darwin-arm64.app.tar.gz`
-const sha256 = (content: string) => createHash("sha256").update(content).digest("hex")
-const published = (name: string, content: string) => ({
-  [`${download}/${name}`]: content,
-  [`${download}/${name}.sha256`]: `${sha256(content)}  ${name}\n`,
+const production = "dev.shuv.shuvcode.desktop"
+const sha256 = (content: string | Uint8Array) => createHash("sha256").update(content).digest("hex")
+const published = (name: string, content: string, release = version) => ({
+  [`${download(release)}/${name}`]: content,
+  [`${download(release)}/${name}.sha256`]: `${sha256(content)}  ${name}\n`,
 })
 
-// Serves release files by URL; a number is an HTTP error status and anything unlisted is a 404.
-function github(files: Record<string, string | number> = {}) {
-  const requests: string[] = []
-  return {
-    requests,
-    fetch: async (url: string) => {
-      requests.push(url)
-      const file = files[url]
-      if (file === undefined) return new Response("Not Found", { status: 404 })
-      if (typeof file === "number") return new Response("failed", { status: file })
-      return new Response(file)
-    },
-  }
-}
+type Files = Record<string, string | Blob | number>
+
+// A production bundle as electron-builder lays it out, reduced to what tells one release from another.
+const bundleFiles = (bundled: string, id = production): Record<string, string> => ({
+  "Shuvcode.app/Contents/Info.plist": `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>Shuvcode</string>
+  <key>CFBundleIdentifier</key>
+  <string>${id}</string>
+</dict>
+</plist>
+`,
+  "Shuvcode.app/Contents/Resources/shuvcode-cli.version": `${bundled}\n`,
+  "Shuvcode.app/Contents/Resources/app.asar": `app ${bundled}`,
+})
 
 const fixture = (input: {
   readonly platform: string
   readonly arch?: string
-  readonly files?: Record<string, string | number>
+  readonly files?: Files
   readonly archive?: Record<string, string>
 }) =>
   Effect.gen(function* () {
@@ -49,48 +57,55 @@ const fixture = (input: {
     yield* fs.makeDirectory(applications, { recursive: true })
     yield* fs.makeDirectory(system, { recursive: true })
     yield* fs.makeDirectory(path.join(root, "bin"), { recursive: true })
-    const release = github(input.files)
+    const write = (directory: string, files: Record<string, string>) =>
+      Effect.forEach(Object.entries(files), ([file, content]) =>
+        fs
+          .makeDirectory(path.dirname(path.join(directory, file)), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(path.join(directory, file), content))),
+      ).pipe(Effect.asVoid, Effect.orDie)
+    // Serves release files by URL; a number is an HTTP error status and anything unlisted is a 404. `during` runs
+    // while a request is in flight, standing in for whatever else happens on the machine meanwhile.
+    const files: Files = { ...input.files }
+    const events: string[] = []
+    const during: Record<string, () => Promise<unknown>> = {}
     const host: DesktopUpdate.Host = {
       platform: input.platform,
       arch: input.arch ?? (input.platform === "darwin" ? "arm64" : "x64"),
       launcher: path.join(root, "bin", "shuvcode-desktop"),
       directories: input.platform === "darwin" ? [system, applications] : [applications],
-      fetch: release.fetch,
+      record: path.join(root, "state", "desktop-update.json"),
+      lock: Effect.acquireRelease(
+        Effect.sync(() => void events.push("lock")),
+        () => Effect.sync(() => void events.push("unlock")),
+      ),
+      fetch: async (url) => {
+        events.push(url)
+        await during[url]?.()
+        const file = files[url]
+        if (file === undefined) return new Response("Not Found", { status: 404 })
+        if (typeof file === "number") return new Response("failed", { status: file })
+        return new Response(file)
+      },
       // Stands in for tar: the downloaded bytes are not a real archive, so write the files it would hold.
-      extract: (_, directory) =>
-        Effect.forEach(Object.entries(input.archive ?? {}), ([file, content]) =>
-          fs
-            .makeDirectory(path.dirname(path.join(directory, file)), { recursive: true })
-            .pipe(Effect.andThen(fs.writeFileString(path.join(directory, file), content))),
-        ).pipe(Effect.asVoid, Effect.orDie),
+      extract: (_, directory) => write(directory, input.archive ?? {}),
     }
-    const bundle = (directory: string, bundled: string) =>
-      Effect.gen(function* () {
-        const app = path.join(directory, "Shuvcode.app")
-        yield* fs.makeDirectory(path.join(app, "Contents", "Resources"), { recursive: true })
-        yield* fs.writeFileString(path.join(app, "Contents", "Resources", "shuvcode-cli.version"), bundled)
-        yield* fs.writeFileString(path.join(app, "Contents", "Info.plist"), `plist ${bundled}`)
-        return app
-      })
-    return { fs, root, applications, system, host, requests: release.requests, bundle }
+    const bundle = (directory: string, bundled: string, id?: string) =>
+      write(directory, bundleFiles(bundled, id)).pipe(Effect.as(path.join(directory, "Shuvcode.app")))
+    const asar = (app: string) => fs.readFileString(path.join(app, "Contents", "Resources", "app.asar"))
+    return { fs, root, applications, system, host, files, events, during, write, bundle, asar }
   })
-
-const bundleFiles = (bundled: string) => ({
-  "Shuvcode.app/Contents/Resources/shuvcode-cli.version": `${bundled}\n`,
-  "Shuvcode.app/Contents/Info.plist": `plist ${bundled}`,
-})
 
 describe("desktop release assets", () => {
   test("names one asset per published target and none for other platforms", () => {
     expect(DesktopUpdate.asset(version, "linux", "x64")).toEqual({
-      name: linux,
-      url: `${download}/${linux}`,
-      checksum: `${download}/${linux}.sha256`,
+      name: linux(),
+      url: `${download(version)}/${linux()}`,
+      checksum: `${download(version)}/${linux()}.sha256`,
     })
     expect(DesktopUpdate.asset(version, "darwin", "arm64")).toEqual({
       name: mac,
-      url: `${download}/${mac}`,
-      checksum: `${download}/${mac}.sha256`,
+      url: `${download(version)}/${mac}`,
+      checksum: `${download(version)}/${mac}.sha256`,
     })
     expect(DesktopUpdate.asset(version, "linux", "arm64")).toBeUndefined()
     expect(DesktopUpdate.asset(version, "darwin", "x64")).toBeUndefined()
@@ -99,12 +114,12 @@ describe("desktop release assets", () => {
 
   test("reads the named file's digest from sha256sum output", () => {
     const digest = sha256("app")
-    expect(DesktopUpdate.parseChecksum(`${digest}  ${linux}\n`, linux)).toBe(digest)
+    expect(DesktopUpdate.parseChecksum(`${digest}  ${linux()}\n`, linux())).toBe(digest)
     expect(
-      DesktopUpdate.parseChecksum(`${sha256("other")}  other.AppImage\n${digest.toUpperCase()} *${linux}`, linux),
+      DesktopUpdate.parseChecksum(`${sha256("other")}  other.AppImage\n${digest.toUpperCase()} *${linux()}`, linux()),
     ).toBe(digest)
-    expect(DesktopUpdate.parseChecksum(`${digest}  other.AppImage\n`, linux)).toBeUndefined()
-    expect(DesktopUpdate.parseChecksum(`not-a-digest  ${linux}\n`, linux)).toBeUndefined()
+    expect(DesktopUpdate.parseChecksum(`${digest}  other.AppImage\n`, linux())).toBeUndefined()
+    expect(DesktopUpdate.parseChecksum(`not-a-digest  ${linux()}\n`, linux())).toBeUndefined()
   })
 })
 
@@ -112,74 +127,165 @@ describe("desktop install detection", () => {
   unix("follows the launcher link to an AppImageLauncher-renamed AppImage", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "linux" })
-      const image = path.join(
-        test.applications,
-        "shuvcode-desktop-2.4.4-shuv.1_3d127d5a71583da57287ce7e22224ecc.AppImage",
-      )
+      const image = path.join(test.applications, `shuvcode-desktop-${older}_3d127d5a71583da57287ce7e22224ecc.AppImage`)
       yield* test.fs.writeFileString(image, "old")
       yield* test.fs.writeFileString(path.join(test.applications, "shuvcode-desktop-2.4.3-shuv.1.AppImage"), "older")
       yield* test.fs.symlink(image, test.host.launcher)
-      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "appimage", path: image })
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "appimage", path: image, version: older })
     }),
   )
 
-  it.live("finds the only Shuvcode AppImage among other apps", () =>
+  unix("accepts a launcher only when it links to a production AppImage", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "linux" })
-      yield* test.fs.writeFileString(path.join(test.applications, "shuv2code-nightly_75da33c5.AppImage"), "other")
-      yield* test.fs.writeFileString(path.join(test.applications, "Warp-x86_64.AppImage"), "other")
-      expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
-      const image = path.join(test.applications, "shuvcode-desktop.AppImage")
-      yield* test.fs.writeFileString(image, "old")
-      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "appimage", path: image })
+      const refused = {
+        type: "unsupported",
+        message: `${test.host.launcher} does not link to a production Shuvcode Desktop AppImage.`,
+      } satisfies DesktopUpdate.Install
+      // One production AppImage sits in the directory throughout: a launcher that is not proven hides it.
+      yield* test.fs.writeFileString(path.join(test.applications, linux(older)), "old")
+
+      yield* test.fs.writeFileString(test.host.launcher, "#!/bin/sh\nexec electron .\n")
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual(refused)
+
+      const candidates = {
+        "a preview build": path.join(test.applications, "shuvcode-desktop-0.0.0-dev-202612091900.AppImage"),
+        "an unversioned build": path.join(test.applications, "shuvcode-desktop-linux-x86_64.AppImage"),
+        "a directory": path.join(test.root, linux(older)),
+        nothing: path.join(test.root, "missing", linux(older)),
+      }
+      yield* test.fs.writeFileString(candidates["a preview build"], "dev")
+      yield* test.fs.writeFileString(candidates["an unversioned build"], "unknown")
+      yield* test.fs.makeDirectory(candidates["a directory"])
+      yield* Effect.forEach(Object.entries(candidates), ([label, target]) =>
+        Effect.gen(function* () {
+          yield* test.fs.remove(test.host.launcher)
+          yield* test.fs.symlink(target, test.host.launcher)
+          expect([label, yield* DesktopUpdate.locate(test.host)]).toEqual([label, refused])
+        }),
+      )
     }),
   )
 
-  it.live("does not guess between several AppImages or accept a launcher that is not a link to one", () =>
+  it.live("finds the only production AppImage among other files", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "linux" })
+      const others = [
+        "shuv2code-nightly_75da33c5.AppImage",
+        "Warp-x86_64.AppImage",
+        "shuvcode-desktop.AppImage",
+        "shuvcode-desktop-linux-x86_64.AppImage",
+        "shuvcode-desktop-0.0.0-dev-202612091900.AppImage",
+        "shuvcode-desktop-2.4.4.AppImage",
+        "shuvcode-desktop-2.4.4-shuv.1-linux-arm64.AppImage",
+      ]
+      yield* Effect.forEach(others, (name) => test.fs.writeFileString(path.join(test.applications, name), "other"))
+      yield* test.fs.makeDirectory(path.join(test.applications, "shuvcode-desktop-2.4.2-shuv.1.AppImage"))
+      expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
+
+      const image = path.join(test.applications, linux(older))
+      yield* test.fs.writeFileString(image, "old")
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "appimage", path: image, version: older })
+    }),
+  )
+
+  unix("does not follow a link found in the applications directory", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "linux" })
+      const elsewhere = path.join(test.root, "elsewhere.AppImage")
+      yield* test.fs.writeFileString(elsewhere, "someone else's file")
+      yield* test.fs.symlink(elsewhere, path.join(test.applications, linux(older)))
+      expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "absent" })
+      expect(yield* test.fs.readFileString(elsewhere)).toBe("someone else's file")
+    }),
+  )
+
+  it.live("does not guess between several production AppImages", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "linux" })
       yield* test.fs.writeFileString(path.join(test.applications, "shuvcode-desktop-2.4.3-shuv.1.AppImage"), "a")
-      yield* test.fs.writeFileString(path.join(test.applications, "shuvcode-desktop-2.4.4-shuv.1.AppImage"), "b")
+      yield* test.fs.writeFileString(path.join(test.applications, linux(older)), "b")
       const several = yield* DesktopUpdate.locate(test.host)
-      expect(several?.type).toBe("unsupported")
-      expect(several).toMatchObject({ message: expect.stringContaining("Found 2 Shuvcode Desktop AppImages") })
-
-      yield* test.fs.writeFileString(test.host.launcher, "#!/bin/sh\nexec electron .\n")
-      const script = yield* DesktopUpdate.locate(test.host)
-      expect(script).toEqual({
+      expect(several).toMatchObject({
         type: "unsupported",
-        message: `${test.host.launcher} does not link to a Shuvcode Desktop AppImage.`,
+        message: expect.stringContaining("Found 2 Shuvcode Desktop AppImages"),
       })
     }),
   )
 
-  it.live("finds the macOS app bundle, and refuses to pick between two copies", () =>
+  it.live("finds the production macOS bundle, and refuses to pick between two copies", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "darwin" })
       expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
-      const user = yield* test.bundle(test.applications, "2.4.4-shuv.1")
-      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "bundle", path: user })
-      yield* test.bundle(test.system, "2.4.4-shuv.1")
+      const user = yield* test.bundle(test.applications, older)
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "bundle", path: user, version: older })
+      yield* test.bundle(test.system, older)
       expect((yield* DesktopUpdate.locate(test.host))?.type).toBe("unsupported")
+    }),
+  )
+
+  it.live("refuses a macOS bundle it cannot prove is production Shuvcode", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "darwin", files: published(mac, "archive") })
+      const app = path.join(test.applications, "Shuvcode.app")
+      const refused = (files: Record<string, string>) =>
+        Effect.gen(function* () {
+          yield* test.fs.remove(app, { recursive: true, force: true })
+          yield* test.write(test.applications, files)
+          const located = yield* DesktopUpdate.locate(test.host)
+          // Nothing is downloaded for an app that is not proven, let alone replaced.
+          expect(yield* DesktopUpdate.refresh(test.host, version)).toMatchObject({ type: "skipped" })
+          return located?.type === "unsupported" ? located.message : located
+        })
+      const files = bundleFiles(older)
+      const plist = "Shuvcode.app/Contents/Info.plist"
+      const recorded = "Shuvcode.app/Contents/Resources/shuvcode-cli.version"
+
+      expect(yield* refused(bundleFiles(older, "dev.shuv.shuvcode.desktop.dev"))).toContain(
+        "bundle identifier dev.shuv.shuvcode.desktop.dev",
+      )
+      expect(yield* refused({ ...files, [plist]: "bplist00" })).toContain("bundle identifier unknown")
+      expect(yield* refused({ [recorded]: older })).toContain("bundle identifier unknown")
+      expect(yield* refused({ [plist]: files[plist] })).toContain("does not record which Shuvcode release")
+      expect(yield* refused({ ...files, [recorded]: "0.0.0-dev-202612091900" })).toContain(
+        "does not record which Shuvcode release",
+      )
+      expect(yield* refused({ "Shuvcode.app": "a file" })).toContain("is not an app bundle")
+      expect(test.events.filter((event) => event.startsWith("https://"))).toEqual([])
+    }),
+  )
+
+  unix("refuses a macOS bundle that is a link", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "darwin", files: published(mac, "archive") })
+      const real = yield* test.bundle(path.join(test.root, "elsewhere"), older)
+      yield* test.fs.symlink(real, path.join(test.applications, "Shuvcode.app"))
+      expect(yield* DesktopUpdate.locate(test.host)).toMatchObject({
+        type: "unsupported",
+        message: expect.stringContaining("is not an app bundle"),
+      })
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toMatchObject({ type: "skipped" })
+      expect(yield* test.asar(real)).toBe(`app ${older}`)
     }),
   )
 
   it.live("ignores platforms without a Desktop install layout", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "win32" })
-      yield* test.fs.writeFileString(path.join(test.applications, "shuvcode-desktop.AppImage"), "old")
+      yield* test.fs.writeFileString(path.join(test.applications, linux(older)), "old")
       expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "absent" })
-      expect(test.requests).toEqual([])
+      expect(test.events).toEqual(["lock", "unlock"])
     }),
   )
 })
 
-describe("desktop refresh", () => {
-  it.live("replaces the AppImage in place after its checksum verifies", () =>
+describe("desktop refresh on Linux", () => {
+  it.live("replaces the AppImage in place, under the lock, after its checksum verifies", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux, "new app") })
-      const image = path.join(test.applications, "shuvcode-desktop-2.4.4-shuv.1.AppImage")
+      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
       yield* test.fs.chmod(image, 0o750)
       const downloads: string[] = []
@@ -189,16 +295,34 @@ describe("desktop refresh", () => {
       expect(result).toEqual({ type: "updated", path: image })
       expect(yield* test.fs.readFileString(image)).toBe("new app")
       expect(yield* test.fs.readDirectory(test.applications)).toEqual([path.basename(image)])
-      expect(test.requests).toEqual([`${download}/${linux}.sha256`, `${download}/${linux}`])
-      expect(downloads).toEqual([linux])
-      if (process.platform !== "win32") expect((yield* test.fs.stat(image)).mode & 0o777).toBe(0o751)
+      expect(test.events).toEqual([
+        "lock",
+        `${download(version)}/${linux()}.sha256`,
+        `${download(version)}/${linux()}`,
+        "unlock",
+      ])
+      expect(downloads).toEqual([linux()])
+      // The install's permissions carry over exactly: nobody gains access to the new file.
+      if (process.platform !== "win32") expect((yield* test.fs.stat(image)).mode & 0o777).toBe(0o750)
+    }),
+  )
+
+  unix("gives a non-executable install execute for its owner only", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const image = path.join(test.applications, linux(older))
+      yield* test.fs.writeFileString(image, "old app")
+      yield* test.fs.chmod(image, 0o640)
+
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "updated", path: image })
+      expect((yield* test.fs.stat(image)).mode & 0o777).toBe(0o740)
     }),
   )
 
   unix("keeps the launcher link pointing at the refreshed AppImage", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux, "new app") })
-      const image = path.join(test.applications, "shuvcode-desktop-2.4.4-shuv.1_3d127d5a.AppImage")
+      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const image = path.join(test.applications, `shuvcode-desktop-${older}_3d127d5a71583da57287ce7e22224ecc.AppImage`)
       yield* test.fs.writeFileString(image, "old app")
       yield* test.fs.symlink(image, test.host.launcher)
 
@@ -207,14 +331,97 @@ describe("desktop refresh", () => {
     }),
   )
 
-  it.live("downloads nothing when the installed AppImage already matches the release", () =>
+  it.live("contacts nobody when the AppImage is named for the requested release or a newer one", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux, "new app") })
-      const image = path.join(test.applications, "shuvcode-desktop.AppImage")
+      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const same = path.join(test.applications, linux())
+      yield* test.fs.writeFileString(same, "this release, built by hand")
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "current", path: same })
+
+      yield* test.fs.remove(same)
+      const newer = path.join(test.applications, linux("2.6.0-shuv.1"))
+      yield* test.fs.writeFileString(newer, "newer app")
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({
+        type: "skipped",
+        message: `${newer} is Shuvcode Desktop 2.6.0-shuv.1, newer than ${version}, so it was left as it is.`,
+      })
+      expect(yield* test.fs.readFileString(newer)).toBe("newer app")
+      expect(test.events.filter((event) => event.startsWith("https://"))).toEqual([])
+    }),
+  )
+
+  it.live("does not downgrade an AppImage it refreshed, whose name still says the old release", () =>
+    Effect.gen(function* () {
+      const previous = "2.5.0-shuv.1"
+      const test = yield* fixture({
+        platform: "linux",
+        files: { ...published(linux(), "new app"), ...published(linux(previous), "previous app", previous) },
+      })
+      const image = path.join(test.applications, linux(older))
+      yield* test.fs.writeFileString(image, "old app")
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "updated", path: image })
+
+      // The CLI is then moved back a release: Desktop stays where it is.
+      expect(yield* DesktopUpdate.refresh(test.host, previous)).toEqual({
+        type: "skipped",
+        message: `${image} is Shuvcode Desktop ${version}, newer than ${previous}, so it was left as it is.`,
+      })
+      expect(yield* test.fs.readFileString(image)).toBe("new app")
+      expect(test.events.filter((event) => event.includes(previous))).toEqual([])
+    }),
+  )
+
+  it.live("recognizes the release by content when the name is stale, and remembers it", () =>
+    Effect.gen(function* () {
+      const previous = "2.5.0-shuv.1"
+      const test = yield* fixture({
+        platform: "linux",
+        files: { ...published(linux(), "new app"), ...published(linux(previous), "previous app", previous) },
+      })
+      const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "new app")
 
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "current", path: image })
-      expect(test.requests).toEqual([`${download}/${linux}.sha256`])
+      expect(test.events.filter((event) => event.startsWith("https://"))).toEqual([
+        `${download(version)}/${linux()}.sha256`,
+      ])
+      expect(yield* DesktopUpdate.refresh(test.host, previous)).toMatchObject({ type: "skipped" })
+      expect(yield* test.fs.readFileString(image)).toBe("new app")
+    }),
+  )
+
+  it.live("does not trust a record that describes another file", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const image = path.join(test.applications, linux(older))
+      yield* test.fs.writeFileString(image, "old app")
+      yield* test.write(path.dirname(test.host.record), {
+        [path.basename(test.host.record)]: JSON.stringify({
+          path: image,
+          version: "9.9.9-shuv.1",
+          sha256: sha256("what was here before"),
+        }),
+      })
+
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "updated", path: image })
+      expect(yield* test.fs.readFileString(image)).toBe("new app")
+    }),
+  )
+
+  it.live("leaves an AppImage that changed while its update was downloading", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const image = path.join(test.applications, linux(older))
+      yield* test.fs.writeFileString(image, "old app")
+      test.during[`${download(version)}/${linux()}`] = () =>
+        Effect.runPromise(test.fs.writeFileString(image, "updated by someone else"))
+
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({
+        type: "skipped",
+        message: `${image} changed while its update was downloading, so it was left as it is. Run shuvcode upgrade again.`,
+      })
+      expect(yield* test.fs.readFileString(image)).toBe("updated by someone else")
+      expect(yield* test.fs.readDirectory(test.applications)).toEqual([path.basename(image)])
     }),
   )
 
@@ -222,9 +429,9 @@ describe("desktop refresh", () => {
     Effect.gen(function* () {
       const test = yield* fixture({
         platform: "linux",
-        files: { ...published(linux, "new app"), [`${download}/${linux}`]: "tampered" },
+        files: { ...published(linux(), "new app"), [`${download(version)}/${linux()}`]: "tampered" },
       })
-      const image = path.join(test.applications, "shuvcode-desktop.AppImage")
+      const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
 
       const error = yield* DesktopUpdate.refresh(test.host, version).pipe(Effect.flip)
@@ -239,9 +446,9 @@ describe("desktop refresh", () => {
     Effect.gen(function* () {
       const test = yield* fixture({
         platform: "linux",
-        files: { ...published(linux, "new app"), [`${download}/${linux}`]: 503 },
+        files: { ...published(linux(), "new app"), [`${download(version)}/${linux()}`]: 503 },
       })
-      const image = path.join(test.applications, "shuvcode-desktop.AppImage")
+      const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
 
       const error = yield* DesktopUpdate.refresh(test.host, version).pipe(Effect.flip)
@@ -255,12 +462,12 @@ describe("desktop refresh", () => {
   it.live("skips a release that has no Desktop asset", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "linux" })
-      const image = path.join(test.applications, "shuvcode-desktop.AppImage")
+      const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
 
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({
         type: "skipped",
-        message: `Release v${version} has no Desktop asset ${linux}, so ${image} was left as it is.`,
+        message: `Release v${version} has no Desktop asset ${linux()}, so ${image} was left as it is.`,
       })
       expect(yield* test.fs.readFileString(image)).toBe("old app")
     }),
@@ -268,101 +475,244 @@ describe("desktop refresh", () => {
 
   it.live("skips an install on an architecture without a published build", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", arch: "arm64", files: published(linux, "new app") })
-      const image = path.join(test.applications, "shuvcode-desktop.AppImage")
+      const test = yield* fixture({ platform: "linux", arch: "arm64", files: published(linux(), "new app") })
+      const image = path.join(test.applications, `shuvcode-desktop-${older}.AppImage`)
       yield* test.fs.writeFileString(image, "old app")
 
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({
         type: "skipped",
         message: `Shuvcode publishes no Desktop build for linux arm64, so ${image} was left as it is.`,
       })
-      expect(test.requests).toEqual([])
+      expect(test.events.filter((event) => event.startsWith("https://"))).toEqual([])
     }),
   )
 
   it.live("reports no install without contacting GitHub", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux, "new app") })
+      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "absent" })
-      expect(test.requests).toEqual([])
+      expect(test.events).toEqual(["lock", "unlock"])
     }),
   )
+})
 
-  it.live("swaps in the macOS bundle from the verified archive", () =>
+describe("desktop refresh on macOS", () => {
+  // Fails the move of the new bundle into place, and optionally the move that puts the old one back.
+  const failing = (fs: FileSystem.FileSystem, app: string, restore: boolean): FileSystem.FileSystem => ({
+    ...fs,
+    rename: (from, to) =>
+      to === app && (restore || from.includes("unpacked"))
+        ? Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "rename",
+              pathOrDescriptor: to,
+            }),
+          )
+        : fs.rename(from, to),
+  })
+
+  it.live("swaps in the bundle from the verified archive", () =>
     Effect.gen(function* () {
       const test = yield* fixture({
         platform: "darwin",
         files: published(mac, "archive"),
         archive: bundleFiles(version),
       })
-      const app = yield* test.bundle(test.system, "2.4.4-shuv.1")
+      const app = yield* test.bundle(test.system, older)
       yield* test.fs.writeFileString(path.join(app, "Contents", "removed-in-new-version"), "stale")
 
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "updated", path: app })
-      expect(yield* test.fs.readFileString(path.join(app, "Contents", "Info.plist"))).toBe(`plist ${version}`)
+      expect(yield* test.asar(app)).toBe(`app ${version}`)
       expect(yield* test.fs.exists(path.join(app, "Contents", "removed-in-new-version"))).toBe(false)
       expect(yield* test.fs.readDirectory(test.system)).toEqual(["Shuvcode.app"])
-      expect(test.requests).toEqual([`${download}/${mac}.sha256`, `${download}/${mac}`])
+      expect(test.events).toEqual([
+        "lock",
+        `${download(version)}/${mac}.sha256`,
+        `${download(version)}/${mac}`,
+        "unlock",
+      ])
     }),
   )
 
-  it.live("downloads nothing when the macOS bundle is already the release", () =>
+  it.live("contacts nobody when the bundle is the requested release or a newer one", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "darwin", files: published(mac, "archive") })
-      const app = yield* test.bundle(test.applications, `${version}\n`)
-
+      const app = yield* test.bundle(test.applications, version)
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "current", path: app })
-      expect(test.requests).toEqual([])
+
+      // The CLI is already on the requested release while Desktop is ahead of it.
+      yield* test.bundle(test.applications, "2.5.2-shuv.1")
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({
+        type: "skipped",
+        message: `${app} is Shuvcode Desktop 2.5.2-shuv.1, newer than ${version}, so it was left as it is.`,
+      })
+      expect(yield* test.asar(app)).toBe("app 2.5.2-shuv.1")
+      expect(test.events.filter((event) => event.startsWith("https://"))).toEqual([])
     }),
   )
 
-  it.live("keeps the macOS bundle when the archive holds another version", () =>
+  it.live("keeps the bundle when the archive holds another release or another app", () =>
+    Effect.gen(function* () {
+      const check = (archive: Record<string, string>, reason: string) =>
+        Effect.gen(function* () {
+          const test = yield* fixture({ platform: "darwin", files: published(mac, "archive"), archive })
+          const app = yield* test.bundle(test.applications, older)
+
+          const error = yield* DesktopUpdate.refresh(test.host, version).pipe(Effect.flip)
+
+          expect(error.message).toContain(reason)
+          expect(yield* test.asar(app)).toBe(`app ${older}`)
+          expect(yield* test.fs.readDirectory(test.applications)).toEqual(["Shuvcode.app"])
+        })
+      yield* check(bundleFiles("2.5.0-shuv.1"), `does not hold Shuvcode.app ${version}: found 2.5.0-shuv.1`)
+      yield* check(bundleFiles(version, "com.example.other"), "bundle identifier com.example.other")
+      yield* check({ "Other.app/Contents/Info.plist": "plist" }, "is not an app bundle")
+    }),
+  )
+
+  it.live("leaves a bundle that changed while its update was downloading", () =>
     Effect.gen(function* () {
       const test = yield* fixture({
         platform: "darwin",
         files: published(mac, "archive"),
-        archive: bundleFiles("2.5.0-shuv.1"),
+        archive: bundleFiles(version),
       })
-      const app = yield* test.bundle(test.applications, "2.4.4-shuv.1")
+      const app = yield* test.bundle(test.applications, older)
+      test.during[`${download(version)}/${mac}`] = () =>
+        Effect.runPromise(test.bundle(test.applications, "2.5.2-shuv.1"))
 
-      const error = yield* DesktopUpdate.refresh(test.host, version).pipe(Effect.flip)
-
-      expect(error.message).toContain(`holds Shuvcode.app 2.5.0-shuv.1, expected ${version}`)
-      expect(yield* test.fs.readFileString(path.join(app, "Contents", "Info.plist"))).toBe("plist 2.4.4-shuv.1")
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toMatchObject({
+        type: "skipped",
+        message: expect.stringContaining("changed while its update was downloading"),
+      })
+      expect(yield* test.asar(app)).toBe("app 2.5.2-shuv.1")
       expect(yield* test.fs.readDirectory(test.applications)).toEqual(["Shuvcode.app"])
     }),
   )
 
-  it.live("puts the old macOS bundle back when the new one cannot be moved into place", () =>
+  it.live("puts the old bundle back when the new one cannot be moved into place", () =>
     Effect.gen(function* () {
       const test = yield* fixture({
         platform: "darwin",
         files: published(mac, "archive"),
         archive: bundleFiles(version),
       })
-      const app = yield* test.bundle(test.applications, "2.4.4-shuv.1")
+      const app = yield* test.bundle(test.applications, older)
 
       const error = yield* DesktopUpdate.refresh(test.host, version).pipe(
-        Effect.provideService(FileSystem.FileSystem, {
-          ...test.fs,
-          rename: (from, to) =>
-            to === app && from.includes("unpacked")
-              ? Effect.fail(
-                  PlatformError.systemError({
-                    _tag: "PermissionDenied",
-                    module: "FileSystem",
-                    method: "rename",
-                    pathOrDescriptor: to,
-                  }),
-                )
-              : test.fs.rename(from, to),
-        }),
+        Effect.provideService(FileSystem.FileSystem, failing(test.fs, app, false)),
         Effect.flip,
       )
 
       expect(error.message).toContain("PermissionDenied")
-      expect(yield* test.fs.readFileString(path.join(app, "Contents", "Info.plist"))).toBe("plist 2.4.4-shuv.1")
+      expect(yield* test.asar(app)).toBe(`app ${older}`)
       expect(yield* test.fs.readDirectory(test.applications)).toEqual(["Shuvcode.app"])
     }),
+  )
+
+  it.live("keeps the old bundle and says where it is when it cannot be put back", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({
+        platform: "darwin",
+        files: published(mac, "archive"),
+        archive: bundleFiles(version),
+      })
+      const app = yield* test.bundle(test.applications, older)
+
+      const error = yield* DesktopUpdate.refresh(test.host, version).pipe(
+        Effect.provideService(FileSystem.FileSystem, failing(test.fs, app, true)),
+        Effect.flip,
+      )
+
+      // Only the parked bundle is left, outside the staging directory that was cleaned up.
+      const left = yield* test.fs.readDirectory(test.applications)
+      expect(left).toEqual([expect.stringMatching(/^\.shuvcode-desktop-previous-/)])
+      const parked = path.join(test.applications, left[0], "Shuvcode.app")
+      expect(yield* test.asar(parked)).toBe(`app ${older}`)
+      expect(error.message).toBe(
+        `The update failed and ${app} could not be put back. Your app is at ${parked}; move it back to ${app}.`,
+      )
+    }),
+  )
+
+  it.live("finishes a swap that is interrupted halfway", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({
+        platform: "darwin",
+        files: published(mac, "archive"),
+        archive: bundleFiles(version),
+      })
+      const app = yield* test.bundle(test.applications, older)
+      const moving = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+      // The old bundle is already parked when the move of the new one stalls here.
+      const stalled: FileSystem.FileSystem = {
+        ...test.fs,
+        rename: (from, to) =>
+          to === app && from.includes("unpacked")
+            ? Deferred.succeed(moving, undefined).pipe(
+                Effect.andThen(Deferred.await(proceed)),
+                Effect.andThen(test.fs.rename(from, to)),
+              )
+            : test.fs.rename(from, to),
+      }
+
+      const fiber = yield* DesktopUpdate.refresh(test.host, version).pipe(
+        Effect.provideService(FileSystem.FileSystem, stalled),
+        Effect.forkChild({ startImmediately: true }),
+      )
+      yield* Deferred.await(moving)
+      expect(yield* test.fs.exists(app)).toBe(false)
+      const interrupt = yield* Fiber.interrupt(fiber).pipe(Effect.forkChild({ startImmediately: true }))
+      yield* Deferred.succeed(proceed, undefined)
+      yield* Fiber.join(interrupt)
+
+      expect(yield* test.asar(app)).toBe(`app ${version}`)
+      expect(yield* test.fs.readDirectory(test.applications)).toEqual(["Shuvcode.app"])
+    }),
+  )
+
+  unix("unpacks a real archive with its links and modes intact", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "darwin" })
+      const appProcess = yield* AppProcess.Service
+      const source = path.join(test.root, "source")
+      yield* test.write(source, {
+        ...bundleFiles(version),
+        "Shuvcode.app/Contents/MacOS/Shuvcode": "executable",
+        "Shuvcode.app/Contents/Frameworks/Electron.framework/Versions/A/Electron": "framework",
+      })
+      yield* test.fs.chmod(path.join(source, "Shuvcode.app/Contents/MacOS/Shuvcode"), 0o755)
+      yield* test.fs.chmod(path.join(source, "Shuvcode.app/Contents/Info.plist"), 0o644)
+      yield* test.fs.symlink(
+        "A",
+        path.join(source, "Shuvcode.app/Contents/Frameworks/Electron.framework/Versions/Current"),
+      )
+      const archive = path.join(test.root, mac)
+      const packed = yield* appProcess.run(ChildProcess.make("tar", ["-czf", archive, "-C", source, "Shuvcode.app"]))
+      expect(packed.exitCode).toBe(0)
+      test.files[`${download(version)}/${mac}`] = Bun.file(archive)
+      test.files[`${download(version)}/${mac}.sha256`] = `${sha256(yield* test.fs.readFile(archive))}  ${mac}\n`
+      const app = yield* test.bundle(test.applications, older)
+
+      const result = yield* DesktopUpdate.refresh(
+        {
+          ...test.host,
+          extract: (file, directory) =>
+            DesktopUpdate.unpack(file, directory).pipe(Effect.provideService(AppProcess.Service, appProcess)),
+        },
+        version,
+      )
+
+      expect(result).toEqual({ type: "updated", path: app })
+      const frameworks = path.join(app, "Contents/Frameworks/Electron.framework/Versions")
+      expect(yield* test.fs.readLink(path.join(frameworks, "Current"))).toBe("A")
+      expect(yield* test.fs.readFileString(path.join(frameworks, "Current", "Electron"))).toBe("framework")
+      expect((yield* test.fs.stat(path.join(app, "Contents/MacOS/Shuvcode"))).mode & 0o777).toBe(0o755)
+      expect((yield* test.fs.stat(path.join(app, "Contents/Info.plist"))).mode & 0o777).toBe(0o644)
+      expect(yield* test.fs.readDirectory(test.applications)).toEqual(["Shuvcode.app"])
+    }).pipe(Effect.provide(LayerNode.compile(AppProcess.node))),
   )
 })

@@ -750,3 +750,47 @@ if (typeof OPENCODE_CLI_NAME === "string" && OPENCODE_CLI_NAME === "shuvcode-nod
     }),
   )
 }
+
+it.live("turns the Desktop refresh on from the global config documents, as Core resolves them", () =>
+  Effect.gen(function* () {
+    // An ambient OPENCODE_FLAGS would decide the flag before any config is read.
+    const ambient = process.env.OPENCODE_FLAGS
+    yield* Effect.acquireRelease(
+      Effect.sync(() => void delete process.env.OPENCODE_FLAGS),
+      () => Effect.sync(() => void (ambient === undefined || (process.env.OPENCODE_FLAGS = ambient))),
+    )
+    // The refresh reports something whenever it runs, and nothing while the flag keeps it off. This is a release
+    // build with no Desktop installed in its home, so it never gets as far as the network.
+    const refreshes = (documents: Record<string, object>, channel = "latest") =>
+      Effect.gen(function* () {
+        const test = yield* fixture().pipe(Effect.provideService(Updater.Channel, channel))
+        yield* test.fs.makeDirectory(test.global.config, { recursive: true })
+        yield* Effect.forEach(Object.entries(documents), ([name, document]) =>
+          test.fs.writeFileString(path.join(test.global.config, name), JSON.stringify(document)),
+        )
+        return (yield* test.updater.desktop("2.5.1-shuv.1")) !== undefined
+      })
+    const flag = (value: boolean) => ({ experimental: { desktop_update: value } })
+
+    expect(yield* refreshes({})).toBe(false)
+    expect(yield* refreshes({ "opencode.json": flag(true) })).toBe(true)
+    expect(yield* refreshes({ "opencode.jsonc": flag(true) })).toBe(true)
+    // opencode.jsonc outranks opencode.json, and a flag named there outranks all_flags anywhere.
+    expect(yield* refreshes({ "opencode.json": flag(true), "opencode.jsonc": flag(false) })).toBe(false)
+    expect(yield* refreshes({ "opencode.json": flag(false), "opencode.jsonc": flag(true) })).toBe(true)
+    expect(
+      yield* refreshes({ "opencode.json": { experimental: { all_flags: true } }, "opencode.jsonc": flag(false) }),
+    ).toBe(false)
+    // all_flags survives a higher document whose experimental block is about something else.
+    expect(
+      yield* refreshes({
+        "opencode.json": { experimental: { all_flags: true } },
+        "opencode.jsonc": { experimental: { rich_media: false } },
+      }),
+    ).toBe(true)
+    // config.json holds the V1 update policy and is not a config document.
+    expect(yield* refreshes({ "config.json": flag(true) })).toBe(false)
+    // Only stable builds have Desktop releases.
+    expect(yield* refreshes({ "opencode.json": flag(true) }, "beta")).toBe(false)
+  }),
+)

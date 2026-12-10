@@ -119,14 +119,21 @@ describe.concurrent("upgrade command", () => {
     expect(failed.stdout).toContain("Shuvcode Desktop was not updated. The download failed its SHA-256 check.")
     expect(failed.stdout).toContain("run shuvcode upgrade again to retry")
     expect(skipped.exitCode).toBe(0)
-    expect(skipped.stdout).toContain("Shuvcode Desktop was not updated. Release has no Desktop asset.")
+    expect(skipped.stdout).toContain("Shuvcode Desktop was not updated. The installed app is newer than this release.")
   })
 
   test("still checks Desktop when the CLI is already on the requested version", async () => {
-    const result = await cli(["v0.0.0-beta-old"], { UPGRADE_TEST_DESKTOP: "current" })
-    expect(result.exitCode).toBe(0)
-    expect(result.events).toEqual(["method", { desktop: "0.0.0-beta-old" }])
-    expect(result.stdout).toContain("Shuvcode Desktop is already 0.0.0-beta-old")
+    const [current, ahead] = await Promise.all([
+      cli(["v0.0.0-beta-old"], { UPGRADE_TEST_DESKTOP: "current" }),
+      cli(["v0.0.0-beta-old"], { UPGRADE_TEST_DESKTOP: "skipped" }),
+    ])
+    expect(current.exitCode).toBe(0)
+    expect(current.events).toEqual(["method", { desktop: "0.0.0-beta-old" }])
+    expect(current.stdout).toContain("Shuvcode Desktop is already 0.0.0-beta-old")
+    // A Desktop the refresh declines to touch, such as a newer one, does not turn the no-op upgrade into a failure.
+    expect(ahead.exitCode).toBe(0)
+    expect(ahead.events).toEqual(["method", { desktop: "0.0.0-beta-old" }])
+    expect(ahead.stdout).toContain("Shuvcode Desktop was not updated. The installed app is newer than this release.")
   })
 })
 
