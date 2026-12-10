@@ -1,9 +1,21 @@
 import { describe, expect, test } from "bun:test"
 import { Model } from "@opencode/core/model"
 import { Provider } from "@opencode/core/provider"
+import { Agent } from "@opencode/schema/agent"
 import { Config } from "@opencode/schema/config"
+import { Plugin } from "@opencode/schema/plugin"
+import { Reference } from "@opencode/schema/reference"
+import { AbsolutePath } from "@opencode/schema/schema"
 import { Schema } from "effect"
-import { REDACTED, redactConfigEntries, redactModel, redactProvider } from "../src/redact"
+import {
+  REDACTED,
+  redactAgent,
+  redactConfigEntries,
+  redactModel,
+  redactPluginInfo,
+  redactProvider,
+  redactReferenceInfo,
+} from "../src/redact"
 
 const providerID = Provider.ID.make("custom")
 const modelID = Model.ID.make("chat")
@@ -226,6 +238,35 @@ describe("redactProvider", () => {
     expect(provider.settings?.maxToken).toBe(100)
   })
 
+  test("masks numeric credentials and bearer values, including inside arrays of objects", () => {
+    const provider = redactProvider(
+      info({
+        password: 1234,
+        apiKey: 987654,
+        accounts: [{ token: 42, region: "us" }],
+        bearer: "bearer-value",
+        basicAuth: "basic-auth-value",
+        auth: "sigv4",
+        pin: 1234,
+        maxToken: 100,
+        tokenLimit: 5,
+        enabled: true,
+      }),
+    )
+    expect(provider.settings).toMatchObject({
+      password: REDACTED,
+      apiKey: REDACTED,
+      accounts: [{ token: REDACTED, region: "us" }],
+      bearer: REDACTED,
+      basicAuth: REDACTED,
+      auth: "sigv4",
+      pin: 1234,
+      maxToken: 100,
+      tokenLimit: 5,
+      enabled: true,
+    })
+  })
+
   test("returns unchanged providers and empty nested header maps by reference", () => {
     const provider = info({ baseURL: "https://api.example.com/v1", region: "us-east-1" })
     expect(redactProvider(provider)).toBe(provider)
@@ -329,7 +370,9 @@ describe("redactModel", () => {
 })
 
 describe("redactConfigEntries", () => {
-  const claims = Buffer.from(JSON.stringify({ u: "user_1", w: "wrk_1" })).toString("base64url")
+  const base64url = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
+  const claims = base64url({ u: "user_1", w: "wrk_1", d: 1 })
+  const gatewayUrl = "https://opencode.ai/console/api/integration-gateway/slack/mcp"
   const document = (info: unknown) =>
     Schema.decodeUnknownSync(Config.Document)({ type: "document", path: "/tmp/opencode.json", info })
 
@@ -341,15 +384,20 @@ describe("redactConfigEntries", () => {
         // A secret-sounding name is a name, not a secret.
         token: { request: { headers: { "X-Agent": "agent-header-value" }, body: { apiKey: "agent-body-key" } } },
       },
+      experimental: {
+        machine_relays: ["https://relay.example.com/?key=relay-secret&region=us", "https://relay2.example.com"],
+      },
       providers: {
         custom: {
+          package: "https://user:provider-package-pass@registry.example.com/provider.tgz",
           env: ["CUSTOM_API_KEY"],
           settings: { apiKey: "provider-api-key", baseURL: "https://api.example.com/v1", timeout: 1000 },
           headers: { Authorization: "provider-header-value" },
           body: { token: "provider-body-token" },
           models: {
             chat: {
-              settings: { apiKey: "model-api-key" },
+              package: "https://registry.example.com/model.tgz?token=model-package-token",
+              settings: { apiKey: "model-api-key", password: 4242 },
               headers: { "X-Model": "model-header-value" },
               variants: [{ id: "fast", headers: { "X-Variant": "variant-header-value" } }],
             },
@@ -426,6 +474,11 @@ describe("redactConfigEntries", () => {
       "reference-url-pass",
       "plugin-pass",
       "plugin-key",
+      "relay-secret",
+      "provider-package-pass",
+      "model-package-token",
+      "4242",
+      "user_1",
     ])
       expect(encoded).not.toContain(secret)
 
@@ -433,12 +486,19 @@ describe("redactConfigEntries", () => {
     expect(servers["console"]).toMatchObject({
       url: "https://opencode.ai/console/api/integration-gateway/slack/mcp",
       oauth: false,
-      headers: { Authorization: `Bearer ocgw_${claims}.${REDACTED}`, "X-Other": REDACTED },
+      headers: { Authorization: `Bearer ocgw_${base64url({ w: "wrk_1" })}.${REDACTED}`, "X-Other": REDACTED },
     })
     expect(servers["oauth"]).toMatchObject({
       oauth: { client_id: "public-client", client_secret: REDACTED, scope: "read" },
     })
-    expect(servers["local"]).toMatchObject({ environment: { GITHUB_TOKEN: REDACTED, PATH: REDACTED } })
+    expect(servers["local"]).toMatchObject({
+      command: ["mcp-server", REDACTED],
+      environment: { GITHUB_TOKEN: REDACTED, PATH: REDACTED },
+    })
+    expect(result.info.experimental?.machine_relays).toEqual([
+      "https://relay.example.com/?key=%5Bredacted%5D&region=us",
+      "https://relay2.example.com",
+    ])
     expect(result.info.shell).toBe("/bin/zsh")
     expect(result.info.agents?.["token"]?.request?.headers).toEqual({ "X-Agent": REDACTED })
     expect(result.info.providers?.["custom"]).toMatchObject({
@@ -460,6 +520,132 @@ describe("redactConfigEntries", () => {
 
     expect(result[1]).toBe(directory)
     expect(input.info.mcp?.servers?.["a"]).toMatchObject({ headers: { A: "secret-a" } })
+  })
+
+  test("keeps only the workspace claim of a Console gateway token, and only on a gateway server", () => {
+    const authorization = (server: Record<string, unknown>) => {
+      const [result] = redactConfigEntries([document({ mcp: { servers: { console: { type: "remote", ...server } } } })])
+      if (result?.type !== "document") throw new Error("Expected a config document")
+      const redacted = result.info.mcp?.servers?.["console"]
+      return redacted?.type === "remote" ? redacted.headers?.["authorization"] : undefined
+    }
+    const gateway = (token: string) => ({ url: gatewayUrl, oauth: false, headers: { authorization: token } })
+
+    expect(authorization(gateway(`Bearer ocgw_${claims}.signature`))).toBe(
+      `Bearer ocgw_${base64url({ w: "wrk_1" })}.${REDACTED}`,
+    )
+    // Malformed tokens, tokens without a workspace, and tokens outside a gateway server are masked whole.
+    expect(authorization(gateway("Bearer ocgw_!!!.signature"))).toBe(REDACTED)
+    expect(authorization(gateway(`Bearer ocgw_${base64url({ u: "user_1" })}.signature`))).toBe(REDACTED)
+    expect(authorization(gateway("Bearer oc_sk_key"))).toBe(REDACTED)
+    expect(authorization({ url: gatewayUrl, headers: { authorization: `Bearer ocgw_${claims}.signature` } })).toBe(
+      REDACTED,
+    )
+    expect(authorization({ ...gateway(`Bearer ocgw_${claims}.signature`), url: "https://mcp.example.com/mcp" })).toBe(
+      REDACTED,
+    )
+  })
+
+  test("shows only the executable of local commands", () => {
+    const command = ["node", "server.js", "--token", "argv-token", "--header", "Authorization: Bearer argv-bearer"]
+    const [result] = redactConfigEntries([
+      document({
+        mcp: { servers: { local: { type: "local", command } } },
+        lsp: { custom: { command } },
+        formatter: { custom: { command } },
+      }),
+    ])
+    if (result?.type !== "document") throw new Error("Expected a config document")
+    const masked = ["node", ...command.slice(1).map(() => REDACTED)]
+
+    expect(result.info.mcp?.servers?.["local"]).toMatchObject({ command: masked })
+    expect(result.info.lsp).toMatchObject({ custom: { command: masked } })
+    expect(result.info.formatter).toMatchObject({ custom: { command: masked } })
+  })
+
+  test("leaves already redacted documents unchanged", () => {
+    const once = redactConfigEntries([
+      document({
+        mcp: {
+          servers: {
+            console: {
+              type: "remote",
+              url: gatewayUrl,
+              oauth: false,
+              headers: { Authorization: `Bearer ocgw_${claims}.sig` },
+            },
+            local: { type: "local", command: ["mcp", "--token", "x"], environment: { TOKEN: "x" } },
+          },
+        },
+        providers: { custom: { settings: { apiKey: "key", password: 1 } } },
+        references: { repo: { repository: "https://user:pass@github.com/acme/repo.git" } },
+        experimental: { machine_relays: ["https://relay.example.com/?key=secret"] },
+      }),
+    ])
+    const twice = redactConfigEntries(once)
+
+    expect(Schema.encodeSync(Schema.Array(Config.Entry))(twice)).toEqual(
+      Schema.encodeSync(Schema.Array(Config.Entry))(once),
+    )
+  })
+})
+
+describe("route redaction", () => {
+  test("redacts agent request headers and body and keeps sampling settings", () => {
+    const agent = deepFreeze({
+      ...Agent.Info.default(Agent.ID.make("reviewer")),
+      request: {
+        settings: { temperature: 0.2, topP: 0.9, apiKey: "agent-settings-key" },
+        headers: { Authorization: "agent-header" },
+        body: { token: "agent-body", mode: "fast" },
+      },
+    })
+
+    expect(redactAgent(agent).request).toEqual({
+      settings: { temperature: 0.2, topP: 0.9, apiKey: REDACTED },
+      headers: { Authorization: REDACTED },
+      body: { token: REDACTED, mode: "fast" },
+    })
+    expect(agent.request.headers["Authorization"]).toBe("agent-header")
+  })
+
+  test("keeps reference repository URLs valid without their credentials", () => {
+    const reference = (repository: string): Reference.Info => ({
+      name: "repo",
+      path: AbsolutePath.make("/tmp/repo"),
+      source: { type: "git", repository },
+    })
+    const redacted = redactReferenceInfo(reference("https://user:reference-pass@github.com/acme/repo.git?token=t"))
+
+    expect(redacted.source).toEqual({
+      type: "git",
+      repository: "https://%5Bredacted%5D:%5Bredacted%5D@github.com/acme/repo.git?token=%5Bredacted%5D",
+    })
+    expect(redactReferenceInfo(redacted)).toEqual(redacted)
+    const plain = reference("git@github.com:acme/repo.git")
+    expect(redactReferenceInfo(plain)).toBe(plain)
+  })
+
+  test("redacts package plugin targets and their failure text", () => {
+    const target = "git+https://user:plugin-pass@github.com/acme/plugin.git"
+    const plugin: Plugin.Info = {
+      source: { type: "package", target },
+      features: { server: true },
+      state: { status: "failed", error: `Could not install ${target}`, ref: "err_1" },
+    }
+    const redacted = "git+https://%5Bredacted%5D:%5Bredacted%5D@github.com/acme/plugin.git"
+
+    expect(redactPluginInfo(plugin)).toEqual({
+      source: { type: "package", target: redacted },
+      features: { server: true },
+      state: { status: "failed", error: `Could not install ${redacted}`, ref: "err_1" },
+    })
+    const plain: Plugin.Info = {
+      source: { type: "package", target: "acme-plugin" },
+      features: {},
+      state: { status: "active" },
+    }
+    expect(redactPluginInfo(plain)).toBe(plain)
   })
 })
 

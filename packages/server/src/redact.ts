@@ -1,7 +1,11 @@
 import type { Model } from "@opencode/core/model"
 import type { Provider } from "@opencode/core/provider"
+import type { Agent } from "@opencode/schema/agent"
 import { Config } from "@opencode/schema/config"
-import { Schema } from "effect"
+import type { Plugin } from "@opencode/schema/plugin"
+import type { Reference } from "@opencode/schema/reference"
+import { Option, Result, Schema } from "effect"
+import { Base64Url } from "effect/encoding"
 
 export const REDACTED = "[redacted]"
 
@@ -17,6 +21,9 @@ const secretKeys = new Set([
   "passphrase",
   "credential",
   "credentials",
+  "bearer",
+  "basicauth",
+  "authkey",
 ])
 const secretSuffixes = [
   "token",
@@ -35,7 +42,12 @@ const secretSuffixes = [
   "passphrase",
   "credential",
   "credentials",
+  "bearer",
+  "basicauth",
+  "authkey",
 ]
+// Secret-named keys that hold limits, such as `maxToken`, keep their numbers.
+const limitKey = /^(?:max|min)|(?:limit|count|budget)$/
 const secretQueryKeys = new Set(["key", "sig", "signature", "auth", "code"])
 const pemPrivateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/
 
@@ -99,6 +111,44 @@ function redactVariant(variant: Model.Info["variants"][number]): Model.Info["var
   }
 }
 
+export function redactAgent(agent: Agent.Info): Agent.Info {
+  return {
+    ...agent,
+    request: {
+      settings: redactRecord(agent.request.settings, providerPassthrough),
+      headers: redactHeaders(agent.request.headers),
+      body: redactRecord(agent.request.body),
+    },
+  }
+}
+
+export function redactReferenceInfo(reference: Reference.Info): Reference.Info {
+  if (reference.source.type !== "git") return reference
+  const repository = redactUrl(reference.source.repository)
+  if (repository === reference.source.repository) return reference
+  return { ...reference, source: { ...reference.source, repository } }
+}
+
+export function redactPluginInfo(plugin: Plugin.Info): Plugin.Info {
+  if (plugin.source.type !== "package") return plugin
+  const target = redactUrl(plugin.source.target)
+  if (target === plugin.source.target) return plugin
+  return {
+    ...plugin,
+    source: { ...plugin.source, target },
+    state:
+      plugin.state.status === "failed"
+        ? {
+            ...plugin.state,
+            error: plugin.state.error.replaceAll(plugin.source.target, target),
+            ...(plugin.state.ref === undefined
+              ? {}
+              : { ref: plugin.state.ref.replaceAll(plugin.source.target, target) }),
+          }
+        : plugin.state,
+  }
+}
+
 type ConfigInfo = (typeof Config.Document.Encoded)["info"]
 type ConfigProvider = NonNullable<ConfigInfo["providers"]>[string]
 type ConfigMcpServer = NonNullable<NonNullable<ConfigInfo["mcp"]>["servers"]>[string]
@@ -149,18 +199,23 @@ function redactConfigInfo(info: ConfigInfo): ConfigInfo {
     ...(info.references === undefined ? {} : { references: mapValues(info.references, redactReference) }),
     ...(info.plugins === undefined ? {} : { plugins: info.plugins.map(redactPlugin) }),
     ...(info.providers === undefined ? {} : { providers: mapValues(info.providers, redactConfigProvider) }),
+    ...(info.experimental?.machine_relays === undefined || info.experimental.machine_relays === false
+      ? {}
+      : { experimental: { ...info.experimental, machine_relays: info.experimental.machine_relays.map(redactUrl) } }),
   }
 }
 
 function redactConfigProvider(provider: ConfigProvider): ConfigProvider {
   return {
     ...provider,
+    ...(provider.package === undefined ? {} : { package: redactString(provider.package) }),
     ...redactOverlays(provider, providerPassthrough),
     ...(provider.models === undefined
       ? {}
       : {
           models: mapValues(provider.models, (model) => ({
             ...model,
+            ...(model.package === undefined ? {} : { package: redactString(model.package) }),
             ...redactOverlays(model, modelPassthrough),
             ...(model.variants === undefined
               ? {}
@@ -194,13 +249,23 @@ function redactMcpServer(server: ConfigMcpServer): ConfigMcpServer {
   if (server.type === "local")
     return {
       ...server,
-      command: server.command.map(redactString),
+      command: redactCommand(server.command),
       ...(server.environment === undefined ? {} : { environment: redactHeaders(server.environment) }),
     }
+  const gateway = isConsoleGateway(server)
   return {
     ...server,
     url: redactString(server.url),
-    ...(server.headers === undefined ? {} : { headers: redactMcpHeaders(server.headers) }),
+    ...(server.headers === undefined
+      ? {}
+      : {
+          headers: Object.fromEntries(
+            Object.entries(server.headers).map(([name, value]) => [
+              name,
+              gateway && name.toLowerCase() === "authorization" ? redactGatewayAuthorization(value) : REDACTED,
+            ]),
+          ),
+        }),
     ...(server.oauth === undefined || server.oauth === false ? {} : { oauth: redactRecord(server.oauth) }),
   }
 }
@@ -209,7 +274,7 @@ function redactLsp(entry: ConfigLsp): ConfigLsp {
   if (!("command" in entry)) return entry
   return {
     ...entry,
-    command: entry.command.map(redactString),
+    command: redactCommand(entry.command),
     ...(entry.env === undefined ? {} : { env: redactHeaders(entry.env) }),
     ...(entry.initialization === undefined ? {} : { initialization: redactRecord(entry.initialization) }),
   }
@@ -218,7 +283,7 @@ function redactLsp(entry: ConfigLsp): ConfigLsp {
 function redactFormatter(entry: ConfigFormatter): ConfigFormatter {
   return {
     ...entry,
-    ...(entry.command === undefined ? {} : { command: entry.command.map(redactString) }),
+    ...(entry.command === undefined ? {} : { command: redactCommand(entry.command) }),
     ...(entry.environment === undefined ? {} : { environment: redactHeaders(entry.environment) }),
   }
 }
@@ -238,6 +303,11 @@ function redactPlugin(plugin: ConfigPlugin): ConfigPlugin {
   }
 }
 
+// Arguments can carry tokens in any form (`--token x`, `--header "Authorization: ..."`), so only the executable shows.
+function redactCommand(command: readonly string[]) {
+  return command.map((arg, index) => (index === 0 ? redactString(arg) : REDACTED))
+}
+
 function mapValues<T>(record: Readonly<Record<string, T>>, map: (value: T) => T) {
   return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]))
 }
@@ -253,6 +323,7 @@ function redactRecord<T extends Readonly<Record<string, unknown>>>(
 }
 
 function redactValue(value: unknown, key: string): unknown {
+  if (typeof value === "number" && isSecretKey(key) && !limitKey.test(normalizeKey(key))) return REDACTED
   if (preserved(value)) return value
   if (isSecretKey(key)) return REDACTED
   const normalized = normalizeKey(key)
@@ -308,15 +379,39 @@ function redactHeaders(headers: Readonly<Record<string, string>>) {
   return next.every(([, value], index) => value === entries[index]?.[1]) ? headers : Object.fromEntries(next)
 }
 
-// Console's gateway token is `ocgw_<base64url claims>.<signature>`. The app reads the workspace from the claims, which
-// grant nothing without the signature.
-function redactMcpHeaders(headers: Readonly<Record<string, string>>) {
-  return Object.fromEntries(
-    Object.entries(headers).map(([name, value]) => {
-      const claims = name.toLowerCase() === "authorization" ? /^Bearer ocgw_[^.]+\./.exec(value)?.[0] : undefined
-      return [name, claims === undefined ? REDACTED : `${claims}${REDACTED}`]
-    }),
+// Console delivers gateway servers as `<console>/api/integration-gateway/<slug>/mcp` with `oauth: false`, the same
+// shape the app recognizes.
+function isConsoleGateway(server: Extract<ConfigMcpServer, { type: "remote" }>) {
+  return (
+    server.oauth === false &&
+    URL.canParse(server.url) &&
+    /\/api\/integration-gateway\/[^/]+\/mcp$/.test(new URL(server.url).pathname)
   )
+}
+
+// Console's gateway token is `ocgw_<base64url claims>.<signature>`. The app reads the workspace (`w`) from the claims,
+// so only that claim is kept, without the signature that would make the token usable.
+function redactGatewayAuthorization(value: string) {
+  const claims = /^Bearer ocgw_([^.]+)\./.exec(value)?.[1]
+  const decoded = claims === undefined ? undefined : Result.getOrUndefined(Base64Url.decodeString(claims))
+  const workspace = decoded === undefined ? undefined : Option.getOrUndefined(decodeGatewayClaims(decoded))?.w
+  if (workspace === undefined) return REDACTED
+  return `Bearer ocgw_${Base64Url.encode(JSON.stringify({ w: workspace }))}.${REDACTED}`
+}
+
+const decodeGatewayClaims = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ w: Schema.String })))
+
+/** Keeps a URL valid: credentials and secret query values become placeholders instead of the whole URL. */
+function redactUrl(value: string) {
+  if (!hasSensitiveUrl(value)) return value
+  if (!URL.canParse(value)) return REDACTED
+  const url = new URL(value)
+  if (url.username !== "") url.username = REDACTED
+  if (url.password !== "") url.password = REDACTED
+  Array.from(url.searchParams.keys())
+    .filter(isSecretQueryKey)
+    .forEach((key) => url.searchParams.set(key, REDACTED))
+  return url.toString()
 }
 
 function maskStrings(value: unknown): unknown {

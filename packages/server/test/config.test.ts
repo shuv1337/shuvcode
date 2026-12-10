@@ -331,7 +331,9 @@ it.live("redacts secrets from config reads and keeps them through an update", ()
     if (!document) throw new Error("Expected the global config document")
     expect(document.info.mcp?.servers?.["console"]).toMatchObject({
       url: "https://opencode.ai/console/api/integration-gateway/slack/mcp",
-      headers: { authorization: `Bearer ocgw_${claims}.[redacted]` },
+      headers: {
+        authorization: `Bearer ocgw_${Buffer.from(JSON.stringify({ w: "wrk_1" })).toString("base64url")}.[redacted]`,
+      },
     })
     expect(document.info.mcp?.servers?.["oauth"]).toMatchObject({
       oauth: { client_id: "public-client", client_secret: "[redacted]" },
@@ -358,6 +360,61 @@ it.live("redacts secrets from config reads and keeps them through an update", ()
     const after = yield* read
     expect(after).toContain('"shell":"/bin/zsh"')
     secrets.forEach((secret) => expect(after).not.toContain(secret))
+  }),
+)
+
+it.live("redacts credentials from agent, reference and plugin reads", () =>
+  Effect.gen(function* () {
+    const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-config-routes-redact-")))
+    const global = path.join(tmp.path, "global")
+    yield* Effect.promise(() => fs.mkdir(global, { recursive: true }))
+    yield* Effect.promise(() =>
+      fs.writeFile(
+        path.join(global, "opencode.json"),
+        JSON.stringify({
+          agents: {
+            reviewer: {
+              description: "Reviews changes",
+              request: { headers: { Authorization: "agent-header-secret" }, body: { token: "agent-body-secret" } },
+            },
+          },
+          references: { repo: { repository: "https://user:reference-secret@example.com/acme/repo.git" } },
+          // Port 9 refuses the connection, so the plugin fails without network access.
+          plugins: ["git+https://user:plugin-secret@127.0.0.1:9/acme/missing-plugin.git"],
+        }),
+      ),
+    )
+    const server = yield* startServer(global)
+    // Config agents, references and plugins activate after the server answers, so read until each one is listed.
+    const read = (route: string, ready: (text: string) => boolean) =>
+      Effect.promise(async () => {
+        const url = new URL(route, server.base)
+        url.searchParams.set("location[directory]", global)
+        const deadline = Date.now() + 15_000
+        while (true) {
+          const text = await fetch(url, { headers: server.headers }).then((response) => response.text())
+          if (ready(text) || Date.now() > deadline) return text
+          await Bun.sleep(50)
+        }
+      })
+
+    const agents = yield* read("/api/agent", (text) => text.includes('"reviewer"'))
+    expect(agents).toContain('"reviewer"')
+    expect(agents).toContain('"Authorization":"[redacted]"')
+    expect(agents).not.toContain("agent-header-secret")
+    expect(agents).not.toContain("agent-body-secret")
+    const agent = yield* read("/api/agent/reviewer", () => true)
+    expect(agent).toContain('"Authorization":"[redacted]"')
+    expect(agent).not.toContain("agent-header-secret")
+    expect(agent).not.toContain("agent-body-secret")
+
+    const references = yield* read("/api/reference", (text) => text.includes("acme/repo"))
+    expect(references).toContain("https://%5Bredacted%5D:%5Bredacted%5D@example.com/acme/repo.git")
+    expect(references).not.toContain("reference-secret")
+
+    const plugins = yield* read("/api/plugin", (text) => text.includes("missing-plugin"))
+    expect(plugins).toContain("git+https://%5Bredacted%5D:%5Bredacted%5D@127.0.0.1:9/acme/missing-plugin.git")
+    expect(plugins).not.toContain("plugin-secret")
   }),
 )
 
