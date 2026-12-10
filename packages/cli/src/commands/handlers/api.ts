@@ -1,6 +1,7 @@
 import { EOL } from "node:os"
 import type { Writable } from "node:stream"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
+import { errorReported } from "effect/Runtime"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
@@ -44,10 +45,12 @@ export default Runtime.handler(
     yield* Effect.tryPromise({
       try: () => writeBody(response.body, process.stdout),
       catch: (cause) =>
-        new Error(`Failed to read the response to ${request.method} ${request.path}; the output is incomplete`, {
-          cause,
+        new IncompleteOutputError({
+          method: request.method,
+          path: request.path,
+          reason: cause instanceof Error ? cause.message : String(cause),
         }),
-    })
+    }).pipe(Effect.tapError((error) => Effect.sync(() => process.stderr.write(error.message + EOL))))
     if (!response.ok) {
       process.stderr.write(`HTTP ${response.status} ${response.statusText}${EOL}`)
       process.exitCode = 1
@@ -55,24 +58,67 @@ export default Runtime.handler(
   }),
 )
 
+/** The response body or stdout failed partway, so stdout holds only part of the response. Reported on one line. */
+export class IncompleteOutputError extends Schema.TaggedError<IncompleteOutputError>()("Cli.IncompleteOutputError", {
+  method: Schema.String,
+  path: Schema.String,
+  reason: Schema.String,
+}) {
+  override readonly [errorReported] = false
+
+  override get message() {
+    return `The output of ${this.method} ${this.path} is incomplete: ${this.reason}`
+  }
+}
+
 // Write each chunk as it arrives so streaming responses such as `/api/event` show up before they end. A stream like that
-// never ends on its own, so stop reading once the output closes (`| head -1`). A slow reader pauses the response instead
-// of buffering all of it here.
+// never ends on its own, so stop reading once the reader goes away (`| head -1`); that is a clean end, while any other
+// output failure (a full disk) rejects. A slow reader pauses the response instead of buffering all of it here.
 export async function writeBody(body: ReadableStream<Uint8Array> | null, output: Writable) {
   if (!body) return
   const reader = body.getReader()
-  const stop = () => void reader.cancel().catch(() => {})
-  output.once("error", stop).once("close", stop)
-  let last: number | undefined
-  while (true) {
-    const result = await reader.read()
-    if (result.done) break
-    if (result.value.length === 0) continue
-    last = result.value[result.value.length - 1]
-    if (!output.write(result.value) && !output.destroyed) await drained(output)
+  const state = { failure: undefined as Error | undefined, pending: 0, closed: false, idle: () => {} }
+  const stop = (error?: Error | null) => {
+    if (error && !readerGone(error)) state.failure ??= error
+    void reader.cancel().catch(() => {})
   }
-  output.off("error", stop).off("close", stop)
-  if (last !== undefined && last !== 0x0a && output.writable) output.write(EOL)
+  // Every write reports its own result, so a failure is seen even when it lands after the last chunk.
+  const write = (chunk: Uint8Array | string) => {
+    state.pending++
+    return output.write(chunk, (error) => {
+      if (error) stop(error)
+      state.pending--
+      if (state.pending === 0) state.idle()
+    })
+  }
+  const onError = (error: Error) => stop(error)
+  const onClose = () => {
+    state.closed = true
+    stop()
+    state.idle()
+  }
+  output.on("error", onError).on("close", onClose)
+  try {
+    let last: number | undefined
+    while (true) {
+      const result = await reader.read()
+      if (result.done) break
+      if (result.value.length === 0) continue
+      last = result.value[result.value.length - 1]
+      if (!write(result.value) && !output.destroyed) await drained(output)
+    }
+    if (!state.failure && last !== undefined && last !== 0x0a && output.writable) write(EOL)
+    if (state.pending > 0 && !state.closed) await new Promise<void>((resolve) => (state.idle = resolve))
+    // A failed write also emits `error` after its callback; let it reach the listener before removing it.
+    if (state.failure) await new Promise((resolve) => setImmediate(resolve))
+  } finally {
+    output.off("error", onError).off("close", onClose)
+  }
+  if (state.failure) throw state.failure
+}
+
+function readerGone(error: Error) {
+  return "code" in error && (error.code === "EPIPE" || error.code === "ERR_STREAM_DESTROYED")
 }
 
 // Closing or failing the output also ends the wait: `stop` has cancelled the body by then.

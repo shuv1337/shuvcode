@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
+import { existsSync } from "node:fs"
+import { EOL } from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { OPENCODE_VERSION } from "../src/version"
 import { isolatedEnv } from "./fixture/environment"
@@ -31,7 +34,7 @@ test("api writes a response much larger than a pipe in full", async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   await using _server = { [Symbol.asyncDispose]: () => new Promise<void>((resolve) => server.close(() => resolve())) }
   const address = server.address() as AddressInfo
-  const run = async (route: string) => {
+  const run = async (route: string, stdout: "pipe" | ReturnType<typeof Bun.file> = "pipe") => {
     const child = Bun.spawn(
       [
         process.execPath,
@@ -43,25 +46,37 @@ test("api writes a response much larger than a pipe in full", async () => {
         "--server",
         `http://127.0.0.1:${address.port}`,
       ],
-      { cwd: root.path, env: isolatedEnv(root.path), stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+      { cwd: root.path, env: isolatedEnv(root.path), stdin: "ignore", stdout, stderr: "pipe" },
     )
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
+    const [text, stderr, code] = await Promise.all([
+      child.stdout instanceof ReadableStream ? new Response(child.stdout).text() : "",
       new Response(child.stderr).text(),
       child.exited,
     ])
-    return { stdout, stderr, code }
+    return { stdout: text, stderr, code }
   }
+  // Linux has a device that fails every write with ENOSPC.
+  const full = existsSync("/dev/full") ? Bun.file("/dev/full") : undefined
 
-  const [large, broken] = await Promise.all([run("/api/large"), run("/api/broken")])
+  const [large, broken, disk] = await Promise.all([
+    run("/api/large"),
+    run("/api/broken"),
+    full ? run("/api/large", full) : undefined,
+  ])
 
   expect(large.stderr).toBe("")
   expect(large.code).toBe(0)
-  expect(large.stdout.length).toBe(body.length + 1)
+  expect(large.stdout.length).toBe(body.length + EOL.length)
   expect(JSON.parse(large.stdout).data).toHaveLength(size)
 
-  expect(broken.stderr).toContain("Failed to read the response to GET /api/broken; the output is incomplete")
+  expect(broken.stderr).toStartWith("The output of GET /api/broken is incomplete: ")
+  expect(broken.stderr.trim().split("\n")).toHaveLength(1)
   expect(broken.code).toBe(1)
+
+  if (!disk) return
+  expect(disk.stderr).toStartWith("The output of GET /api/large is incomplete: ")
+  expect(disk.stderr.trim().split("\n")).toHaveLength(1)
+  expect(disk.code).toBe(1)
 })
 
 const runtimes = [
@@ -75,7 +90,7 @@ test.each(runtimes)("flushAndExit waits for a slow reader under $name", async (r
   await Bun.write(
     script,
     [
-      `import { flushAndExit } from ${JSON.stringify(path.join(import.meta.dir, "../src/flush-exit.ts"))}`,
+      `import { flushAndExit } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "../src/flush-exit.ts")).href)}`,
       `process.stdout.write("a".repeat(${size}))`,
       `process.stderr.write("queued\\n")`,
       "process.exitCode = 3",

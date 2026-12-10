@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { once } from "node:events"
 import { EOL } from "node:os"
-import { PassThrough } from "node:stream"
+import { PassThrough, Writable } from "node:stream"
 import { rawRequest, resolveOperation, writeBody } from "./api"
 
 describe("api request resolution", () => {
@@ -100,6 +100,28 @@ describe("api response output", () => {
     await expect(writeBody(body, output)).rejects.toThrow("socket closed")
   })
 
+  test("ends cleanly when the reader goes away (EPIPE) and stops reading", async () => {
+    const cancelled = Promise.withResolvers<void>()
+    const body = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.enqueue(new Uint8Array(1024)),
+      cancel: () => cancelled.resolve(),
+    })
+    await writeBody(body, failing("EPIPE", 4096))
+    await cancelled.promise
+  })
+
+  test("rejects when stdout fails for any other reason, even on the last write", async () => {
+    const chunks = (count: number) => {
+      let sent = 0
+      return new ReadableStream<Uint8Array>({
+        pull: (controller) => (sent++ < count ? controller.enqueue(new Uint8Array(1024)) : controller.close()),
+      })
+    }
+    await expect(writeBody(chunks(64), failing("ENOSPC", 4096))).rejects.toMatchObject({ code: "ENOSPC" })
+    // Only the newline after the body fails, once the body has been read in full.
+    await expect(writeBody(chunks(1), failing("ENOSPC", 1024))).rejects.toMatchObject({ code: "ENOSPC" })
+  })
+
   test("stops reading a stream that never ends once the output closes", async () => {
     const output = new PassThrough()
     const cancelled = Promise.withResolvers<void>()
@@ -116,3 +138,15 @@ describe("api response output", () => {
     await cancelled.promise
   })
 })
+
+// Accepts `limit` bytes, then fails every write with `code`, the way a closed pipe or a full disk does.
+function failing(code: string, limit: number) {
+  let accepted = 0
+  return new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      accepted += chunk.length
+      if (accepted <= limit) return callback()
+      callback(Object.assign(new Error(`write ${code}`), { code }))
+    },
+  })
+}
