@@ -58,18 +58,18 @@ export const Plugin = {
               return yield* Effect.gen(function* () {
                 yield* permission.assert({
                   action: name,
-                  ...(yield* skills.approval(skill.id)),
+                  ...skill.approval,
                   ...Permission.invocation(context),
                 })
                 const { directory, output: content } = yield* Skill.prepare(
                   fs,
-                  { ...skill, content: yield* skills.instructions(skill.id) },
-                  yield* skills.files(skill.id),
+                  { ...skill.info, content: yield* skill.instructions },
+                  skill.files,
                 )
                 return {
                   output: { directory, content },
                   content,
-                  metadata: { name: skill.name, directory },
+                  metadata: { name: skill.info.name, directory },
                 }
               }).pipe(Effect.mapError((error) => unableToLoad(input.id, error)))
             }),

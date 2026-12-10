@@ -26,6 +26,7 @@ import { remote, until, world, worldWith, type Place } from "./harness"
 const it = testEffect(Layer.empty)
 const deploy = Skill.ID.make("team:deploy")
 const listed = (place: Place) => place.skills.list().pipe(Effect.map((list) => list.map((skill) => skill.id)))
+const deployment = (place: Place) => place.skills.snapshot(deploy).pipe(Effect.flatMap(Effect.fromNullishOr))
 
 describe("McpSkillPlugin.parseEntry", () => {
   const server = Mcp.ServerName.make("team")
@@ -116,14 +117,14 @@ describe("MCP skills", () => {
       yield* until("the skill", place.skills.list(), (list) => list.some((skill) => skill.id === deploy))
 
       expect(yield* place.skills.resolve("team:skill://billing/disputes/SKILL.md")).toMatchObject({
-        id: Skill.ID.make("team:billing.disputes"),
+        info: { id: Skill.ID.make("team:billing.disputes") },
       })
       expect(yield* place.skills.content(Skill.ID.make("team:billing.disputes"))).toBe("# Disputes\n")
       expect((yield* place.skills.resolve("team:skill://billing/missing/SKILL.md").pipe(Effect.flip))._tag).toBe(
         "Skill.LoadError",
       )
 
-      const approval = yield* place.skills.approval(deploy)
+      const { approval } = yield* deployment(place)
       expect(approval.resources).toEqual([deploy, expect.stringMatching(/^team:deploy@sha256:[0-9a-f]{64}$/)])
       const defaults = Agent.Info.default(Agent.ID.make("build")).permissions
       expect(PermissionPolicy.evaluateAll(PermissionPolicy.fromRules(defaults), "skill", approval.resources)).toBe(
@@ -166,7 +167,7 @@ describe("MCP skills", () => {
       yield* until("the skill", listed(place), (ids) => ids.includes(deploy))
 
       // Every MCP skill version asks unless its approval was saved; an ask counts as declined here.
-      const saved = [...(yield* place.skills.approval(deploy)).save]
+      const saved = [...(yield* deployment(place)).approval.save]
       const asked: string[][] = []
       const policy = () =>
         PermissionPolicy.fallback(
@@ -219,7 +220,7 @@ describe("MCP skills", () => {
       expect(asked).toEqual([[deploy, expect.stringMatching(/^team:deploy@sha256:/)]])
       expect(asked[0]?.[1]).not.toBe(saved[0])
 
-      saved.push(...(yield* place.skills.approval(deploy)).save)
+      saved.push(...(yield* deployment(place)).approval.save)
       const approved = yield* load
       expect(approved.status).toBe("completed")
       expect(text(approved).join("\n")).toContain("Run scripts/run.sh.\nThen check the logs.")

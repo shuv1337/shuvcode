@@ -65,13 +65,12 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
         // Resolves an MCP skill named by its `<server>:<SKILL.md URI>` too, failing with why it couldn't load.
         const skill = yield* skillService.resolve(attachment.id)
         if (!skill) return yield* new SkillNotFoundError({ skill: attachment.id })
-        prepared.set(skill.id, skill.name)
-        const content = yield* skillService.instructions(skill.id)
-        const files = yield* skillService.files(skill.id)
+        prepared.set(skill.info.id, skill.info.name)
+        const content = yield* skill.instructions
         return {
-          id: skill.id,
-          name: skill.name,
-          text: (yield* Skill.prepare(fs, { ...skill, content }, files).pipe(Effect.orDie)).output,
+          id: skill.info.id,
+          name: skill.info.name,
+          text: (yield* Skill.prepare(fs, { ...skill.info, content }, skill.files).pipe(Effect.orDie)).output,
           mention: attachment.mention,
         }
       }),

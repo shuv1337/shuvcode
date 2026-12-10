@@ -71,14 +71,13 @@ export const Plugin = {
               if (Skill.isUri(input.path)) {
                 const parsed = Skill.parseAddress(input.path)
                 if (!parsed) return yield* new ToolFailure({ message: `File not found: ${input.path}` })
-                const id = parsed.id
-                const skill = yield* skills.get(id)
-                if (!skill || Skill.locate(skill)._tag !== "virtual")
+                const skill = yield* skills.snapshot(parsed.id)
+                if (!skill || Skill.locate(skill.info)._tag !== "virtual")
                   return yield* new ToolFailure({ message: `File not found: ${input.path}` })
-                const files = [Skill.manifest, ...((yield* skills.files(id)) ?? [])]
+                const files = [Skill.manifest, ...skill.files]
                 yield* permission.assert({
                   action: "skill",
-                  ...(yield* skills.approval(skill.id)),
+                  ...skill.approval,
                   ...Permission.invocation(context),
                 })
                 yield* permission.assert({
@@ -92,7 +91,7 @@ export const Plugin = {
                 yield* Effect.forEach(
                   files,
                   (file) =>
-                    (file === parsed.file ? skills.read(id, file) : Effect.succeed(new Uint8Array())).pipe(
+                    (file === parsed.file ? skill.read(file) : Effect.succeed(new Uint8Array())).pipe(
                       Effect.mapError(
                         (error) =>
                           new ToolFailure({

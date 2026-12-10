@@ -196,6 +196,44 @@ type Entry = {
   readonly origin?: Origin
 }
 
+/** The metadata and loaders for one registry entry, retained across reloads. */
+export interface Snapshot {
+  readonly info: Info
+  /** Check policy against the ID and version, but save approval for the exact version. */
+  readonly approval: { resources: string[]; save: string[] }
+  readonly files: ReadonlyArray<FilePath>
+  readonly instructions: Effect.Effect<string, LoadError>
+  readonly read: (file: FilePath) => Effect.Effect<Uint8Array, FileNotFoundError | LoadError>
+}
+
+const content = (entry: Entry) =>
+  // A plugin can set `content` on a lazy skill, and what it set wins.
+  entry.load && !entry.info.content ? entry.load : Effect.succeed(entry.info.content)
+
+const read = Effect.fn("Skill.read")(function* (entry: Entry, file: FilePath) {
+  const value = file === manifest ? content(entry) : entry.files.get(file)
+  if (value === undefined) return yield* new FileNotFoundError({ skill: entry.info.id, file })
+  const loaded = typeof value === "string" || value instanceof Uint8Array ? value : yield* value
+  return typeof loaded === "string" ? new TextEncoder().encode(loaded) : loaded
+})
+
+function snapshot(entry: Entry): Snapshot {
+  const id = entry.info.id
+  const origin = entry.origin
+  const versioned = origin && `${id}@${origin.version}`
+  return {
+    info: entry.info,
+    approval: versioned ? { resources: [id, versioned], save: [versioned] } : { resources: [id], save: [id] },
+    files: Array.from(entry.files.keys()),
+    instructions: content(entry).pipe(
+      Effect.map((body) =>
+        origin ? `This skill comes from MCP server "${origin.server}", not from this machine.\n\n${body}` : body,
+      ),
+    ),
+    read: (file) => read(entry, file),
+  }
+}
+
 export type Data = {
   entries: Map<ID, Entry>
   resolvers: Resolver[]
@@ -217,6 +255,7 @@ export type Editor = {
 
 export interface Interface extends State.Transformable<Editor> {
   readonly get: (id: ID) => Effect.Effect<Info | undefined>
+  readonly snapshot: (id: ID) => Effect.Effect<Snapshot | undefined>
   /** The skill's SKILL.md body, loaded when the skill doesn't have it inline. */
   readonly content: (id: ID) => Effect.Effect<string, LoadError>
   /** Paths of the skill's virtual files besides SKILL.md. */
@@ -228,14 +267,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly read: (id: ID, file: FilePath) => Effect.Effect<Uint8Array, NotFoundError | FileNotFoundError | LoadError>
   readonly list: () => Effect.Effect<Info[]>
   /** The skill with this ID, or the one a resolver finds for it. */
-  readonly resolve: (id: string) => Effect.Effect<Info | undefined, LoadError>
-  /**
-   * What the `skill` permission is checked against: the ID, plus `<id>@<version>` for a skill that has a version.
-   * Approving saves the exact version, so a changed skill is asked about again.
-   */
-  readonly approval: (id: ID) => Effect.Effect<{ resources: string[]; save: string[] }>
-  /** The body as the model is given it: `content`, led by where the skill came from when that isn't this machine. */
-  readonly instructions: (id: ID) => Effect.Effect<string, LoadError>
+  readonly resolve: (id: string) => Effect.Effect<Snapshot | undefined, LoadError>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Skill") {}
@@ -292,56 +324,42 @@ const layer = Layer.effect(
       ),
     })
 
-    const content = Effect.fn("Skill.content")(function* (id: ID) {
-      const entry = state.get().entries.get(id)
-      if (!entry) return ""
-      // A plugin can set `content` on a lazy skill, and what it set wins.
-      if (!entry.load || entry.info.content) return entry.info.content
-      return yield* entry.load
-    })
-
     return Service.of({
       transform: state.transform,
       reload: state.reload,
       get: Effect.fn("Skill.get")(function* (id) {
         return state.get().entries.get(id)?.info
       }),
-      content,
+      snapshot: Effect.fn("Skill.snapshot")(function* (id) {
+        const entry = state.get().entries.get(id)
+        return entry && snapshot(entry)
+      }),
+      content: Effect.fn("Skill.content")(function* (id) {
+        const entry = state.get().entries.get(id)
+        return entry ? yield* content(entry) : ""
+      }),
       files: Effect.fn("Skill.files")(function* (id) {
         const entry = state.get().entries.get(id)
         return entry && Array.from(entry.files.keys())
       }),
-      read: Effect.fn("Skill.read")(function* (id, file) {
+      read: Effect.fnUntraced(function* (id, file) {
         const entry = state.get().entries.get(id)
         if (!entry) return yield* new NotFoundError({ skill: id })
-        const value = file === manifest ? yield* content(id) : entry.files.get(file)
-        if (value === undefined) return yield* new FileNotFoundError({ skill: id, file })
-        const loaded = typeof value === "string" || value instanceof Uint8Array ? value : yield* value
-        return typeof loaded === "string" ? new TextEncoder().encode(loaded) : loaded
+        return yield* read(entry, file)
       }),
       list: Effect.fn("Skill.list")(function* () {
         return Array.from(state.get().entries.values(), (entry) => entry.info)
       }),
       resolve: Effect.fn("Skill.resolve")(function* (id) {
         const known = state.get().entries.get(ID.make(id))
-        if (known) return known.info
+        if (known) return snapshot(known)
         for (const resolver of state.get().resolvers) {
           const found = yield* resolver(id)
-          if (found) return state.get().entries.get(found)?.info
+          if (!found) continue
+          const entry = state.get().entries.get(found)
+          return entry && snapshot(entry)
         }
         return undefined
-      }),
-      approval: Effect.fn("Skill.approval")(function* (id) {
-        const origin = state.get().entries.get(id)?.origin
-        if (!origin) return { resources: [id], save: [id] }
-        const versioned = `${id}@${origin.version}`
-        return { resources: [id, versioned], save: [versioned] }
-      }),
-      instructions: Effect.fn("Skill.instructions")(function* (id) {
-        const body = yield* content(id)
-        const origin = state.get().entries.get(id)?.origin
-        if (!origin) return body
-        return `This skill comes from MCP server "${origin.server}", not from this machine.\n\n${body}`
       }),
     })
   }),

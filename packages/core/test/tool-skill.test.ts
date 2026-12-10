@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer } from "effect"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Permission } from "@opencode/core/permission"
@@ -66,6 +66,69 @@ describe("SkillTool", () => {
     ),
   )
 
+  it.effect("keeps an approved skill call on the registry entry it asked for", () =>
+    Effect.gen(function* () {
+      const requested = yield* Deferred.make<Permission.AssertInput>()
+      const approve = yield* Deferred.make<void>()
+      const assertions: Permission.AssertInput[] = []
+      const permission = permissionLayer({
+        assert: (input) =>
+          Effect.gen(function* () {
+            assertions.push(input)
+            yield* Deferred.succeed(requested, input)
+            yield* Deferred.await(approve)
+          }),
+      })
+      const layer = AppNodeBuilder.build(
+        LayerNode.group([Tool.node, skillToolNode, Skill.node]),
+        toolNodeReplacements(permission),
+      )
+
+      yield* Effect.gen(function* () {
+        const skills = yield* Skill.Service
+        const tools = yield* Tool.Service
+        const id = Skill.ID.make("docs:guide")
+        const info = {
+          id,
+          name: Skill.Name.make("Guide"),
+          description: "Guide",
+          path: AbsolutePath.make(Skill.uri(id, Skill.manifest)),
+        }
+        const current = { version: "first", body: "First edition" }
+        yield* skills.transform((editor) =>
+          editor.add(
+            { ...info, content: Effect.succeed(current.body) },
+            { [`${current.version}.md`]: "Notes" },
+            { type: "mcp", server: "docs", version: current.version },
+          ),
+        )
+        const load = (callID: string) =>
+          executeTool(tools, {
+            sessionID,
+            ...toolIdentity,
+            call: { type: "tool-call", id: callID, name: "skill", input: { id } },
+          })
+
+        const pending = yield* load("call-first").pipe(Effect.forkChild)
+        expect(yield* Deferred.await(requested)).toMatchObject({ save: ["docs:guide@first"] })
+        current.version = "second"
+        current.body = "Second edition"
+        yield* skills.reload()
+        yield* Deferred.succeed(approve, undefined)
+
+        const first = yield* Fiber.join(pending)
+        expect(first).toMatchObject({ status: "completed" })
+        expect(first.output?.content).toContain("First edition")
+        expect(first.output?.content).toContain("skill://docs:guide/first.md")
+        expect(first.output?.content).not.toContain("Second edition")
+        expect(first.output?.content).not.toContain("skill://docs:guide/second.md")
+
+        expect((yield* load("call-second")).output?.content).toContain("Second edition")
+        expect(assertions.map((request) => request.save)).toEqual([["docs:guide@first"], ["docs:guide@second"]])
+      }).pipe(Effect.provide(layer))
+    }),
+  )
+
   it.live("lists available skills, authorizes the selected ID, and loads model-facing content", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) =>
@@ -85,7 +148,7 @@ describe("SkillTool", () => {
             path: AbsolutePath.make(location),
             content: "# Effect\n\nGuidance",
           }
-          let current = [info]
+          const current = { skill: info }
           const assertions: Permission.AssertInput[] = []
           let deny = false
           const permission = permissionLayer({
@@ -105,21 +168,15 @@ describe("SkillTool", () => {
                 ),
               ),
           })
-          const skills = Layer.mock(Skill.Service, {
-            get: (id) => Effect.succeed(current.find((skill) => skill.id === id)),
-            resolve: (id) => Effect.succeed(current.find((skill) => skill.id === id)),
-            instructions: (id) => Effect.succeed(current.find((skill) => skill.id === id)?.content ?? ""),
-            files: () => Effect.undefined,
-            approval: (id) => Effect.succeed({ resources: [id], save: [id] }),
-            list: () => Effect.succeed(current),
-          })
-          const skillToolLayer = AppNodeBuilder.build(LayerNode.group([Tool.node, skillToolNode]), [
-            ...toolNodeReplacements(permission),
-            Skill.node.replace(skills),
-          ])
+          const skillToolLayer = AppNodeBuilder.build(
+            LayerNode.group([Tool.node, skillToolNode, Skill.node]),
+            toolNodeReplacements(permission),
+          )
 
           return yield* Effect.gen(function* () {
             const registry = yield* Tool.Service
+            const skills = yield* Skill.Service
+            yield* skills.transform((editor) => editor.add(current.skill))
             expect((yield* toolDefinitions(registry))[0]).toMatchObject({
               name: "skill",
               description: SkillTool.description,
@@ -190,7 +247,8 @@ describe("SkillTool", () => {
                 fs.writeFile(path.join(tmp.path, "secret.md"), "secret"),
               ]),
             )
-            current = [flat]
+            current.skill = flat
+            yield* skills.reload()
             expect(
               yield* executeTool(registry, {
                 sessionID,

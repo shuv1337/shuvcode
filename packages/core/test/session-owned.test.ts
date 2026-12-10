@@ -68,6 +68,13 @@ const skillInfo = Skill.Info.make({
   path: AbsolutePath.make("/skills/guide/SKILL.md"),
   content: "  Raw guidance\n",
 })
+const skillSnapshot = (instructions: string): Skill.Snapshot => ({
+  info: skillInfo,
+  approval: { resources: [skillInfo.id], save: [skillInfo.id] },
+  files: [],
+  instructions: Effect.succeed(instructions),
+  read: () => Effect.die("Unexpected skill file read"),
+})
 
 const setup = Effect.fnUntraced(function* (options?: {
   execution?: SessionExecution.Interface
@@ -136,8 +143,7 @@ const setup = Effect.fnUntraced(function* (options?: {
       Layer.succeed(Location.Service, location(ref)),
       options?.skills?.(ref) ??
         Layer.mock(Skill.Service, {
-          get: (id) => Effect.succeed(id === skillInfo.id ? skillInfo : undefined),
-          instructions: () => Effect.succeed(skillInfo.content),
+          snapshot: (id) => Effect.succeed(id === skillInfo.id ? skillSnapshot(skillInfo.content) : undefined),
         }),
       options?.snapshot?.(ref) ?? Layer.mock(Snapshot.Service, {}),
       Layer.mock(Plugin.Service, {
@@ -363,8 +369,7 @@ describe("Session-owned handles", () => {
       const fixture = yield* setup({
         skills: (ref) =>
           Layer.mock(Skill.Service, {
-            get: () => Effect.succeed(skillInfo),
-            instructions: () => Effect.succeed(ref.directory),
+            snapshot: () => Effect.succeed(skillSnapshot(ref.directory)),
           }),
       })
       const handle = fixture.sessions.forSession(sessionID)
