@@ -1514,11 +1514,28 @@ export const layer = (options?: Options) =>
         readSkill: Effect.fn("MCP.readSkill")(function* (input) {
           const name = ServerName.make(input.server)
           const target = yield* connected(name)
-          if (!target.client) return yield* Effect.fail(new Error(McpLifecycle.unavailable(name, target.entry.phase)))
-          return yield* target.entry.connection.recovering(target.client, (connection) =>
-            connection.skills
-              ? connection.skills.read(input.entry, input.ref)
-              : Effect.fail(new Error(`MCP server "${name}" does not offer skills`)),
+          const client = target.client
+          if (!client) return yield* Effect.fail(new Error(McpLifecycle.unavailable(name, target.entry.phase)))
+          const connection = target.entry.connection
+          const read = (entry: McpClient.Skill) =>
+            connection.recovering(client, (live) =>
+              live.skills
+                ? live.skills.read(entry, input.ref)
+                : Effect.fail(new Error(`MCP server "${name}" does not offer skills`)),
+            )
+          return yield* read(input.entry).pipe(
+            // A server can change a skill without announcing it. A file that no longer matches its entry relists the
+            // server's skills, then reads once more against the entry listed now if that entry changed.
+            Effect.catchIf(
+              (error) => error instanceof McpError.SkillMismatchError,
+              (error) =>
+                Effect.gen(function* () {
+                  yield* connection.refreshSkills
+                  const listed = connection.skills?.find((skill) => skill.uri === input.entry.uri)
+                  if (!listed || isDeepStrictEqual(listed, input.entry)) return yield* Effect.fail(error)
+                  return yield* read(listed)
+                }),
+            ),
           )
         }),
         events: Effect.fn("MCP.events")(function* (server) {

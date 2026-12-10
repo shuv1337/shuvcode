@@ -15,7 +15,8 @@
     ".": "./src/index.ts",
     "./highlights": "./src/highlights.ts",
     "./version": "./src/version.ts",
-    "./pack": "./src/pack.ts"
+    "./pack": "./src/pack.ts",
+    "./release": "./src/release.ts"
   },
   "scripts": {
     "test": "bun test",

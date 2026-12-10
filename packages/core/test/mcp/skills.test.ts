@@ -151,6 +151,21 @@ describe("MCP skills", () => {
     }),
   )
 
+  it.live("relist a skill the server changed without announcing it, and load the version listed now", () =>
+    Effect.gen(function* () {
+      const server = yield* serve({ era: "modern", skills: true })
+      const place = yield* (yield* world).open({ servers: { team: remote(server.url) } })
+      yield* until("the skill", listed(place), (ids) => ids.includes(deploy))
+      const before = yield* place.mcp.skills()
+
+      server.state.revision = "Then check the logs.\n"
+      const revised = "# Deploy\n\nRun scripts/run.sh.\nThen check the logs.\n"
+      expect(yield* place.skills.content(deploy)).toBe(revised)
+      expect(yield* place.mcp.skills()).not.toEqual(before)
+      expect(yield* place.skills.content(deploy)).toBe(revised)
+    }),
+  )
+
   // Shuvcode turns MCP Skills on in release builds; config or OPENCODE_FLAGS=-mcp_skills still turns them off.
   const advertised = Effect.fnUntraced(function* (experimental?: ConfigExperimental.Info) {
     const server = yield* serve({ era: "modern", skills: true })

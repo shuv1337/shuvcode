@@ -476,6 +476,7 @@ export const layer = Layer.effect(
           return request(client)
         },
         catalog: (client) => live()?.catalog(unwrap(client)) ?? McpConnection.readCatalog(client),
+        refreshSkills: Effect.suspend(() => live()?.refreshSkills ?? Effect.void),
       }
     }
 

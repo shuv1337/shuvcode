@@ -35,6 +35,8 @@ export interface State {
   readonly added: string[]
   /** Serves skill files that no longer match their listed digests. */
   tampered?: boolean
+  /** Appended to the `deploy` skill's SKILL.md, listed and served, as by a server that changed it without saying so. */
+  revision?: string
   /** Skill folders listed instead of the spec's, as by a server whose skills changed. */
   skills?: ReadonlyArray<{ readonly path: string; readonly base?: string }>
 }
@@ -229,6 +231,8 @@ export function make(spec: Spec, state: State, changed: () => void) {
     )
     if (spec.apps) server.registerResource("Chart", CHART.uri, {}, () => Promise.resolve({ contents: [CHART] }))
   }
+  const files: Record<string, string> =
+    state.revision === undefined ? SKILL_FILES : { ...SKILL_FILES, "SKILL.md": SKILL + state.revision }
   const folders = state.skills ?? (Array.isArray(spec.skills) ? spec.skills : undefined)
   const listed = folders
     ? Promise.all(
@@ -240,7 +244,9 @@ export function make(spec: Spec, state: State, changed: () => void) {
           ),
         ),
       )
-    : entries
+    : state.revision === undefined
+      ? entries
+      : skillEntry("deploy", files).then((entry) => [entry])
   if (spec.skills)
     new SkillsExtension({
       source: {
@@ -254,7 +260,7 @@ export function make(spec: Spec, state: State, changed: () => void) {
             uri === "skill://billing/disputes/SKILL.md"
               ? DISPUTES
               : uri.startsWith("skill://deploy/")
-                ? new Map(Object.entries(SKILL_FILES)).get(uri.slice("skill://deploy/".length))
+                ? new Map(Object.entries(files)).get(uri.slice("skill://deploy/".length))
                 : undefined
           return Promise.resolve(
             text === undefined ? undefined : { text: state.tampered ? `${text.slice(0, -1)}!` : text },
