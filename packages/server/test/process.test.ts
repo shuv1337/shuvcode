@@ -309,12 +309,26 @@ it.live("rejects raw path-traversal ticket smuggling, //api cross-site bypass, a
     expect(yield* Effect.promise(() => rawHttpStatus(port, "//a:b/api/info", auth))).toBe(404)
     expect(
       yield* Effect.promise(() =>
-        rawHttpStatus(
-          port,
-          "//api/info",
-          `${auth}Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n`,
-        ),
+        rawHttpStatus(port, "//api/info", `${auth}Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n`),
       ),
     ).toBe(403)
+  }),
+)
+
+it.live("names the configured address when no interface has it", () =>
+  Effect.gen(function* () {
+    // TEST-NET-1 is reserved for documentation, so no interface carries it.
+    const error = yield* ServerProcess.start<never, never>({
+      hostname: "192.0.2.1",
+      port: 0,
+      password: "secret",
+      app: { version: "test" },
+      database: { path: ":memory:" },
+    }).pipe(Effect.flip)
+
+    expect(error).toBeInstanceOf(ServerProcess.AddressNotAvailableError)
+    expect(error).toMatchObject({ hostname: "192.0.2.1", port: 0 })
+    expect(error.message).toContain("Cannot listen on 192.0.2.1 port 0")
+    expect(error.message).toContain("Tailscale")
   }),
 )
