@@ -5,7 +5,7 @@ import { Cause, Effect, Exit } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
 import { response } from "../location"
-import { redactPluginInfo } from "../redact"
+import { redactPluginInfo, redactText, resolvePluginTarget } from "../redact"
 
 export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handlers) =>
   handlers
@@ -32,14 +32,9 @@ export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handler
       Effect.gen(function* () {
         const plugins = yield* Plugin.Service
         const inventory = yield* plugins.list()
-        const targets = [
-          ...new Set(inventory.flatMap((plugin) => (plugin.source.type === "package" ? [plugin.source.target] : []))),
-        ].filter((target) => ctx.payload.target === undefined || target === ctx.payload.target)
-        if (ctx.payload.target !== undefined && !targets.length)
-          return yield* new InvalidRequestError({
-            message: `Plugin package is not in the current server inventory: ${ctx.payload.target}`,
-            field: "target",
-          })
+        const packages = packageTargets(inventory)
+        const targets =
+          ctx.payload.target === undefined ? packages : [yield* resolve(packages, ctx.payload.target, "target")]
         const updates = yield* PluginUpdate.Service
         const outdated = new Map(
           yield* Effect.forEach(
@@ -51,8 +46,9 @@ export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handler
         return yield* response(
           Effect.succeed(
             inventory.map((plugin) => {
-              if (plugin.source.type !== "package" || !outdated.has(plugin.source.target)) return plugin
-              return {
+              if (plugin.source.type !== "package" || !outdated.has(plugin.source.target))
+                return redactPluginInfo(plugin)
+              return redactPluginInfo({
                 ...plugin,
                 source: {
                   type: "package" as const,
@@ -61,7 +57,7 @@ export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handler
                   ...(outdated.get(plugin.source.target) ? { outdated: true as const } : {}),
                   ...(plugin.source.updating ? { updating: true as const } : {}),
                 },
-              }
+              })
             }),
           ),
         )
@@ -70,23 +66,18 @@ export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handler
     .handle("plugin.update", (ctx) =>
       Effect.gen(function* () {
         const plugins = yield* Plugin.Service
-        const inventory = new Set(
-          (yield* plugins.list()).flatMap((plugin) => (plugin.source.type === "package" ? [plugin.source.target] : [])),
-        )
-        const unknown = ctx.payload.targets.filter((target) => !inventory.has(target))
-        if (unknown.length)
-          return yield* new InvalidRequestError({
-            message: `Plugin packages are not in the current server inventory: ${unknown.join(", ")}`,
-            field: "targets",
-          })
+        const packages = packageTargets(yield* plugins.list())
+        const targets = yield* Effect.forEach(ctx.payload.targets, (target) => resolve(packages, target, "targets"))
         const updates = yield* PluginUpdate.Service
         // Let every update run to completion instead of interrupting the rest on the first failure.
         const failures = yield* Effect.forEach(
-          ctx.payload.targets,
+          targets,
           (target) =>
             updates.update(target).pipe(
               Effect.exit,
-              Effect.map((exit) => (Exit.isFailure(exit) ? [`${target}: ${Cause.pretty(exit.cause)}`] : [])),
+              Effect.map((exit) =>
+                Exit.isFailure(exit) ? [redactText(`${target}: ${Cause.pretty(exit.cause)}`)] : [],
+              ),
             ),
           { concurrency: "unbounded" },
         ).pipe(Effect.map((results) => results.flat()))
@@ -98,3 +89,22 @@ export const PluginHandler = HttpApiBuilder.group(Api, "server.plugin", (handler
       }),
     ),
 )
+
+function packageTargets(inventory: readonly Plugin.Info[]) {
+  return [...new Set(inventory.flatMap((plugin) => (plugin.source.type === "package" ? [plugin.source.target] : [])))]
+}
+
+// Clients name a plugin by the redacted target they listed; the credential-bearing target never leaves the server.
+function resolve(targets: readonly string[], input: string, field: "target" | "targets") {
+  const resolved = resolvePluginTarget(targets, input)
+  if (resolved.type === "found") return Effect.succeed(resolved.target)
+  return Effect.fail(
+    new InvalidRequestError({
+      message:
+        resolved.type === "ambiguous"
+          ? `Plugin package matches more than one package in the current server inventory: ${input}`
+          : `Plugin package is not in the current server inventory: ${input}`,
+      field,
+    }),
+  )
+}

@@ -413,8 +413,39 @@ it.live("redacts credentials from agent, reference and plugin reads", () =>
     expect(references).not.toContain("reference-secret")
 
     const plugins = yield* read("/api/plugin", (text) => text.includes("missing-plugin"))
-    expect(plugins).toContain("git+https://%5Bredacted%5D:%5Bredacted%5D@127.0.0.1:9/acme/missing-plugin.git")
+    const target = "git+https://%5Bredacted%5D:%5Bredacted%5D@127.0.0.1:9/acme/missing-plugin.git"
+    expect(plugins).toContain(target)
     expect(plugins).not.toContain("plugin-secret")
+
+    // Clients send back the redacted target they listed; the server resolves it to the real one.
+    const post = (route: string, body: unknown) =>
+      Effect.promise(async () => {
+        const url = new URL(route, server.base)
+        url.searchParams.set("location[directory]", global)
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { ...server.headers, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+        return { status: response.status, text: await response.text() }
+      })
+    const checkAll = yield* post("/api/plugin/check", {})
+    expect(checkAll.status).toBe(200)
+    expect(checkAll.text).toContain(target)
+    expect(checkAll.text).not.toContain("plugin-secret")
+    const checkOne = yield* post("/api/plugin/check", { target })
+    expect(checkOne.status).toBe(200)
+    expect(checkOne.text).toContain(target)
+    expect(checkOne.text).toContain('"opencode.agent"')
+    expect(checkOne.text).not.toContain("plugin-secret")
+    const update = yield* post("/api/plugin/update", { targets: [target] })
+    // The update reaches git with the real target, which port 9 refuses; the failure names only the redacted target.
+    expect(update.status).toBe(503)
+    expect(update.text).toContain(`Failed to install ${target}`)
+    expect(update.text).not.toContain("plugin-secret")
+    const unknown = yield* post("/api/plugin/update", { targets: ["git+https://127.0.0.1:9/acme/other.git"] })
+    expect(unknown.status).toBe(400)
+    expect(unknown.text).toContain("not in the current server inventory")
   }),
 )
 

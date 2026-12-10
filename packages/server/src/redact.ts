@@ -47,7 +47,7 @@ const secretSuffixes = [
   "authkey",
 ]
 // Secret-named keys that hold limits, such as `maxToken`, keep their numbers.
-const limitKey = /^(?:max|min)|(?:limit|count|budget)$/
+const limitKey = /^(?:max|min)[a-z]*tokens?$|^minp$|(?:limit|count|budget|timeout|ttl)$/
 const secretQueryKeys = new Set(["key", "sig", "signature", "auth", "code"])
 const pemPrivateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/
 
@@ -65,12 +65,20 @@ const variantPassthrough = new Set(["compaction", "encoding"])
 const noPassthrough: ReadonlySet<string> = new Set()
 
 export function redactProvider(provider: Provider.Info): Provider.Info {
+  const pkg = redactString(provider.package)
   const settings = provider.settings === undefined ? undefined : redactRecord(provider.settings, providerPassthrough)
   const headers = provider.headers === undefined ? undefined : redactHeaders(provider.headers)
   const body = provider.body === undefined ? undefined : redactRecord(provider.body)
-  if (settings === provider.settings && headers === provider.headers && body === provider.body) return provider
+  if (
+    pkg === provider.package &&
+    settings === provider.settings &&
+    headers === provider.headers &&
+    body === provider.body
+  )
+    return provider
   return {
     ...provider,
+    package: pkg,
     ...(settings === undefined ? {} : { settings }),
     ...(headers === undefined ? {} : { headers }),
     ...(body === undefined ? {} : { body }),
@@ -78,14 +86,22 @@ export function redactProvider(provider: Provider.Info): Provider.Info {
 }
 
 export function redactModel(model: Model.Info): Model.Info {
+  const pkg = model.package === undefined ? undefined : redactString(model.package)
   const settings = model.settings === undefined ? undefined : redactRecord(model.settings, modelPassthrough)
   const headers = model.headers === undefined ? undefined : redactHeaders(model.headers)
   const body = model.body === undefined ? undefined : redactRecord(model.body)
   const variants = redactVariants(model.variants)
-  if (settings === model.settings && headers === model.headers && body === model.body && variants === model.variants)
+  if (
+    pkg === model.package &&
+    settings === model.settings &&
+    headers === model.headers &&
+    body === model.body &&
+    variants === model.variants
+  )
     return model
   return {
     ...model,
+    ...(pkg === undefined ? {} : { package: pkg }),
     ...(settings === undefined ? {} : { settings }),
     ...(headers === undefined ? {} : { headers }),
     ...(body === undefined ? {} : { body }),
@@ -130,23 +146,43 @@ export function redactReferenceInfo(reference: Reference.Info): Reference.Info {
 }
 
 export function redactPluginInfo(plugin: Plugin.Info): Plugin.Info {
-  if (plugin.source.type !== "package") return plugin
-  const target = redactUrl(plugin.source.target)
-  if (target === plugin.source.target) return plugin
-  return {
-    ...plugin,
-    source: { ...plugin.source, target },
-    state:
-      plugin.state.status === "failed"
-        ? {
-            ...plugin.state,
-            error: plugin.state.error.replaceAll(plugin.source.target, target),
-            ...(plugin.state.ref === undefined
-              ? {}
-              : { ref: plugin.state.ref.replaceAll(plugin.source.target, target) }),
-          }
-        : plugin.state,
-  }
+  const source =
+    plugin.source.type === "package" ? { ...plugin.source, target: redactUrl(plugin.source.target) } : plugin.source
+  const state =
+    plugin.state.status === "failed"
+      ? {
+          ...plugin.state,
+          error: redactText(plugin.state.error),
+          ...(plugin.state.ref === undefined ? {} : { ref: redactText(plugin.state.ref) }),
+        }
+      : plugin.state
+  return { ...plugin, source, state }
+}
+
+/**
+ * Finds the inventory target a client named. Clients only see redacted targets, so a target matches when it is the
+ * real one or its redacted form; a redacted form shared by two targets is ambiguous.
+ */
+export function resolvePluginTarget(targets: readonly string[], input: string) {
+  if (targets.includes(input)) return { type: "found" as const, target: input }
+  const [target, ...others] = new Set(targets.filter((target) => redactUrl(target) === input))
+  if (target === undefined) return { type: "missing" as const }
+  if (others.length) return { type: "ambiguous" as const }
+  return { type: "found" as const, target }
+}
+
+/** Redacts credentials quoted in free text, such as an error message: URLs, private keys and auth values. */
+export function redactText(value: string) {
+  return value
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+      REDACTED,
+    )
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi, redactUrl)
+    .replace(/\b(Bearer|Basic)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]+/g, `$1 ${REDACTED}`)
+    .replace(/\b([A-Za-z][\w.-]*)=("?)([^\s"&,;]+)\2/g, (match, key: string, quote: string) =>
+      isSecretKey(key) ? `${key}=${quote}${REDACTED}${quote}` : match,
+    )
 }
 
 type ConfigInfo = (typeof Config.Document.Encoded)["info"]
@@ -323,11 +359,10 @@ function redactRecord<T extends Readonly<Record<string, unknown>>>(
 }
 
 function redactValue(value: unknown, key: string): unknown {
-  if (typeof value === "number" && isSecretKey(key) && !limitKey.test(normalizeKey(key))) return REDACTED
+  if (isSecretKey(key) && isCredential(value, key)) return REDACTED
   if (preserved(value)) return value
-  if (isSecretKey(key)) return REDACTED
   const normalized = normalizeKey(key)
-  if (normalized.endsWith("headers")) return maskStrings(value)
+  if (normalized.endsWith("headers")) return maskValues(value)
   if (normalized === "tls" && isRecord(value)) return redactTls(value)
   if (normalized === "queryparams" || normalized === "query") return redactQuery(value)
   return redactUnknown(value)
@@ -357,8 +392,7 @@ function redactTls(value: Readonly<Record<string, unknown>>) {
 }
 
 function redactTlsValue(value: unknown, key: string) {
-  if (preserved(value)) return value
-  if (key === "key" || key === "pfx") return REDACTED
+  if ((key === "key" || key === "pfx") && isCredential(value, key)) return REDACTED
   return redactValue(value, key)
 }
 
@@ -367,7 +401,8 @@ function redactQuery(value: unknown) {
   const entries = Object.entries(value)
   if (entries.length === 0) return value
   const next = entries.map(
-    ([key, child]) => [key, preserved(child) || !isSecretQueryKey(key) ? redactUnknown(child) : REDACTED] as const,
+    ([key, child]) =>
+      [key, isSecretQueryKey(key) && isCredential(child, key) ? REDACTED : redactValue(child, key)] as const,
   )
   return next.every(([, child], index) => child === entries[index]?.[1]) ? value : Object.fromEntries(next)
 }
@@ -392,7 +427,8 @@ function isConsoleGateway(server: Extract<ConfigMcpServer, { type: "remote" }>) 
 // Console's gateway token is `ocgw_<base64url claims>.<signature>`. The app reads the workspace (`w`) from the claims,
 // so only that claim is kept, without the signature that would make the token usable.
 function redactGatewayAuthorization(value: string) {
-  const claims = /^Bearer ocgw_([^.]+)\./.exec(value)?.[1]
+  // Accepts the redacted form this returns, so redacting twice keeps the workspace.
+  const claims = /^Bearer ocgw_([A-Za-z0-9_-]+)\.(?:[A-Za-z0-9_-]+|\[redacted\])$/.exec(value)?.[1]
   const decoded = claims === undefined ? undefined : Result.getOrUndefined(Base64Url.decodeString(claims))
   const workspace = decoded === undefined ? undefined : Option.getOrUndefined(decodeGatewayClaims(decoded))?.w
   if (workspace === undefined) return REDACTED
@@ -414,18 +450,25 @@ function redactUrl(value: string) {
   return url.toString()
 }
 
-function maskStrings(value: unknown): unknown {
-  if (typeof value === "string") return REDACTED
+function maskValues(value: unknown): unknown {
+  if (typeof value === "string" || typeof value === "number") return REDACTED
   if (Array.isArray(value)) {
     if (value.length === 0) return value
-    const next = value.map(maskStrings)
+    const next = value.map(maskValues)
     return next.every((item, index) => item === value[index]) ? value : next
   }
   if (!isRecord(value)) return value
   const entries = Object.entries(value)
   if (entries.length === 0) return value
-  const next = entries.map(([key, child]) => [key, maskStrings(child)] as const)
+  const next = entries.map(([key, child]) => [key, maskValues(child)] as const)
   return next.every(([, child], index) => child === entries[index]?.[1]) ? value : Object.fromEntries(next)
+}
+
+// Strings and numbers under credential keys are secrets; empty, boolean and null values mark a missing or disabled
+// credential, and limits such as `maxToken` keep their numbers.
+function isCredential(value: unknown, key: string) {
+  if (typeof value === "number") return !limitKey.test(normalizeKey(key))
+  return !preserved(value)
 }
 
 function preserved(value: unknown) {

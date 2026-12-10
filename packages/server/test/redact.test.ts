@@ -15,6 +15,8 @@ import {
   redactPluginInfo,
   redactProvider,
   redactReferenceInfo,
+  redactText,
+  resolvePluginTarget,
 } from "../src/redact"
 
 const providerID = Provider.ID.make("custom")
@@ -236,6 +238,44 @@ describe("redactProvider", () => {
     const provider = redactProvider(info({ apiKey: false, maxToken: 100 }))
     expect(provider.settings?.apiKey).toBe(false)
     expect(provider.settings?.maxToken).toBe(100)
+  })
+
+  test("masks numeric credentials in query, nested header and tls branches", () => {
+    const provider = redactProvider(
+      info({
+        query: { apiKey: 12345, page: 2 },
+        nestedHeaders: { password: 6789 },
+        tls: tlsValue({ cert: certificate, key: 1, passphrase: 2468 }),
+        minioAccessKey: 13579,
+        maxTokens: 1024,
+        maxOutputToken: 512,
+        minP: 0.1,
+        tokenTimeout: 30,
+      }),
+    )
+    expect(provider.settings).toMatchObject({
+      query: { apiKey: REDACTED, page: 2 },
+      nestedHeaders: { password: REDACTED },
+      tls: { cert: certificate, key: REDACTED, passphrase: REDACTED },
+      minioAccessKey: REDACTED,
+      maxTokens: 1024,
+      maxOutputToken: 512,
+      minP: 0.1,
+      tokenTimeout: 30,
+    })
+  })
+
+  test("redacts a credential-bearing package and keeps a plain one by reference", () => {
+    const provider = deepFreeze<Provider.Info>({
+      ...info({}),
+      package: "https://user:package-pass@registry.example.com/provider.tgz",
+    })
+    expect(redactProvider(provider).package).toBe(REDACTED)
+
+    const value = model({ package: "https://registry.example.com/model.tgz?token=model-package-token" })
+    expect(redactModel(value).package).toBe(REDACTED)
+    const plain = model({ package: "@ai-sdk/openai" })
+    expect(redactModel(plain)).toBe(plain)
   })
 
   test("masks numeric credentials and bearer values, including inside arrays of objects", () => {
@@ -538,6 +578,13 @@ describe("redactConfigEntries", () => {
     expect(authorization(gateway("Bearer ocgw_!!!.signature"))).toBe(REDACTED)
     expect(authorization(gateway(`Bearer ocgw_${base64url({ u: "user_1" })}.signature`))).toBe(REDACTED)
     expect(authorization(gateway("Bearer oc_sk_key"))).toBe(REDACTED)
+    expect(authorization(gateway(`Bearer ocgw_${claims}.`))).toBe(REDACTED)
+    expect(authorization(gateway(`Bearer ocgw_${claims}`))).toBe(REDACTED)
+    expect(authorization(gateway(`Bearer ocgw_${claims}.signature trailing`))).toBe(REDACTED)
+    // The redacted form reads back as itself.
+    expect(authorization(gateway(`Bearer ocgw_${base64url({ w: "wrk_1" })}.${REDACTED}`))).toBe(
+      `Bearer ocgw_${base64url({ w: "wrk_1" })}.${REDACTED}`,
+    )
     expect(authorization({ url: gatewayUrl, headers: { authorization: `Bearer ocgw_${claims}.signature` } })).toBe(
       REDACTED,
     )
@@ -645,7 +692,54 @@ describe("route redaction", () => {
       features: {},
       state: { status: "active" },
     }
-    expect(redactPluginInfo(plain)).toBe(plain)
+    expect(redactPluginInfo(plain)).toEqual(plain)
+  })
+
+  test("redacts credentials in the failure text of any plugin", () => {
+    const plugin: Plugin.Info = {
+      source: { type: "package", target: "acme-plugin" },
+      features: { server: true },
+      state: {
+        status: "failed",
+        error: "Could not fetch https://user:registry-pass@registry.example.com/acme-plugin.tgz (404)",
+        ref: "err_1",
+      },
+    }
+
+    expect(redactPluginInfo(plugin).state).toEqual({
+      status: "failed",
+      error: "Could not fetch https://%5Bredacted%5D:%5Bredacted%5D@registry.example.com/acme-plugin.tgz (404)",
+      ref: "err_1",
+    })
+  })
+
+  test("redacts URLs, private keys and auth values quoted in free text", () => {
+    const pem = privateKeyBlock("RSA")
+
+    expect(
+      redactText(
+        `GET https://api.example.com/v1?api_key=query-key failed with Authorization: Bearer bearer-token, token=env-token mode=fast\n${pem}`,
+      ),
+    ).toBe(
+      `GET https://api.example.com/v1?api_key=${REDACTED} failed with Authorization: Bearer ${REDACTED}, token=${REDACTED} mode=fast\n${REDACTED}`,
+    )
+    expect(redactText("Plugin failed to load")).toBe("Plugin failed to load")
+  })
+
+  test("resolves the redacted plugin target a client lists back to the real one", () => {
+    const secret = "git+https://user:plugin-pass@github.com/acme/plugin.git"
+    const redacted = "git+https://%5Bredacted%5D:%5Bredacted%5D@github.com/acme/plugin.git"
+
+    expect(resolvePluginTarget([secret, "acme-plugin"], redacted)).toEqual({ type: "found", target: secret })
+    expect(resolvePluginTarget([secret, "acme-plugin"], "acme-plugin")).toEqual({
+      type: "found",
+      target: "acme-plugin",
+    })
+    expect(resolvePluginTarget([secret], secret)).toEqual({ type: "found", target: secret })
+    expect(resolvePluginTarget([secret, "git+https://other:pass@github.com/acme/plugin.git"], redacted)).toEqual({
+      type: "ambiguous",
+    })
+    expect(resolvePluginTarget([secret], "other-plugin")).toEqual({ type: "missing" })
   })
 })
 
