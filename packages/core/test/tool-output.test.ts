@@ -337,6 +337,8 @@ describe("ToolOutput", () => {
   it.effect("only keeps the hourly cleanup timer armed while retained files exist", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
+        const now = Date.now()
+        yield* TestClock.setTime(now)
         const sleeps = yield* trackSleeps
         const layer = AppNodeBuilder.build(LayerNode.group([ToolOutput.node, FSUtil.node]), [
           Global.node.replace(Global.layerWith({ data: tmp.path })),
@@ -365,7 +367,7 @@ describe("ToolOutput", () => {
           expect(sleeps.pending()).toBe(1)
 
           // Backdate past the 7-day retention and advance 1 hour so the sweeper deletes it and parks again.
-          yield* fs.utimes(file, new Date(), new Date(Date.now() - 8 * 24 * 60 * 60 * 1_000))
+          yield* fs.utimes(file, new Date(now), new Date(now - 8 * 24 * 60 * 60 * 1_000))
           yield* TestClock.adjust("1 hour")
           yield* waitUntil(fs.exists(file).pipe(Effect.map((exists) => !exists && sleeps.pending() === 0)))
           expect(yield* fs.exists(file)).toBe(false)

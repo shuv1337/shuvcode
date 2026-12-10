@@ -1,0 +1,149 @@
+import { expect } from "bun:test"
+import path from "path"
+import { symlink } from "node:fs/promises"
+import { Deferred, Effect, Layer } from "effect"
+import { TestClock } from "effect/testing"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Bus } from "@opencode/core/bus"
+import { SessionScratch } from "@opencode/core/session/scratch"
+import { SessionEvent } from "@opencode/schema/session-event"
+import { SessionID } from "@opencode/schema/session-id"
+import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { tmpdirScoped } from "../fixture/tmpdir"
+import { testEffect } from "../lib/effect"
+
+const it = testEffect(AppNodeBuilder.build(FSUtil.node))
+const DAY = 24 * 60 * 60 * 1000
+const now = new Date("2026-06-03T12:00:00.000Z")
+
+const setup = Effect.gen(function* () {
+  const fs = yield* FSUtil.Service
+  const tmp = (yield* tmpdirScoped()).path
+  const prepare = (sessionID = SessionID.create()) =>
+    SessionScratch.prepare(fs, tmp, sessionID).pipe(Effect.flatMap(Effect.fromNullishOr))
+  const touch = (file: string, daysAgo: number) => {
+    const time = new Date(now.getTime() - DAY * daysAgo)
+    return fs.utimes(file, time, time)
+  }
+  yield* TestClock.setTime(now.getTime())
+  return { fs, tmp, prepare, touch }
+})
+
+it.effect("sweeps old session directories, including empty ones, but keeps fresh and active sessions", () =>
+  Effect.gen(function* () {
+    const { fs, tmp, prepare, touch } = yield* setup
+    const stale = yield* prepare()
+    const empty = yield* prepare()
+    const fresh = yield* prepare()
+    const activeID = SessionID.create()
+    const active = yield* prepare(activeID)
+    const nested = yield* prepare()
+    const reopenedID = SessionID.create()
+    const reopened = yield* prepare(reopenedID)
+    const unrelated = path.join(tmp, "images")
+    const unowned = path.join(path.dirname(stale), "notes")
+    yield* fs.ensureDir(unrelated)
+    yield* fs.ensureDir(unowned)
+    const oldFile = path.join(stale, "notes.txt")
+    yield* fs.writeFileString(oldFile, "old")
+    const child = path.join(nested, "working")
+    yield* fs.ensureDir(child)
+    const recentFile = path.join(child, "notes.txt")
+    yield* fs.writeFileString(recentFile, "keep")
+    yield* touch(recentFile, 0.5)
+    for (const entry of [stale, oldFile, empty, nested, child, active, reopened, unrelated, unowned]) {
+      yield* touch(entry, 2)
+    }
+    yield* prepare(reopenedID)
+
+    yield* SessionScratch.sweep(fs, tmp, Effect.succeed([activeID]))
+
+    expect(yield* fs.exists(stale)).toBe(false)
+    expect(yield* fs.exists(empty)).toBe(false)
+    for (const directory of [fresh, nested, active, reopened, unrelated, unowned]) {
+      expect(yield* fs.isDir(directory)).toBe(true)
+    }
+    expect(yield* fs.readFileString(recentFile)).toBe("keep")
+  }),
+)
+
+it.effect("does not follow directory links in a scratch tree or use links as session directories", () =>
+  Effect.gen(function* () {
+    const { fs, tmp, prepare } = yield* setup
+    const stale = yield* prepare()
+    const linkedID = SessionID.create()
+    const linked = yield* prepare(linkedID)
+    const outside = path.join(tmp, "outside")
+    const data = path.join(outside, "keep.txt")
+    yield* fs.ensureDir(outside)
+    yield* fs.writeFileString(data, "outside")
+    yield* fs.remove(linked, { recursive: true })
+    // Junctions do not require symlink privileges on Windows.
+    yield* Effect.promise(() => symlink(outside, linked, "junction"))
+    yield* Effect.promise(() => symlink(outside, path.join(stale, "external"), "junction"))
+    const afterLinkCreation = Date.now()
+    yield* TestClock.setTime(afterLinkCreation + 2 * DAY)
+    const recent = new Date(afterLinkCreation + 1.5 * DAY)
+    yield* fs.utimes(data, recent, recent)
+
+    yield* SessionScratch.sweep(fs, tmp, Effect.succeed([]))
+    yield* SessionScratch.remove(fs, tmp, linkedID)
+
+    expect(yield* fs.exists(stale)).toBe(false)
+    expect((yield* fs.lstat(linked)).type).toBe("SymbolicLink")
+    expect(yield* fs.readFileString(data)).toBe("outside")
+  }),
+)
+
+it.effect("leaves a linked scratch root alone and removes only the targeted session otherwise", () =>
+  Effect.gen(function* () {
+    const { fs, tmp, prepare, touch } = yield* setup
+    const deletedID = SessionID.create()
+    const deleted = yield* prepare(deletedID)
+    const kept = yield* prepare()
+    yield* SessionScratch.remove(fs, tmp, deletedID)
+    yield* SessionScratch.remove(fs, tmp, deletedID)
+    expect(yield* fs.exists(deleted)).toBe(false)
+    expect(yield* fs.isDir(kept)).toBe(true)
+
+    const root = path.dirname(kept)
+    const outside = path.join(tmp, "outside")
+    yield* prepare(deletedID)
+    yield* touch(deleted, 2)
+    yield* fs.rename(root, outside)
+    yield* Effect.promise(() => symlink(outside, root, "junction"))
+
+    yield* SessionScratch.sweep(fs, tmp, Effect.succeed([]))
+    yield* SessionScratch.remove(fs, tmp, deletedID)
+    expect(yield* SessionScratch.prepare(fs, tmp, deletedID)).toBeUndefined()
+    expect(yield* fs.isDir(path.join(outside, path.basename(deleted)))).toBe(true)
+  }),
+)
+
+it.effect("cleans up fresh scratch when the server receives the session-deleted event", () =>
+  Effect.gen(function* () {
+    const { fs, tmp, prepare } = yield* setup
+    const sessionID = SessionID.create()
+    const directory = yield* prepare(sessionID)
+    const removed = yield* Deferred.make<void>()
+    const observed = Layer.succeed(FSUtil.Service, {
+      ...fs,
+      remove: (file, options) =>
+        fs
+          .remove(file, options)
+          .pipe(Effect.tap(() => (file === directory ? Deferred.succeed(removed, undefined) : Effect.void))),
+    })
+    const cleanup = AppNodeBuilder.build(LayerNode.group([SessionScratch.node, Bus.node]), [
+      FSUtil.node.replace(observed),
+      Global.node.replace(Global.layerWith({ tmp })),
+    ])
+    yield* Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      yield* bus.publish(SessionEvent.Deleted, { sessionID })
+      yield* Deferred.await(removed)
+    }).pipe(Effect.provide(cleanup))
+    expect(yield* fs.exists(directory)).toBe(false)
+  }),
+)

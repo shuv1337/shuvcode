@@ -5,9 +5,8 @@ import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import type { SessionID } from "@opencode/schema/session-id"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Hash } from "@opencode/util/hash"
-import path from "path"
 import { Location } from "../location.js"
+import { SessionScratch } from "../session/scratch.js"
 import { Instructions } from "./index.js"
 
 /** A session's working directory as the model writes it, when one is set. */
@@ -48,19 +47,12 @@ const layer = Layer.effect(
               key: Instructions.Key.make("core/environment"),
               codec: Schema.toCodecJson(Schema.String),
               read: Effect.gen(function* () {
-                const scratch =
-                  input?.sessionID && !input.cwd?.machine
-                    ? path.join(global.tmp, "sessions", Hash.sha256(input.sessionID))
-                    : undefined
                 const temporary =
-                  scratch &&
-                  (yield* fs.ensureDir(scratch).pipe(
-                    // Other users on a shared host must not read what a session writes there.
-                    Effect.andThen(fs.chmod(path.dirname(scratch), 0o700)),
-                    Effect.andThen(fs.chmod(scratch, 0o700)),
-                    Effect.as(scratch),
-                    Effect.orElseSucceed(() => undefined),
-                  ))
+                  input?.sessionID && !input.cwd?.machine
+                    ? yield* SessionScratch.prepare(fs, global.tmp, input.sessionID).pipe(
+                        Effect.orElseSucceed(() => undefined),
+                      )
+                    : undefined
                 return environment(input?.cwd, {
                   directory: location.directory,
                   projectDirectory: location.project.directory,
