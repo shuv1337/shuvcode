@@ -48,7 +48,7 @@ const secretSuffixes = [
 ]
 // Secret-named keys that hold limits, such as `maxToken`, keep their numbers.
 const limitKey =
-  /^(?:max|min)(?:input|output|completion|context|prompt|total|new|thinking)?tokens?$|^minp$|(?:limit|count|budget|timeout|ttl)$/
+  /^max(?:input|output|completion|context|prompt|total|new|thinking)?tokens?$|^minp$|(?:limit|count|budget|timeout|ttl)$/
 const secretQueryKeys = new Set(["key", "sig", "signature", "auth", "code"])
 const pemPrivateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/
 
@@ -189,11 +189,19 @@ export function redactText(value: string) {
     )
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi, redactUrl)
     .replace(/\b(Bearer|Basic)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
-    .replace(/\b([A-Za-z][\w.-]*)=(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/g, (match, key: string) => {
-      if (!isSecretKey(key)) return match
-      const quote = match[key.length + 1]
-      return quote === '"' || quote === "'" ? `${key}=${quote}${REDACTED}${quote}` : `${key}=${REDACTED}`
-    })
+    .replace(/\b([A-Za-z][\w.-]*)=(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/g, redactAssignment)
+}
+
+// A quoted value under a non-secret key can itself quote an assignment, such as `detail="password=..."`.
+function redactAssignment(match: string, key: string): string {
+  const quote = match[key.length + 1]
+  const quoted = quote === '"' || quote === "'"
+  if (isSecretKey(key)) return quoted ? `${key}=${quote}${REDACTED}${quote}` : `${key}=${REDACTED}`
+  if (!quoted) return match
+  const inner = match
+    .slice(key.length + 2, -1)
+    .replace(/\b([A-Za-z][\w.-]*)=(?:"[^"]*"|'[^']*'|[^\s"'&,;]+)/g, redactAssignment)
+  return `${key}=${quote}${inner}${quote}`
 }
 
 type ConfigInfo = (typeof Config.Document.Encoded)["info"]

@@ -248,6 +248,7 @@ describe("redactProvider", () => {
         tls: tlsValue({ cert: certificate, key: 1, passphrase: 2468 }),
         minioAccessKey: 13579,
         minioSessionToken: 97531,
+        minInputToken: 4321,
         maxOutputTokens: 2048,
         temperature: 0.2,
         topP: 0.9,
@@ -263,6 +264,7 @@ describe("redactProvider", () => {
       tls: { cert: certificate, key: REDACTED, passphrase: REDACTED },
       minioAccessKey: REDACTED,
       minioSessionToken: REDACTED,
+      minInputToken: REDACTED,
       maxOutputTokens: 2048,
       temperature: 0.2,
       topP: 0.9,
@@ -752,6 +754,9 @@ describe("route redaction", () => {
     )
     expect(redactText(`password="a b c" secret='d e' mode="x y"`)).toBe(
       `password="${REDACTED}" secret='${REDACTED}' mode="x y"`,
+    )
+    expect(redactText(`detail="connection failed password=example" note='token=abc ok'`)).toBe(
+      `detail="connection failed password=${REDACTED}" note='token=${REDACTED} ok'`,
     )
   })
 
