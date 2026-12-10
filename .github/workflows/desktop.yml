@@ -42,7 +42,10 @@ permissions:
 
 jobs:
   desktop:
-    if: github.repository == 'shuv1337/shuvcode'
+    # Pull requests from forks do not get macOS runners; a branch in this repository does.
+    if: >-
+      github.repository == 'shuv1337/shuvcode' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     name: desktop ${{ matrix.target }}
     # A release that skips Desktop must not wait for a macOS runner to do nothing.
     runs-on: ${{ (github.event_name == 'pull_request' || inputs.build) && matrix.os || 'ubuntu-latest' }}

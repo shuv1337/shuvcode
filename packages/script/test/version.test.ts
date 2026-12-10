@@ -19,8 +19,16 @@ afterEach(async () => {
 describe("resolveChannel", () => {
   test("prefers an explicit channel without reading git", async () => {
     expect(
-      await resolveChannel({ channel: " beta ", branch: () => Promise.reject(new Error("branch should not be read")) }),
+      await resolveChannel({ channel: "beta", branch: () => Promise.reject(new Error("branch should not be read")) }),
     ).toBe("beta")
+  })
+
+  test("refuses a padded channel, which shell steps and scripts would read differently", async () => {
+    const resolve = (channel: string) => resolveChannel({ channel, version: "2.0.3-shuv.1", branch: async () => "" })
+    await expect(resolve(" latest ")).rejects.toThrow("must not have leading or trailing whitespace")
+    await expect(resolve("latest\n")).rejects.toThrow("must not have leading or trailing whitespace")
+    await expect(resolve(" ")).rejects.toThrow("must not have leading or trailing whitespace")
+    expect(await resolve("")).toBe("latest")
   })
 
   test("uses latest for releases", async () => {

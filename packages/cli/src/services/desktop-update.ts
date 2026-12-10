@@ -24,6 +24,10 @@ export const bundledVersion = path.join("Contents", "Resources", "shuvcode-cli.v
 
 // Production builds are versioned <upstream>-shuv.<n>; preview builds are 0.0.0-<channel>-<build>.
 const forkVersion = /^\d+\.\d+\.\d+-shuv\.\d+$/
+
+export function isRelease(version: string) {
+  return forkVersion.test(version)
+}
 // A production AppImage is named after its release, as the release asset is; AppImageLauncher adds the hash.
 const appImage = /^shuvcode-desktop-(\d+\.\d+\.\d+-shuv\.\d+)(?:-linux-x64)?(?:_[0-9a-f]{32})?\.AppImage$/
 
@@ -55,8 +59,8 @@ export type Result =
   | { readonly type: "current"; readonly path: string }
   | { readonly type: "updated"; readonly path: string }
 
-const Refreshed = Schema.fromJsonString(
-  Schema.Struct({ path: Schema.String, version: Schema.String, sha256: Schema.String }),
+const Refreshes = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ path: Schema.String, version: Schema.String, sha256: Schema.String })),
 )
 
 export function assetName(version: string, target: (typeof targets)[number]) {
@@ -147,11 +151,11 @@ export const locate = Effect.fnUntraced(function* (host: Host) {
     )
   }
   if (host.platform !== "linux") return
-  if (yield* present(host.launcher)) {
-    // Only this link is followed. It must be a link, and lead to a regular file named as a production AppImage.
-    const target = (yield* Effect.isSuccess(fs.readLink(host.launcher)))
-      ? yield* fs.realPath(host.launcher).pipe(Effect.orElseSucceed(() => undefined))
-      : undefined
+  // Only this link is followed. A dangling one names nothing and is ignored like a missing launcher; anything else
+  // there must be a link that leads to a regular file named as a production AppImage.
+  const linked = yield* Effect.isSuccess(fs.readLink(host.launcher))
+  const target = linked ? yield* fs.realPath(host.launcher).pipe(Effect.orElseSucceed(() => undefined)) : undefined
+  if (target !== undefined || (!linked && (yield* present(host.launcher)))) {
     const version = target === undefined ? undefined : appImage.exec(path.basename(target))?.[1]
     if (target === undefined || version === undefined || !(yield* isType(target, "File")))
       return unsupported(`${host.launcher} does not link to a production Shuvcode Desktop AppImage.`)
@@ -213,22 +217,31 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
       return hash.digest("hex")
     })
   // What the install is right now. An AppImage's own name goes stale once it is refreshed in place, so the record of
-  // that refresh wins while the file is still the one it describes.
+  // that refresh wins. A record only counts while the file still has the digest it names, which also makes it proof
+  // that the file is a Shuvcode release this command installed.
   const standing = Effect.fnUntraced(function* (current: Exclude<Install, { type: "unsupported" }>) {
-    if (current.type === "bundle") return { installed: current.version, sha256: undefined }
+    if (current.type === "bundle") return { installed: current.version, sha256: undefined, known: [] }
     const sha256 = yield* digest(current.path)
-    const record = Option.getOrUndefined(
-      Schema.decodeUnknownOption(Refreshed)(yield* fs.readFileString(host.record).pipe(Effect.orElseSucceed(() => ""))),
+    const refreshes = Option.getOrElse(
+      Schema.decodeUnknownOption(Refreshes)(yield* fs.readFileString(host.record).pipe(Effect.orElseSucceed(() => ""))),
+      () => [],
     )
-    const recorded = record?.path === current.path && record.sha256 === sha256 && forkVersion.test(record.version)
-    return { installed: recorded ? record.version : current.version, sha256 }
+    const known = refreshes.filter(
+      (item) => item.path === current.path && item.sha256 === sha256 && forkVersion.test(item.version),
+    )
+    return { installed: known[0]?.version ?? current.version, sha256, known }
   })
-  const remember = (sha256: string) =>
+  // Records that the file at the install path with this digest is `version`, beside what is known about the file
+  // that is there now.
+  const remember = (sha256: string, known: ReadonlyArray<(typeof Refreshes.Type)[number]>) =>
     Effect.gen(function* () {
       yield* fs.makeDirectory(path.dirname(host.record), { recursive: true })
-      yield* fs.writeFileString(`${host.record}.tmp`, JSON.stringify({ path: install.path, version, sha256 }))
+      yield* fs.writeFileString(
+        `${host.record}.tmp`,
+        JSON.stringify([{ path: install.path, version, sha256 }, ...known]),
+      )
       yield* fs.rename(`${host.record}.tmp`, host.record)
-    }).pipe(Effect.ignore)
+    })
   const settled = (installed: string) => {
     const order = compareReleases(installed, version)
     if (order === undefined || order < 0) return
@@ -255,31 +268,51 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
   const cancel = (response: Response) =>
     Effect.promise(() => response.body?.cancel() ?? Promise.resolve()).pipe(Effect.ignore)
 
-  const checksums = yield* request(release.checksum, 30_000)
-  if (checksums.status === 404) {
-    yield* cancel(checksums)
+  // The digest a release publishes for one of its assets, or nothing when the release has no such asset.
+  const published = Effect.fnUntraced(function* (item: { readonly name: string; readonly checksum: string }) {
+    const response = yield* request(item.checksum, 30_000)
+    if (response.status === 404) {
+      yield* cancel(response)
+      return undefined
+    }
+    if (!response.ok) {
+      yield* cancel(response)
+      return yield* Effect.fail(new Error(`GitHub returned HTTP ${response.status} for ${item.checksum}`))
+    }
+    const sha256 = parseChecksum(
+      yield* Effect.tryPromise({
+        try: () => response.text(),
+        catch: (cause) => new Error(`Could not read ${item.checksum}`, { cause }),
+      }),
+      item.name,
+    )
+    if (!sha256) return yield* Effect.fail(new Error(`${item.checksum} has no SHA-256 for ${item.name}`))
+    return sha256
+  })
+
+  const expected = yield* published(release)
+  if (!expected)
     return {
       type: "skipped",
       message: `Release v${version} has no Desktop asset ${release.name}, so ${install.path} was left as it is.`,
     } satisfies Result
-  }
-  if (!checksums.ok) {
-    yield* cancel(checksums)
-    return yield* Effect.fail(new Error(`GitHub returned HTTP ${checksums.status} for ${release.checksum}`))
-  }
-  const expected = parseChecksum(
-    yield* Effect.tryPromise({
-      try: () => checksums.text(),
-      catch: (cause) => new Error(`Could not read ${release.checksum}`, { cause }),
-    }),
-    release.name,
-  )
-  if (!expected) return yield* Effect.fail(new Error(`${release.checksum} has no SHA-256 for ${release.name}`))
 
   // The file is this release already, whatever its name says.
   if (before.sha256 === expected) {
-    yield* remember(expected)
+    yield* remember(expected, []).pipe(Effect.ignore)
     return { type: "current", path: install.path } satisfies Result
+  }
+
+  // A file name proves nothing. An AppImage is replaced only when its contents are a Shuvcode release: one an
+  // earlier refresh installed, or the release its name claims, by the checksum published with that release.
+  if (install.type === "appimage" && before.known.length === 0) {
+    const claimed = asset(install.version, host.platform, host.arch)
+    const proof = claimed ? yield* published(claimed).pipe(Effect.orElseSucceed(() => undefined)) : undefined
+    if (proof !== before.sha256)
+      return {
+        type: "skipped",
+        message: `${install.path} could not be verified as Shuvcode Desktop ${install.version}: its contents match neither an earlier refresh nor the checksum published with that release. It was left as it is.`,
+      } satisfies Result
   }
 
   onDownload(release.name)
@@ -336,8 +369,16 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
     // Keep the install's permissions. One nobody can run only gains execute for its owner.
     const mode = (yield* fs.stat(install.path)).mode & 0o777
     yield* fs.chmod(download, mode & 0o111 ? mode : mode | 0o100)
+    // Recorded before the swap, and the swap does not happen without it: a refreshed AppImage that nothing vouches
+    // for would never be refreshed again. Until the new file is in place its digest matches nothing, so the entry
+    // says nothing about the file that is still there.
+    yield* remember(expected, before.known).pipe(
+      Effect.mapError(
+        (cause) =>
+          new Error(`Could not record the refresh in ${host.record}, so ${install.path} was left as it is.`, { cause }),
+      ),
+    )
     yield* fs.rename(download, install.path)
-    yield* remember(expected)
     return { type: "updated", path: install.path } satisfies Result
   }
 

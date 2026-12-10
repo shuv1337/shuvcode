@@ -25,6 +25,9 @@ const published = (name: string, content: string, release = version) => ({
   [`${download(release)}/${name}.sha256`]: `${sha256(content)}  ${name}\n`,
 })
 
+// The release an old install came from, which is what proves a file with its name is that Shuvcode build.
+const installed = (content = "old app", release = older) => published(linux(release), content, release)
+
 type Files = Record<string, string | Blob | number>
 
 // A production bundle as electron-builder lays it out, reduced to what tells one release from another.
@@ -152,7 +155,6 @@ describe("desktop install detection", () => {
         "a preview build": path.join(test.applications, "shuvcode-desktop-0.0.0-dev-202612091900.AppImage"),
         "an unversioned build": path.join(test.applications, "shuvcode-desktop-linux-x86_64.AppImage"),
         "a directory": path.join(test.root, linux(older)),
-        nothing: path.join(test.root, "missing", linux(older)),
       }
       yield* test.fs.writeFileString(candidates["a preview build"], "dev")
       yield* test.fs.writeFileString(candidates["an unversioned build"], "unknown")
@@ -164,6 +166,15 @@ describe("desktop install detection", () => {
           expect([label, yield* DesktopUpdate.locate(test.host)]).toEqual([label, refused])
         }),
       )
+
+      // A dangling link names nothing, so the directory is searched as if there were no launcher.
+      yield* test.fs.remove(test.host.launcher)
+      yield* test.fs.symlink(path.join(test.root, "missing", linux(older)), test.host.launcher)
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({
+        type: "appimage",
+        path: path.join(test.applications, linux(older)),
+        version: older,
+      })
     }),
   )
 
@@ -284,7 +295,7 @@ describe("desktop install detection", () => {
 describe("desktop refresh on Linux", () => {
   it.live("replaces the AppImage in place, under the lock, after its checksum verifies", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const test = yield* fixture({ platform: "linux", files: { ...published(linux(), "new app"), ...installed() } })
       const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
       yield* test.fs.chmod(image, 0o750)
@@ -298,6 +309,7 @@ describe("desktop refresh on Linux", () => {
       expect(test.events).toEqual([
         "lock",
         `${download(version)}/${linux()}.sha256`,
+        `${download(older)}/${linux(older)}.sha256`,
         `${download(version)}/${linux()}`,
         "unlock",
       ])
@@ -309,7 +321,7 @@ describe("desktop refresh on Linux", () => {
 
   unix("gives a non-executable install execute for its owner only", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const test = yield* fixture({ platform: "linux", files: { ...published(linux(), "new app"), ...installed() } })
       const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
       yield* test.fs.chmod(image, 0o640)
@@ -321,7 +333,7 @@ describe("desktop refresh on Linux", () => {
 
   unix("keeps the launcher link pointing at the refreshed AppImage", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const test = yield* fixture({ platform: "linux", files: { ...published(linux(), "new app"), ...installed() } })
       const image = path.join(test.applications, `shuvcode-desktop-${older}_3d127d5a71583da57287ce7e22224ecc.AppImage`)
       yield* test.fs.writeFileString(image, "old app")
       yield* test.fs.symlink(image, test.host.launcher)
@@ -355,7 +367,11 @@ describe("desktop refresh on Linux", () => {
       const previous = "2.5.0-shuv.1"
       const test = yield* fixture({
         platform: "linux",
-        files: { ...published(linux(), "new app"), ...published(linux(previous), "previous app", previous) },
+        files: {
+          ...published(linux(), "new app"),
+          ...published(linux(previous), "previous app", previous),
+          ...installed(),
+        },
       })
       const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
@@ -390,27 +406,92 @@ describe("desktop refresh on Linux", () => {
     }),
   )
 
-  it.live("does not trust a record that describes another file", () =>
+  it.live("leaves a file that only has a production AppImage's name", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const check = (files: Files, record?: object) =>
+        Effect.gen(function* () {
+          const test = yield* fixture({ platform: "linux", files: { ...published(linux(), "new app"), ...files } })
+          const image = path.join(test.applications, linux(older))
+          yield* test.fs.writeFileString(image, "not Shuvcode at all")
+          if (record)
+            yield* test.write(path.dirname(test.host.record), {
+              [path.basename(test.host.record)]: JSON.stringify([{ path: image, ...record }]),
+            })
+
+          expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({
+            type: "skipped",
+            message: `${image} could not be verified as Shuvcode Desktop ${older}: its contents match neither an earlier refresh nor the checksum published with that release. It was left as it is.`,
+          })
+          expect(yield* test.fs.readFileString(image)).toBe("not Shuvcode at all")
+          expect(yield* test.fs.readDirectory(test.applications)).toEqual([path.basename(image)])
+          expect(test.events).not.toContain(`${download(version)}/${linux()}`)
+        })
+      // The release its name claims published another digest, published none, or cannot be asked.
+      yield* check(installed("the real 2.4.4 build"))
+      yield* check({})
+      yield* check({ [`${download(older)}/${linux(older)}.sha256`]: 503 })
+      // A record of an earlier refresh vouches for the bytes it was written for, not for whatever is there now.
+      yield* check({}, { version: "2.5.0-shuv.1", sha256: sha256("what the refresh installed") })
+    }),
+  )
+
+  it.live("refreshes again an AppImage it refreshed before, whose name no longer proves anything", () =>
+    Effect.gen(function* () {
+      const next = "2.6.0-shuv.1"
+      const test = yield* fixture({
+        platform: "linux",
+        files: { ...published(linux(), "new app"), ...published(linux(next), "next app", next), ...installed() },
+      })
       const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
-      yield* test.write(path.dirname(test.host.record), {
-        [path.basename(test.host.record)]: JSON.stringify({
-          path: image,
-          version: "9.9.9-shuv.1",
-          sha256: sha256("what was here before"),
-        }),
-      })
-
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "updated", path: image })
+
+      // Nothing published for 2.4.4 matches the file any more; the record of the first refresh vouches for it.
+      // A refresh that fails at the last step must leave that record standing.
+      const failed = yield* DesktopUpdate.refresh(test.host, next).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...test.fs,
+          rename: (from, to) =>
+            to === image
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: to,
+                  }),
+                )
+              : test.fs.rename(from, to),
+        }),
+        Effect.flip,
+      )
+      expect(failed.message).toContain("PermissionDenied")
       expect(yield* test.fs.readFileString(image)).toBe("new app")
+
+      expect(yield* DesktopUpdate.refresh(test.host, next)).toEqual({ type: "updated", path: image })
+      expect(yield* test.fs.readFileString(image)).toBe("next app")
+    }),
+  )
+
+  it.live("replaces nothing when the refresh cannot be recorded", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "linux", files: { ...published(linux(), "new app"), ...installed() } })
+      const image = path.join(test.applications, linux(older))
+      yield* test.fs.writeFileString(image, "old app")
+      // The record's directory cannot be created where a file already has its name.
+      yield* test.fs.writeFileString(path.dirname(test.host.record), "in the way")
+
+      const error = yield* DesktopUpdate.refresh(test.host, version).pipe(Effect.flip)
+
+      expect(error.message).toBe(`Could not record the refresh in ${test.host.record}, so ${image} was left as it is.`)
+      expect(yield* test.fs.readFileString(image)).toBe("old app")
+      expect(yield* test.fs.readDirectory(test.applications)).toEqual([path.basename(image)])
     }),
   )
 
   it.live("leaves an AppImage that changed while its update was downloading", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", files: published(linux(), "new app") })
+      const test = yield* fixture({ platform: "linux", files: { ...published(linux(), "new app"), ...installed() } })
       const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
       test.during[`${download(version)}/${linux()}`] = () =>
@@ -429,7 +510,7 @@ describe("desktop refresh on Linux", () => {
     Effect.gen(function* () {
       const test = yield* fixture({
         platform: "linux",
-        files: { ...published(linux(), "new app"), [`${download(version)}/${linux()}`]: "tampered" },
+        files: { ...published(linux(), "new app"), ...installed(), [`${download(version)}/${linux()}`]: "tampered" },
       })
       const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")
@@ -446,7 +527,7 @@ describe("desktop refresh on Linux", () => {
     Effect.gen(function* () {
       const test = yield* fixture({
         platform: "linux",
-        files: { ...published(linux(), "new app"), [`${download(version)}/${linux()}`]: 503 },
+        files: { ...published(linux(), "new app"), ...installed(), [`${download(version)}/${linux()}`]: 503 },
       })
       const image = path.join(test.applications, linux(older))
       yield* test.fs.writeFileString(image, "old app")

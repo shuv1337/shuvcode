@@ -71,9 +71,12 @@ system and managed config do not apply.
 
 It only touches an app it can prove is production Shuvcode Desktop:
 
-- Linux: the AppImage `~/.local/bin/shuvcode-desktop` links to, or else the only one in `~/Applications`, in both
-  cases a regular file named `shuvcode-desktop-<version>[-linux-x64].AppImage` with a release version
-  (AppImageLauncher's `_<hash>` suffix is fine). Other links are not followed.
+- Linux: the AppImage `~/.local/bin/shuvcode-desktop` links to, or else the only one in `~/Applications` (also when
+  that link dangles), in both cases a regular file named `shuvcode-desktop-<version>[-linux-x64].AppImage` with a
+  release version (AppImageLauncher's `_<hash>` suffix is fine). Other links are not followed. The name alone proves
+  nothing: before it is replaced, the file's SHA-256 must match the `.sha256` published with the release its name
+  claims, or the record of an earlier refresh. A hand-built AppImage matches neither and is skipped; install a
+  release asset once, under its release name, and later upgrades refresh it.
 - macOS: `Shuvcode.app` in `/Applications` or `~/Applications`, a real directory whose `Info.plist` has the
   production bundle identifier and which records its release.
 
@@ -81,7 +84,8 @@ The download is checked against its SHA-256 and then replaces the app at the sam
 launchers and desktop entries keep working; restart the app to use it. On macOS the old bundle is moved aside first
 and put back if the new one cannot be moved in. An app already on the requested release or a newer one is left alone,
 as is one that changed while its update was downloading. Because a refreshed AppImage keeps its file name, the
-release it now holds is recorded in `desktop-update.json` in the state directory. Anything else (another platform or
+release it now holds is recorded, with its digest, in `desktop-update.json` in the state directory before the file is
+replaced; a refresh that cannot write the record replaces nothing. Anything else (another platform or
 build, several copies, a release without Desktop assets) is reported and skipped, and a Desktop problem never fails
 the CLI upgrade. `--skip-desktop` leaves the app alone.
 

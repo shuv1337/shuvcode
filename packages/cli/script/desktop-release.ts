@@ -7,10 +7,21 @@ import { mkdir, readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { pipeline } from "node:stream/promises"
 import { createGzip } from "node:zlib"
+import { explicitChannel } from "@opencode/script/version"
 import { DesktopUpdate } from "../src/services/desktop-update"
 import { requireForkRepository } from "./publish-ownership"
 
 type Release = { readonly version: string; readonly channel: string }
+
+/**
+ * The release named by OPENCODE_VERSION and OPENCODE_CHANNEL, with the channel read exactly as the build and publish
+ * scripts read it, so the Desktop plan cannot disagree with them about which channel is being released.
+ */
+export function readRelease(env: Record<string, string | undefined>): Release {
+  const channel = explicitChannel(env.OPENCODE_CHANNEL)
+  if (!env.OPENCODE_VERSION || !channel) throw new Error("Set OPENCODE_VERSION and OPENCODE_CHANNEL")
+  return { version: env.OPENCODE_VERSION, channel }
+}
 
 /**
  * The Desktop assets a release carries: one per target on the stable channel, where they are production builds, and
@@ -18,6 +29,8 @@ type Release = { readonly version: string; readonly channel: string }
  */
 export function desktopAssets(release: Release) {
   if (release.channel !== DesktopUpdate.channel) return []
+  if (!DesktopUpdate.isRelease(release.version))
+    throw new Error(`A ${release.channel} release must be versioned <upstream>-shuv.<n>, got ${release.version}`)
   return DesktopUpdate.targets.map((target) => ({
     target: target.name,
     platform: target.platform,
@@ -96,8 +109,7 @@ if (import.meta.main) {
   // --list prints only asset names, so these two modes read the release from the environment: importing
   // @opencode/script announces itself on stdout.
   if (list || directory) {
-    const release = { version: process.env.OPENCODE_VERSION ?? "", channel: process.env.OPENCODE_CHANNEL ?? "" }
-    if (!release.version || !release.channel) throw new Error("Set OPENCODE_VERSION and OPENCODE_CHANNEL")
+    const release = readRelease(process.env)
     const names = desktopAssets(release).map((asset) => asset.name)
     if (list && names.length > 0) console.log(names.join("\n"))
     if (directory) {

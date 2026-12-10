@@ -4,7 +4,7 @@ import { Effect, FileSystem } from "effect"
 import { createHash } from "node:crypto"
 import path from "node:path"
 import { gunzipSync } from "node:zlib"
-import { desktopAssets, stageDesktopAsset, verifyDesktopAssets } from "../script/desktop-release"
+import { desktopAssets, readRelease, stageDesktopAsset, verifyDesktopAssets } from "../script/desktop-release"
 import { DesktopUpdate } from "../src/services/desktop-update"
 import { testEffect } from "../../core/test/lib/effect"
 
@@ -46,9 +46,16 @@ it.live("stages the AppImage under the name and checksum the upgrade command dow
     yield* test.fs.makeDirectory(applications)
     yield* test.fs.writeFileString(image, "old app")
     const published = DesktopUpdate.asset(version, "linux", "x64")
+    // The installed file is the build an earlier release published under the name it still has.
+    const earlier = path.join(test.root, "earlier.sha256")
+    yield* test.fs.writeFileString(
+      earlier,
+      `${createHash("sha256").update("old app").digest("hex")}  shuvcode-desktop-2.4.4-shuv.1-linux-x64.AppImage\n`,
+    )
     const files = new Map([
       [published?.url, staged.file],
       [published?.checksum, `${staged.file}.sha256`],
+      [DesktopUpdate.asset("2.4.4-shuv.1", "linux", "x64")?.checksum, earlier],
     ])
     const result = yield* DesktopUpdate.refresh(
       {
@@ -127,9 +134,25 @@ test("lists Desktop assets for stable releases only", async () => {
     const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited])
     return { stdout, exitCode }
   }
-  const [stable, canary] = await Promise.all([list("latest"), list("canary")])
+  const [stable, canary, padded] = await Promise.all([list("latest"), list("canary"), list(" latest ")])
   expect(stable).toEqual({ stdout: `${names.join("\n")}\n`, exitCode: 0 })
   expect(canary).toEqual({ stdout: "", exitCode: 0 })
+  // npm would publish " latest " to the latest dist-tag, so it must not plan as a channel without Desktop.
+  expect(padded.stdout).toBe("")
+  expect(padded.exitCode).not.toBe(0)
+})
+
+test("reads the release as the publish scripts do, and plans nothing it cannot name", () => {
+  expect(readRelease({ OPENCODE_VERSION: version, OPENCODE_CHANNEL: "latest" })).toEqual(release)
+  expect(() => readRelease({ OPENCODE_VERSION: version, OPENCODE_CHANNEL: " latest " })).toThrow(
+    "must not have leading or trailing whitespace",
+  )
+  expect(() => readRelease({ OPENCODE_VERSION: version, OPENCODE_CHANNEL: "latest\n" })).toThrow()
+  expect(() => readRelease({ OPENCODE_VERSION: version })).toThrow("Set OPENCODE_VERSION and OPENCODE_CHANNEL")
+  expect(() => readRelease({ OPENCODE_CHANNEL: "latest" })).toThrow("Set OPENCODE_VERSION and OPENCODE_CHANNEL")
+  // A stable release without a release version has no production name to give its assets.
+  expect(() => desktopAssets({ version: "2.5.1", channel: "latest" })).toThrow("must be versioned")
+  expect(() => desktopAssets({ version: "0.0.0-latest-42", channel: "latest" })).toThrow("must be versioned")
 })
 
 it.live("verifies that a directory holds every asset of the release, intact", () =>
@@ -147,6 +170,9 @@ it.live("verifies that a directory holds every asset of the release, intact", ()
         yield* test.fs.writeFileString(path.join(test.packed, file), `packed ${target}`)
         yield* Effect.promise(() => stageDesktopAsset({ ...release, target, packed: test.packed, outdir: test.outdir }))
       })
+
+    // Nothing was downloaded at all: the directory does not exist.
+    expect(yield* verify().pipe(Effect.flip)).toContain(`${names[0]} is missing or empty`)
 
     // A leg of the build matrix that produced nothing is caught before anything is published.
     yield* stage("linux-x64", "shuvcode-desktop-linux-x86_64.AppImage")

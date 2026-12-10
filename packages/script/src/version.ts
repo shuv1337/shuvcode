@@ -16,6 +16,18 @@ function channelName(value: string) {
   return `branch-${channel}`
 }
 
+/**
+ * The channel a caller named, or undefined when it named none. Scripts and the release workflow's shell steps both
+ * read OPENCODE_CHANNEL, and only the scripts would trim it, so a padded value is refused rather than read as two
+ * channels: " latest " published to the latest dist-tag while the workflow treated it as a preview.
+ */
+export function explicitChannel(value: string | undefined) {
+  if (!value) return
+  if (value !== value.trim())
+    throw new Error(`The channel must not have leading or trailing whitespace, got ${JSON.stringify(value)}`)
+  return value
+}
+
 export async function resolveChannel(input: {
   readonly channel?: string
   readonly bump?: string
@@ -24,7 +36,8 @@ export async function resolveChannel(input: {
   readonly github?: { readonly headRef?: string; readonly refName?: string; readonly refType?: string }
   readonly detachedBranches?: () => Promise<readonly string[]>
 }) {
-  if (input.channel?.trim()) return input.channel.trim()
+  const explicit = explicitChannel(input.channel)
+  if (explicit) return explicit
   if (input.bump) return "latest"
   if (input.version && !input.version.startsWith("0.0.0-")) return "latest"
   const branch = (await input.branch().catch(() => "")).trim()
