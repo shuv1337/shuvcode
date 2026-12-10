@@ -17,14 +17,18 @@ function channelName(value: string) {
 }
 
 /**
- * The channel a caller named, or undefined when it named none. Scripts and the release workflow's shell steps both
- * read OPENCODE_CHANNEL, and only the scripts would trim it, so a padded value is refused rather than read as two
- * channels: " latest " published to the latest dist-tag while the workflow treated it as a preview.
+ * The channel a caller named, or undefined when it named none. Scripts, the release workflow's shell steps and npm
+ * all read OPENCODE_CHANNEL, and each would read anything but a literal dist-tag differently: the scripts would trim
+ * " latest " and npm expands `${VAR}` references, so either could publish to latest while Desktop planned a preview.
  */
 export function explicitChannel(value: string | undefined) {
   if (!value) return
   if (value !== value.trim())
     throw new Error(`The channel must not have leading or trailing whitespace, got ${JSON.stringify(value)}`)
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(value))
+    throw new Error(
+      `The channel must be a literal dist-tag of letters, digits, dots, underscores, slashes and hyphens, got ${JSON.stringify(value)}`,
+    )
   return value
 }
 

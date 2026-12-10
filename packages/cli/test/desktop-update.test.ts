@@ -175,6 +175,17 @@ describe("desktop install detection", () => {
         path: path.join(test.applications, linux(older)),
         version: older,
       })
+
+      // A link that cannot be followed for any other reason, such as a loop, is not treated as dangling.
+      const loop = path.join(test.root, "loop")
+      yield* test.fs.symlink(`${loop}-b`, `${loop}-a`)
+      yield* test.fs.symlink(`${loop}-a`, `${loop}-b`)
+      yield* test.fs.remove(test.host.launcher)
+      yield* test.fs.symlink(`${loop}-a`, test.host.launcher)
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({
+        type: "unsupported",
+        message: `Could not follow ${test.host.launcher} to the Desktop AppImage it links to.`,
+      })
     }),
   )
 

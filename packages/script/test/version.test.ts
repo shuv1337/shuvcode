@@ -31,6 +31,15 @@ describe("resolveChannel", () => {
     expect(await resolve("")).toBe("latest")
   })
 
+  test("refuses a channel that is not a literal dist-tag, which npm would expand", async () => {
+    const resolve = (channel: string) => resolveChannel({ channel, version: "2.0.3-shuv.1", branch: async () => "" })
+    await expect(resolve("${CHANNEL}")).rejects.toThrow("must be a literal dist-tag")
+    await expect(resolve("$HOME")).rejects.toThrow("must be a literal dist-tag")
+    await expect(resolve("latest;echo")).rejects.toThrow("must be a literal dist-tag")
+    expect(await resolve("integration-v2")).toBe("integration-v2")
+    expect(await resolve("next.1")).toBe("next.1")
+  })
+
   test("uses latest for releases", async () => {
     expect(await resolveChannel({ bump: "patch", branch: async () => "v2-rewrite" })).toBe("latest")
     expect(await resolveChannel({ version: "2.0.3-shuv.1", branch: async () => "v2-rewrite" })).toBe("latest")

@@ -1,5 +1,5 @@
 import { AppProcess } from "@opencode/util/process"
-import { Effect, Exit, FileSystem, Option, Schema, type Scope, Stream } from "effect"
+import { Effect, Exit, FileSystem, Option, Result, Schema, type Scope, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { createHash } from "node:crypto"
 import path from "node:path"
@@ -154,7 +154,10 @@ export const locate = Effect.fnUntraced(function* (host: Host) {
   // Only this link is followed. A dangling one names nothing and is ignored like a missing launcher; anything else
   // there must be a link that leads to a regular file named as a production AppImage.
   const linked = yield* Effect.isSuccess(fs.readLink(host.launcher))
-  const target = linked ? yield* fs.realPath(host.launcher).pipe(Effect.orElseSucceed(() => undefined)) : undefined
+  const resolved = linked ? yield* Effect.result(fs.realPath(host.launcher)) : undefined
+  if (resolved !== undefined && Result.isFailure(resolved) && resolved.failure.reason._tag !== "NotFound")
+    return unsupported(`Could not follow ${host.launcher} to the Desktop AppImage it links to.`)
+  const target = resolved !== undefined && Result.isSuccess(resolved) ? resolved.success : undefined
   if (target !== undefined || (!linked && (yield* present(host.launcher)))) {
     const version = target === undefined ? undefined : appImage.exec(path.basename(target))?.[1]
     if (target === undefined || version === undefined || !(yield* isType(target, "File")))
