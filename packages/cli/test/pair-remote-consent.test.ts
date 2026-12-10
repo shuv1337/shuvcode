@@ -151,6 +151,7 @@ test("pair uses exactly the supplied addresses, or the registered service's URLs
       { args: [], urls: automatic },
       { args: ["--url", `${explicit[0]}/`], urls: explicit.slice(0, 1) },
       { args: explicit.flatMap((url) => ["--url", url]), urls: explicit },
+      { args: [...explicit, `${explicit[0]}/`].flatMap((url) => ["--url", url]), urls: explicit },
     ].map(async ({ args, urls }) => {
       const pair = await cli(["pair", ...args])
       expect(pair.exitCode, pair.output).toBe(0)

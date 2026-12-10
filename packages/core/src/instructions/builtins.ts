@@ -55,6 +55,9 @@ const layer = Layer.effect(
                 const temporary =
                   scratch &&
                   (yield* fs.ensureDir(scratch).pipe(
+                    // Other users on a shared host must not read what a session writes there.
+                    Effect.andThen(fs.chmod(path.dirname(scratch), 0o700)),
+                    Effect.andThen(fs.chmod(scratch, 0o700)),
                     Effect.as(scratch),
                     Effect.orElseSucceed(() => undefined),
                   ))
@@ -114,7 +117,9 @@ const box = (lines: ReadonlyArray<string>) => ["<env>", ...lines, "</env>"].join
 
 const preferTemporary = (directory: string | undefined) =>
   directory
-    ? [`  Use ${directory} as this session's scratch directory; it is pre-created and approved for external access.`]
+    ? [
+        `  Use ${directory} as this session's scratch directory instead of /tmp; it is pre-created, private to this user and approved for external access.`,
+      ]
     : []
 
 export const node = makeLocationNode({ service: Service, layer, deps: [FSUtil.node, Global.node, Location.node] })

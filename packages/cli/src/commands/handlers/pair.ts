@@ -124,7 +124,7 @@ const pairingURLs = Effect.fnUntraced(function* (
   input: Runtime.Input<typeof Commands.commands.pair>,
 ) {
   if (input.remote) return [yield* remoteURL(client)]
-  if (input.url.length > 0) return input.url
+  if (input.url.length > 0) return Array.from(new Set(input.url))
   return yield* serverURLs(client, Option.none())
 })
 

@@ -67,7 +67,7 @@ describe("InstructionBuiltIns", () => {
       const load = (id: SessionID) =>
         context.load({ sessionID: id }).pipe(
           Effect.flatMap(readInitial),
-          Effect.map(({ text }) => text.match(/  Use (.+) as this session's scratch directory;/)?.[1]),
+          Effect.map(({ text }) => text.match(/  Use (.+) as this session's scratch directory instead of \/tmp;/)?.[1]),
           Effect.flatMap(Effect.fromNullishOr),
         )
       const first = yield* load(sessionID)
@@ -77,6 +77,10 @@ describe("InstructionBuiltIns", () => {
       for (const directory of [first, second]) {
         expect(path.dirname(directory)).toBe(path.join(temporary, "sessions"))
         expect(yield* fs.isDir(directory)).toBe(true)
+        if (process.platform !== "win32") {
+          expect((yield* fs.stat(directory)).mode & 0o777).toBe(0o700)
+          expect((yield* fs.stat(path.dirname(directory))).mode & 0o777).toBe(0o700)
+        }
       }
     }),
   )
