@@ -4,14 +4,22 @@ import { CLIENT_CAPABILITIES_META_KEY } from "@modelcontextprotocol/server"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Mcp } from "@opencode/core/mcp/index"
 import type { McpClient } from "@opencode/core/mcp/client"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Permission } from "@opencode/core/permission"
 import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { McpSkillPlugin } from "@opencode/core/plugin/mcp-skill"
+import { Session } from "@opencode/core/session"
 import { Skill } from "@opencode/core/skill"
+import { Tool } from "@opencode/core/tool"
+import { SkillTool } from "@opencode/core/tool/plugin/skill"
+import { FSUtil } from "@opencode/util/fs-util"
 import { isRecord } from "@opencode/util/record"
 import { Agent } from "@opencode/schema/agent"
 import { Effect, Layer } from "effect"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
+import { permissionService } from "../lib/permission"
+import { executeTool, registerToolPlugin, toolIdentity } from "../lib/tool"
 import { serve } from "./fixture/http"
 import { remote, until, world, worldWith, type Place } from "./harness"
 
@@ -151,18 +159,70 @@ describe("MCP skills", () => {
     }),
   )
 
-  it.live("relist a skill the server changed without announcing it, and load the version listed now", () =>
+  it.live("refuse a skill the server changed without announcing it until its new version is approved", () =>
     Effect.gen(function* () {
       const server = yield* serve({ era: "modern", skills: true })
       const place = yield* (yield* world).open({ servers: { team: remote(server.url) } })
       yield* until("the skill", listed(place), (ids) => ids.includes(deploy))
-      const before = yield* place.mcp.skills()
+
+      // Every MCP skill version asks unless its approval was saved; an ask counts as declined here.
+      const saved = [...(yield* place.skills.approval(deploy)).save]
+      const asked: string[][] = []
+      const policy = () =>
+        PermissionPolicy.fallback(
+          PermissionPolicy.fromRules(Agent.Info.default(Agent.ID.make("build")).permissions, [
+            { action: "skill", resource: "*@sha256:*", effect: "ask" },
+          ]),
+          PermissionPolicy.fromRules(
+            saved.map((resource) => ({ action: "skill", resource, effect: "allow" as const })),
+          ),
+        )
+      yield* registerToolPlugin(SkillTool.Plugin).pipe(
+        Effect.provideService(Tool.Service, place.tools),
+        Effect.provideService(Skill.Service, place.skills),
+        Effect.provideService(
+          Permission.Service,
+          permissionService({
+            assert: (input): Effect.Effect<void, Permission.BlockedError> => {
+              if (PermissionPolicy.evaluateAll(policy(), input.action, input.resources) === "allow") return Effect.void
+              asked.push([...input.resources])
+              return Effect.fail(
+                new Permission.BlockedError({ rules: [], permission: input.action, resources: input.resources }),
+              )
+            },
+          }),
+        ),
+        Effect.provide(AppNodeBuilder.build(FSUtil.node)),
+      )
+      const load = place.run(
+        executeTool(place.tools, {
+          sessionID: Session.ID.make("ses_mcp_skill_changed"),
+          ...toolIdentity,
+          call: { type: "tool-call", id: "call-deploy", name: "skill", input: { id: deploy } },
+        }),
+      )
+      const text = (result: Effect.Success<typeof load>) =>
+        result.status === "completed"
+          ? (result.content ?? []).flatMap((part) => (part.type === "text" ? [part.text] : []))
+          : []
 
       server.state.revision = "Then check the logs.\n"
-      const revised = "# Deploy\n\nRun scripts/run.sh.\nThen check the logs.\n"
-      expect(yield* place.skills.content(deploy)).toBe(revised)
-      expect(yield* place.mcp.skills()).not.toEqual(before)
-      expect(yield* place.skills.content(deploy)).toBe(revised)
+      const changed = yield* load
+      expect(changed).toMatchObject({
+        status: "error",
+        error: { message: expect.stringContaining("changed on its server") },
+      })
+      expect(asked).toEqual([])
+
+      const unapproved = yield* load
+      expect(unapproved.status).toBe("error")
+      expect(asked).toEqual([[deploy, expect.stringMatching(/^team:deploy@sha256:/)]])
+      expect(asked[0]?.[1]).not.toBe(saved[0])
+
+      saved.push(...(yield* place.skills.approval(deploy)).save)
+      const approved = yield* load
+      expect(approved.status).toBe("completed")
+      expect(text(approved).join("\n")).toContain("Run scripts/run.sh.\nThen check the logs.")
     }),
   )
 

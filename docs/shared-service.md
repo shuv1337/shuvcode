@@ -28,7 +28,8 @@ File names inside them are upstream formats and stay as upstream:
   command", or cancelling its job) deletes its file at once; the agent's own
   stop keeps it.
 - `~/.local/share/shuvcode/tool-output/` — full output of truncated tool
-  results, deleted by the same 7-day sweep
+  results. A separate hourly sweep deletes each file 7 days after it was
+  written.
 - `$TMPDIR/shuvcode` (normally `/tmp/shuvcode`) — scratch space the server
   creates at startup and offers agents as pre-approved. Shuvcode never empties
   it, but the OS may: `/tmp` is usually a tmpfs cleared at reboot, and
@@ -81,10 +82,13 @@ confirm the version the server reports:
 
 ```sh
 npm install -g shuvcode@<version>
-shuvcode --version                            # the new client
+shuvcode --version                            # prints "shuvcode v<version>"
 shuvcode                                      # replaces the old server; quit once it opens
-shuvcode api get /api/info                    # "version" must match shuvcode --version
+shuvcode api get /api/info                    # "version": "<version>"
 ```
+
+The `version` field of `/api/info` has no `v`: it must equal what
+`shuvcode --version` prints after `shuvcode v`.
 
 On a host with no terminal to open the TUI in, `shuvcode service restart`
 replaces the server too, but shuts persistent terminals down; check
@@ -125,8 +129,8 @@ Unauthenticated requests get `401`. The health endpoint is `GET /api/info`
 (`server.info`). It reports the server version, pid and URLs, and answers
 while the server is still starting: `200` when ready, `503` while starting or
 stopping, `500` if startup failed.
-There is no `/api/status`: it returns `404`. `shuvcode api get /api/info` sends
-the credential for you.
+There is no `/api/status`: it returns `401` without the credential and `404`
+with it. `shuvcode api get /api/info` sends the credential for you.
 
 ## Cutover from the systemd-managed host
 

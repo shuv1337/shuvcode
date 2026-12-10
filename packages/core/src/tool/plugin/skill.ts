@@ -26,7 +26,14 @@ export const description = [
 export const toModelOutput = Skill.toModelOutput
 
 const unableToLoad = (name: string, error?: unknown) =>
-  new ToolFailure({ message: `Unable to load skill ${name}`, error })
+  new ToolFailure({
+    // A load error says why, including when the skill changed and loading it again picks up the current version.
+    message:
+      error instanceof Skill.LoadError
+        ? `Unable to load skill ${name}: ${error.message}`
+        : `Unable to load skill ${name}`,
+    error,
+  })
 
 export const Plugin = {
   id: "opencode.tool.skill",

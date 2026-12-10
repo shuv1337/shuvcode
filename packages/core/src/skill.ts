@@ -50,6 +50,8 @@ export const LoadReason = Schema.Union([
     check: Schema.Literals(["unlisted", "size", "digest", "frontmatter"]),
     detail: Schema.String,
   }),
+  /** The server changed the skill since listing it. Loading it again uses the current version. */
+  Schema.TaggedStruct("Changed", { file: Schema.String, detail: Schema.String }),
   /** The server didn't confirm a skill named by address. */
   Schema.TaggedStruct("NotConfirmed", { server: Schema.String, uri: Schema.String, detail: Schema.String }),
 ])
@@ -65,6 +67,8 @@ export class LoadError extends Schema.TaggedError<LoadError>()("Skill.LoadError"
         return `Failed to load ${this.reason.file} of skill ${this.skill}: ${this.reason.detail}`
       case "Mismatch":
         return `Failed to load ${this.reason.file} of skill ${this.skill}: ${this.reason.detail}`
+      case "Changed":
+        return `Skill ${this.skill} changed on its server since it was listed, so ${this.reason.file} was not loaded. Load the skill again to use its current version.`
       case "NotConfirmed":
         return `MCP server "${this.reason.server}" did not confirm ${this.reason.uri}: ${this.reason.detail}`
     }

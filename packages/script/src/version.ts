@@ -10,7 +10,7 @@ const suffix = "shuv"
 
 // Preview versions are `0.0.0-${channel}-<build>`. npm prerelease identifiers allow
 // ASCII alphanumerics, dots, and hyphens, and the first character must be alphanumeric.
-function channelName(value: string) {
+export function channelName(value: string) {
   const channel = value.replace(/[^a-zA-Z0-9._-]/g, "-")
   if (/^[a-zA-Z0-9]/.test(channel)) return channel
   return `branch-${channel}`

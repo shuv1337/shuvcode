@@ -37,8 +37,8 @@ identity facts when merging or refactoring:
   `publish.yml` on `shuv1337/shuvcode` from `integration-v2` with its
   `version`, `channel` and `desktop` inputs; `--print` shows the
   `gh workflow run` command without dispatching. Keep this fork version of the
-  script when merging `upstream/dev`; upstream's dispatches its own workflow
-  from `dev`.
+  script when merging `upstream/dev`; upstream's version dispatches upstream's
+  release workflow from `dev`.
 - Stable releases also carry Shuvcode Desktop (`packages/desktop`), unsigned:
   a Linux x64 AppImage and a macOS arm64 app tarball, each with a `.sha256`
   file. `.github/workflows/desktop.yml` builds them around the release's own
@@ -79,7 +79,7 @@ identity facts when merging or refactoring:
 - Pass a directory after the script when needed, for example `bun run dev:live /path/to/project`.
 - The script discovers the server with `shuvcode service status`, injects its private local credential from `shuvcode service get password`, and uses the `dev` TUI storage channel so tabs and other client-local state match the installed client.
 - Prefer `dev:live` over plain `bun run dev` for this workflow. An implicit managed-service connection may replace the live server when the worktree client version differs; explicit `--server` warns and continues without replacing it.
-- For an isolated server instead (`shuvcode serve` or `bun run dev serve` with a temporary `HOME` and `XDG_*`), also unset `OPENCODE_CONFIG_DIR`, for example `env -u OPENCODE_CONFIG_DIR HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ... shuvcode serve`. Agent shells export it as `~/.config/shuvcode`, and it takes precedence over `HOME` and `XDG_CONFIG_HOME`, so the isolated server still loads the real user config. A `{file:...}` reference in that config that does not resolve under the isolated `HOME` then fails Location routes with HTTP 500 (`ConfigInvalidError`).
+- For an isolated server instead (`shuvcode serve` or `bun run dev serve` with a temporary `HOME` and `XDG_*`), also unset `OPENCODE_CONFIG_DIR`, for example `env -u OPENCODE_CONFIG_DIR HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ... shuvcode serve`. Agent shells export it as `~/.config/shuvcode`, and it takes precedence over `HOME` and `XDG_CONFIG_HOME`, so without it the isolated server loads the real user config.
 
 ## Live Desktop Diagnostics
 

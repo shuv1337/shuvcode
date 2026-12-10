@@ -1,7 +1,14 @@
 #!/usr/bin/env bun
 
 import { $ } from "bun"
-import { publishDispatch, REF, REPOSITORY } from "@opencode/script/release"
+import {
+  assertNewerThanLatest,
+  NotNewerError,
+  PACKAGE,
+  publishDispatch,
+  REF,
+  REPOSITORY,
+} from "@opencode/script/release"
 import { parseArgs } from "util"
 
 const { values, positionals } = parseArgs({
@@ -18,8 +25,10 @@ const { values, positionals } = parseArgs({
 const usage = `Usage: ./script/release.ts <version> [--channel <dist-tag>] [--skip-desktop] [--print]
 
 Dispatches .github/workflows/publish.yml on ${REPOSITORY} from ${REF}, the only ref
-Shuvcode releases from. Stable versions are <upstream>-shuv.<n>, for example 2.5.0-shuv.1.
-Shows the ${REF} commit the release will build and asks before dispatching.
+Shuvcode releases from. Versions are <upstream>-shuv.<n>, for example 2.5.0-shuv.1;
+other channels also take their preview builds, 0.0.0-<channel>-<build>. A latest
+release must be newer than ${PACKAGE}@latest on npm. Shows the ${REF} commit the
+release will build and asks before dispatching.
 
 Options:
   -c, --channel <tag>  npm dist-tag (default: latest)
@@ -37,16 +46,31 @@ if (version === undefined || positionals.length > 1) {
   process.exit(1)
 }
 
-const args = publishDispatch({ version, channel: values.channel, desktop: !values["skip-desktop"] })
-console.log(`gh ${args.join(" ")}`)
+const dispatch = publishDispatch({ version, channel: values.channel, desktop: !values["skip-desktop"] })
+if (dispatch.channel === "latest") {
+  const failure = await assertNewerThanLatest(version).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  // Only a registry that couldn't be read is tolerated, and only when printing.
+  if (failure !== undefined) {
+    if (!values.print || failure instanceof NotNewerError) throw failure
+    console.warn(
+      `Not checked against ${PACKAGE}@latest: ${failure instanceof Error ? failure.message : String(failure)}`,
+    )
+  }
+}
+console.log(`gh ${dispatch.args.join(" ")}`)
 if (values.print) process.exit(0)
 
 const head = (await $`gh api repos/${REPOSITORY}/commits/${REF} --jq .sha`.text()).trim()
-const answer = prompt(`Release ${version} from ${REPOSITORY}@${REF} (${head})? [y/N]`)
+const answer = prompt(
+  `Release ${version} on channel ${dispatch.channel} from ${REPOSITORY}@${REF} (${head})${values["skip-desktop"] ? " without Desktop" : ""}? [y/N]`,
+)
 if (answer?.trim().toLowerCase() !== "y" && answer?.trim().toLowerCase() !== "yes") {
   console.log("Release cancelled")
   process.exit(0)
 }
 
-await $`gh ${args}`
+await $`gh ${dispatch.args}`
 console.log(`Dispatched the ${version} release; follow it with gh run list --repo ${REPOSITORY} --workflow publish.yml`)
