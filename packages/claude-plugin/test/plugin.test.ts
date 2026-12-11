@@ -32,6 +32,7 @@ test("public plugin registers filtered hooks, OAuth/env methods, zero cost and a
         // A minimal public-domain fixture: only members the plugin owns are present; no Core service or global mocks.
         const context = {
           integration: {
+            get: () => Effect.fail(new Error("no saved logins")),
             connection: {
               active: () => Effect.succeed({ type: "env" as const, name: "CLAUDE_CODE_OAUTH_TOKEN" }),
               resolve: () => Effect.sync(() => current),
@@ -54,7 +55,7 @@ test("public plugin registers filtered hooks, OAuth/env methods, zero cost and a
                 })
                 return { dispose: Effect.void }
               }),
-          } satisfies Pick<Context["integration"], "connection" | "transform">,
+          } satisfies Pick<Context["integration"], "get" | "connection" | "transform">,
           model: {
             transform: (callback) =>
               Effect.sync(() => {
