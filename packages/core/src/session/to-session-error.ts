@@ -40,8 +40,8 @@ const FREE_USAGE_LIMIT_MESSAGE =
 const BUDGET_LIMIT_MESSAGE = "Workspace usage limit reached. Model use is paused until the limit resets."
 const MODEL_BUDGET_LIMIT_MESSAGE = "You've reached the spend limit for this model. Switch models to keep going."
 const CERTIFICATE_HINT =
-  "\n\nIf this certificate is trusted elsewhere, the OpenCode background service may have started before it changed. " +
-  "Set the CA with `opencode service set env NODE_EXTRA_CA_CERTS <pem>`, then run `opencode service restart`."
+  "\n\nIf this certificate is trusted elsewhere, the Shuvcode background service may have started before it changed. " +
+  "Set the CA with `shuvcode service set env NODE_EXTRA_CA_CERTS <pem>`, then run `shuvcode service restart`."
 
 export function toSessionError(cause: unknown): SessionError.Error {
   if (cause instanceof AIError) {

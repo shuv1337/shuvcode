@@ -8,7 +8,6 @@ import { Menu } from "@opencode/ui/menu"
 import { showToast } from "@/shell/notifications/toast"
 import { popularProviders, useProviders } from "@/providers/catalog/providers"
 import { useIntegrations } from "@/providers/catalog/integrations"
-import { listedUnder } from "@/providers/catalog/order"
 import { createEffect, createMemo, createSignal, on, untrack, type Component, For, type JSX, Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
@@ -236,10 +235,8 @@ export const SettingsProviders: Component<{
       .slice()
 
     items.sort((a, b) => popularProviders.indexOf(a.id) - popularProviders.indexOf(b.id))
-    const ids = new Set(items.map((p) => p.id))
 
-    // Claude Agent connects from Anthropic's row while both are still to connect.
-    return items.filter((p) => !ids.has(listedUnder.get(p.id) ?? ""))
+    return items
   })
 
   // Connection state comes from the integration list like the TUI: credential

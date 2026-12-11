@@ -14,8 +14,8 @@ afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, f
 function setup(name: string, text: string) {
   const root = mkdtempSync(path.join(tmpdir(), "opencode-service-options-"))
   dirs.push(root)
-  const config = path.join(root, "config", "opencode")
-  const state = path.join(root, "state", "opencode")
+  const config = path.join(root, "config", "shuvcode")
+  const state = path.join(root, "state", "shuvcode")
   mkdirSync(config, { recursive: true })
   mkdirSync(state, { recursive: true })
   writeFileSync(path.join(config, name), text)
@@ -62,9 +62,9 @@ describe("service options", () => {
     expect(ServiceOptions.configDirectory({ OPENCODE_CONFIG_DIR: "/custom", XDG_CONFIG_HOME: "/xdg" }, "/home/u")).toBe(
       "/custom",
     )
-    expect(ServiceOptions.configDirectory({ XDG_CONFIG_HOME: "/xdg" }, "/home/u")).toBe(path.join("/xdg", "opencode"))
+    expect(ServiceOptions.configDirectory({ XDG_CONFIG_HOME: "/xdg" }, "/home/u")).toBe(path.join("/xdg", "shuvcode"))
     expect(ServiceOptions.configDirectory({ XDG_CONFIG_HOME: "" }, "/home/u")).toBe(
-      path.join("/home/u", ".config", "opencode"),
+      path.join("/home/u", ".config", "shuvcode"),
     )
   })
 

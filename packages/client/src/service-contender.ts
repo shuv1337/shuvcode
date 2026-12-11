@@ -21,7 +21,7 @@ const appImageEnv = Object.fromEntries(["APPIMAGE", "APPDIR", "ARGV0", "OWD"].ma
 const windowsIllegalInstruction = 0xc000001d
 // An illegal instruction at startup almost always means the CPU lacks instructions the Bun runtime needs.
 const unsupportedCpuHint =
-  ". If this happens on every start, this CPU may be too old for OpenCode: https://opencode.ai/docs/troubleshooting#illegal-instruction-at-startup"
+  ". If this happens on every start, this CPU may be too old for Shuvcode: https://opencode.ai/docs/troubleshooting#illegal-instruction-at-startup"
 
 export function spawnServiceContender(
   command: string,

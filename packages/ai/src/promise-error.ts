@@ -1,4 +1,4 @@
-import { AIError, type AIErrorReason } from "./schema/errors.js"
+import { AIError, type AIErrorReason, ToolFailure } from "./schema/errors.js"
 
 // Effect's `Schema.TaggedError` mixes `YieldableError` (symbol keys, `~effect/*` markers, `pipe`, `toJSON`,
 // `toString`) and a `_tag` declaration from `effect/Schema` onto every error class. Strip those members and re-bind
@@ -15,6 +15,11 @@ type PlainError<T extends { readonly _tag: string }> = Error & {
 } & PlainFields<T>
 
 type PlainReason<R extends { readonly _tag: string }> = R extends unknown ? PlainError<R> : never
+
+export type PromiseToolFailure = PlainError<ToolFailure>
+export const PromiseToolFailure: new (
+  input: Omit<ConstructorParameters<typeof ToolFailure>[0], "_tag">,
+) => PromiseToolFailure = ToolFailure
 
 type ReasonTag = AIErrorReason["_tag"]
 

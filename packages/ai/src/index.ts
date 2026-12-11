@@ -547,7 +547,7 @@ export type {
   PromiseToolOptions as ToolOptions,
 } from "./tool.js"
 export { Media, WebSocket }
-export { ToolFailure } from "./tool.js"
+export { PromiseToolFailure as ToolFailure } from "./promise-error.js"
 export { Api } from "./promise-api.js"
 export { Provider } from "./promise-provider.js"
 export { PromiseAIError as AIError }

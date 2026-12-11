@@ -266,7 +266,7 @@ describe("MCP tools", () => {
       ])
       expect(asked.at(-1)).toMatchObject({ action: "opencode_read_mcp_resource", resources: ["fixture:docs://readme"] })
       // Called directly, the model reads only `content`, so the text parts come along with the image.
-      expect((yield* call("opencode_read_mcp_resource", { server: "fixture", uri: README.uri })).content).toEqual([
+      expect((yield* call("shuvcode_read_mcp_resource", { server: "fixture", uri: README.uri })).content).toEqual([
         text("[Resource docs://readme]\nhello"),
         text("[Resource docs://logo (image/png)]"),
         { type: "file", uri: "data:image/png;base64,aGVsbG8=", mime: "image/png" },

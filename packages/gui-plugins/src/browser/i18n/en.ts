@@ -196,7 +196,7 @@ export default {
   "settings.unavailable": "The browser is available in the desktop app.",
   "settings.links.title": "Open links in",
   "settings.links.description": "Hold Shift and click a link to open it in the other one",
-  "settings.links.opencode": "OpenCode",
+  "settings.links.opencode": "Shuvcode",
   "settings.links.system": "Default browser",
   "settings.remote.title": "Share sign-ins with remote servers",
   "settings.remote.description": "Only turn on for servers you trust, since they can access your signed\u2011in sites",

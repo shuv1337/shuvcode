@@ -66,7 +66,7 @@ describe("toSessionError", () => {
       }),
     )
     expect(toSessionError(selfSigned).message).toContain("NODE_EXTRA_CA_CERTS")
-    expect(toSessionError(selfSigned).message).toContain("opencode service restart")
+    expect(toSessionError(selfSigned).message).toContain("shuvcode service restart")
     expect(
       toSessionError(
         llm(
@@ -77,7 +77,7 @@ describe("toSessionError", () => {
           }),
         ),
       ).message,
-    ).toContain("opencode service restart")
+    ).toContain("shuvcode service restart")
     expect(
       toSessionError(
         llm(
@@ -89,7 +89,7 @@ describe("toSessionError", () => {
           }),
         ),
       ).message,
-    ).not.toContain("opencode service restart")
+    ).not.toContain("shuvcode service restart")
   })
 
   test("separates the free and Go usage limits from paid rate limits, credit limits, and other providers' 429s", async () => {

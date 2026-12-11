@@ -73,7 +73,7 @@ describe("cross-session tools", () => {
       const { root, run } = yield* setup
       const db = (yield* Database.Service).db
       const caller = yield* root()
-      const created = JSON.parse(yield* run(caller.id, `tools.opencode.session.create({ prompt: "hi" })`))
+      const created = JSON.parse(yield* run(caller.id, `tools.shuvcode.session.create({ prompt: "hi" })`))
       expect(created.directory).toBe(ref.directory)
       expect(yield* SessionInbox.list(db, created.sessionID)).toMatchObject([
         { payload: { metadata: { [CrossSessionTools.originKey]: { sessionID: caller.id } } } },
@@ -85,7 +85,7 @@ describe("cross-session tools", () => {
     Effect.gen(function* () {
       const { root, run } = yield* setup
       const caller = yield* root()
-      expect(yield* run(caller.id, `tools.opencode.session.create({ agent: "compaction" })`)).toContain(
+      expect(yield* run(caller.id, `tools.shuvcode.session.create({ agent: "compaction" })`)).toContain(
         "Agent compaction can't run a session.",
       )
     }),
@@ -98,7 +98,7 @@ describe("cross-session tools", () => {
       const caller = yield* root()
       const subagent = yield* child(caller.id)
       const prompt = (to: Session.ID) =>
-        run(caller.id, `tools.opencode.session.prompt({ sessionID: "${to}", text: "hi" })`)
+        run(caller.id, `tools.shuvcode.session.prompt({ sessionID: "${to}", text: "hi" })`)
       expect(JSON.parse(yield* prompt(caller.id))).toEqual({ delivered: true })
       expect(yield* SessionInbox.list(db, caller.id)).toMatchObject([
         { payload: { metadata: { [CrossSessionTools.originKey]: { sessionID: caller.id } } } },
@@ -112,7 +112,7 @@ describe("cross-session tools", () => {
       const { root, child, run } = yield* setup
       const config = yield* Config.Test
       const subagent = yield* child((yield* root()).id)
-      const create = () => run(subagent.id, `tools.opencode.session.create({})`)
+      const create = () => run(subagent.id, `tools.shuvcode.session.create({})`)
       expect(yield* create()).toContain("Subagent depth limit reached (1), so this session can't reach other sessions.")
       yield* config.setEntries([
         new Document({

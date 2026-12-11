@@ -1,6 +1,6 @@
 # opencode-ai
 
-Schema-first multi-provider AI SDK for Rust (Rust port of `@opencode/ai`).  
+Schema-first multi-provider AI SDK for Rust (Rust port of `@opencode/ai`).
 Supports text generation, streaming, tool loops, prompt caching, WebSocket mode, provider compaction, images, video, speech, transcription, decisions, and embeddings across 38 providers. Extraction is [experimental](#experimental).
 
 ## Quick start

@@ -1,8 +1,9 @@
 import { describe, expect } from "bun:test"
-import { LanguageModel } from "@opencode/ai"
+import { languageModel } from "../../ai/test/lib/model"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { Agent } from "@opencode/core/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Location } from "@opencode/core/location"
 import { ID, Info, Ref, VariantID } from "@opencode/core/model"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { Project } from "@opencode/core/project"
@@ -12,6 +13,7 @@ import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { SessionSchema } from "@opencode/core/session/schema"
 import { DateTime, Effect, Layer } from "effect"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { tempLocationLayer } from "./fixture/location"
 import { testEffect } from "./lib/effect"
 
 const catalogModel = (providerID: string, id: string) =>
@@ -39,10 +41,12 @@ const sessionModel = catalogModel("anthropic", "session-model")
 const available = () => Effect.succeed([fallback, agentModel, sessionModel])
 
 const resolvedFor = (model: Info, variant?: VariantID) =>
-  SessionRunnerModel.resolved(
-    LanguageModel.make({ id: model.id, provider: model.providerID, api: ChatCompletions }),
-    { capabilities: model.capabilities, cost: model.cost, limit: model.limit, variant },
-  )
+  SessionRunnerModel.resolved(languageModel({ id: model.id, provider: model.providerID, api: ChatCompletions }), {
+    capabilities: model.capabilities,
+    cost: model.cost,
+    limit: model.limit,
+    variant,
+  })
 
 const resolver = Layer.mock(ModelResolver.Service)({
   fallback: () => Effect.succeed(fallback),
@@ -50,7 +54,10 @@ const resolver = Layer.mock(ModelResolver.Service)({
 })
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([SessionRunnerModel.node, Agent.node]), [ModelResolver.node.replace(resolver)]),
+  AppNodeBuilder.build(LayerNode.group([SessionRunnerModel.node, Agent.node]), [
+    Location.node.replace(tempLocationLayer),
+    ModelResolver.node.replace(resolver),
+  ]),
 )
 
 const session = (model?: Ref) =>

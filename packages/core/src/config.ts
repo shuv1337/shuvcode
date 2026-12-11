@@ -374,8 +374,8 @@ export const layer = (options?: Options) =>
           text: value,
           references,
         })
-        const info = yield* parseInfo(text, ConfigDiscovery.registryKey)
-        return info ? [new Document({ type: "document", info })] : []
+        const document = yield* parseInfo(text, ConfigDiscovery.registryKey, value)
+        return [new Document({ type: "document", ...document })]
       })
 
       const loadDirectory = Effect.fnUntraced(function* (directory: AbsolutePath, references: Set<string>) {

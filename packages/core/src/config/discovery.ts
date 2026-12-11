@@ -17,7 +17,7 @@ export interface Sources {
   readonly system?: { readonly path: AbsolutePath; readonly present: boolean }
   /** macOS MDM managed preferences plist (`ai.shuvcode.managed`), when one is deployed. */
   readonly preferences?: AbsolutePath
-  /** Read the Windows Group Policy registry key (`HKLM\SOFTWARE\Policies\opencode`). */
+  /** Read the Windows Group Policy registry key (`HKLM\SOFTWARE\Policies\shuvcode`). */
   readonly registry?: boolean
   readonly global?: AbsolutePath
   readonly explicit?: AbsolutePath
@@ -67,7 +67,7 @@ export function stripPreferenceMetadata(json: string) {
 }
 
 /** Windows Group Policy key whose `Config` string value holds managed config; only administrators can write HKLM. */
-export const registryKey = "HKLM\\SOFTWARE\\Policies\\opencode"
+export const registryKey = "HKLM\\SOFTWARE\\Policies\\shuvcode"
 
 /** The project's personal config dir under the global config dir, layered above the repo's own `.opencode` dirs. */
 export const overlay = Effect.fn("ConfigDiscovery.overlay")(function* (options?: Options) {

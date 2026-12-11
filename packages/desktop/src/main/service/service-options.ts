@@ -4,13 +4,14 @@ import os from "node:os"
 import path from "node:path"
 import type { EnsureOptions } from "@opencode/client/service"
 import { Effect, FileSystem, Option, Schema } from "effect"
+import { CLI_NAME } from "../identity"
 
 const Saved = Schema.Struct({ env: Schema.optional(Schema.Record(Schema.String, Schema.String)) })
 
 export function ensure(input: {
   readonly cli: { readonly command: readonly string[] }
   readonly file?: string
-  readonly version?: string
+  readonly version?: EnsureOptions["version"]
   readonly isolated: boolean
   readonly env?: Readonly<Record<string, string>>
   readonly onStart: EnsureOptions["onStart"]
@@ -33,7 +34,7 @@ export function ensure(input: {
   }
 }
 
-// The environment saved with `opencode service set env`. The CLI keeps it in its config directory under the
+// The environment saved with `shuvcode service set env`. The CLI keeps it in its config directory under the
 // registration file's name: service.json, or service-local.json for the local channel.
 export const env = Effect.fn("ServiceOptions.env")(function* (registration: string, directory = configDirectory()) {
   const fs = yield* FileSystem.FileSystem
@@ -48,5 +49,5 @@ export const env = Effect.fn("ServiceOptions.env")(function* (registration: stri
 })
 
 export function configDirectory(env: NodeJS.ProcessEnv = process.env, home = os.homedir()) {
-  return env.OPENCODE_CONFIG_DIR ?? path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode")
+  return env.OPENCODE_CONFIG_DIR ?? path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), CLI_NAME)
 }

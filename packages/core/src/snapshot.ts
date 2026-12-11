@@ -142,7 +142,7 @@ const layer = Layer.effect(
             : directory === (yield* real(global.home))
               ? "the home folder"
               : FSUtil.contains(directory, yield* real(global.data))
-                ? "a folder that holds OpenCode's own data"
+                ? "a folder that holds Shuvcode's own data"
                 : undefined
         if (reason) yield* Effect.logWarning(`snapshots are off because ${directory} is ${reason}`)
         return reason !== undefined

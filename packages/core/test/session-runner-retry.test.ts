@@ -162,6 +162,6 @@ describe("toSessionError", () => {
   })
 
   test("explains the stale trust store on a certificate failure", () => {
-    expect(toSessionError(certificate).message).toContain("opencode service restart")
+    expect(toSessionError(certificate).message).toContain("shuvcode service restart")
   })
 })

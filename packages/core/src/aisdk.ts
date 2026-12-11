@@ -483,7 +483,12 @@ function toolMessage(input: ToolMessage) {
   const media: UserContent = []
   const content = input.content.flatMap((part) => {
     if (part.type !== "tool-result") return toolResultPart(part)
-    const blocks = part.result.type === "content" ? part.result.value : part.result.type === "error" ? part.result.content : undefined
+    const blocks =
+      part.result.type === "content"
+        ? part.result.value
+        : part.result.type === "error"
+          ? part.result.content
+          : undefined
     if (!blocks || (part.result.type === "error" && blocks.length === 0)) return toolResultPart(part)
     const kept = blocks.filter((item) => {
       if (item.type !== "file") return true
@@ -497,10 +502,7 @@ function toolMessage(input: ToolMessage) {
       return false
     })
     if (part.result.type === "error") {
-      const text = [
-        stringify(part.result.value),
-        ...kept.flatMap((item) => (item.type === "text" ? [item.text] : [])),
-      ]
+      const text = [stringify(part.result.value), ...kept.flatMap((item) => (item.type === "text" ? [item.text] : []))]
         .filter((item) => item.length > 0)
         .join("\n")
       return toolResultPart({

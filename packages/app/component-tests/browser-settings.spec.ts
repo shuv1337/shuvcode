@@ -132,7 +132,7 @@ test("the links row is a select of where links open, kept as a boolean, and its 
     "Hold Shift and click a link to open it in the other one",
   )
   await expect(row.getByRole("switch")).toHaveCount(0)
-  await expect(select).toHaveText("OpenCode")
+  await expect(select).toHaveText("Shuvcode")
   await expect(view.stored).toContainText('"links":true')
 
   await select.click()
@@ -141,8 +141,8 @@ test("the links row is a select of where links open, kept as a boolean, and its 
   await expect(view.stored).toContainText('"links":false')
 
   await select.click()
-  await page.getByRole("option", { name: "OpenCode", exact: true }).click()
-  await expect(select).toHaveText("OpenCode")
+  await page.getByRole("option", { name: "Shuvcode", exact: true }).click()
+  await expect(select).toHaveText("Shuvcode")
   await expect(view.stored).toContainText('"links":true')
 })
 

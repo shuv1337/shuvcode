@@ -3,7 +3,6 @@ import { SystemPart } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { App } from "@opencode/core/app"
 import { AutomationCode } from "@opencode/core/automation/code"
-import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Flag } from "@opencode/core/flag"
@@ -62,7 +61,7 @@ const expectedShuvcodeTools = [
 const expectedSessionTools = ["interrupt", "move", "rename"] as const
 
 // Upstream gave automation tools their own brand-neutral `automation` namespace (anomalyco/opencode#65001).
-const expectedAutomationTools = ["create", "delete", "list", "pause", "resume"] as const
+const expectedAutomationTools = ["create", "delete", "list", "pause", "resume", "update"] as const
 
 const expectedMcpPermissions = {
   shuvcode_list_mcp_resources: "opencode_list_mcp_resources",
@@ -73,6 +72,7 @@ const expectedMcpPermissions = {
 // Upstream trimmed the unattended denylist in anomalyco/opencode#65217; Shuvcode keeps its namespace for the rest.
 const forbiddenAutomationTools = [
   "automation.create",
+  "automation.update",
   "automation.pause",
   "automation.resume",
   "automation.delete",
@@ -126,6 +126,8 @@ const generateLayer = Layer.succeed(
   Generate.Service.of({
     text: () => Effect.succeed(""),
     image: () => Effect.die("unused"),
+    transcription: () => Effect.die("unused"),
+    speech: () => Effect.die("unused"),
     decisions: () => Effect.die("unused"),
     video: {
       start: () => Effect.die("unused"),
@@ -198,8 +200,9 @@ describe("shuvcode fork identity", () => {
 
       const snapshot = yield* toolService.snapshot()
       expect(snapshot.codeModeCatalog).toBeDefined()
-      const summary = CodeModeCatalog.summarize(snapshot.codeModeCatalog!, { budget: Infinity })
-      const namespaceNames = summary.namespaces.map((namespace) => namespace.name)
+      const namespaceNames = snapshot
+        .codeModeCatalog!.tools.filter((item) => item.type === "namespace")
+        .map((item) => item.name)
       expect(namespaceNames.filter((name) => name.startsWith("opencode"))).toEqual([])
       expect(namespaceNames).toContain("shuvcode")
       const catalogPaths = codeModeListings(snapshot.codeModeCatalog!).map((entry) => entry.path)

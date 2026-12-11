@@ -198,7 +198,7 @@ describe("WebSocket pool sessions", () => {
         const lost = yield* Effect.result(collect(executor, item("first")))
         expect(lost).toMatchObject({
           _tag: "Failure",
-          failure: { reason: { _tag: "Transport", phase: "close", code, delivery: "accepted" } },
+          failure: { reason: { _tag: "Network", phase: "close", code, delivery: "accepted" } },
         })
         expect(sent).toEqual(["first"])
         expect(yield* collect(executor, item("second"))).toEqual(["complete"])

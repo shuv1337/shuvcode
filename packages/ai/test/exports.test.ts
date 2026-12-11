@@ -116,6 +116,7 @@ describe("public exports", () => {
       "ToolCallPart",
       "ToolDefinition",
       "ToolEntry",
+      "ToolFailure",
       "ToolNamespace",
       "ToolResultPart",
       "ToolResultValue",

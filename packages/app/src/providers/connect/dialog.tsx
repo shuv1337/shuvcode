@@ -11,7 +11,6 @@ import { RedirectPasteForm } from "@opencode/ui/redirect-paste"
 import { TextInput } from "@opencode/ui/text-input"
 import {
   type Component,
-  createEffect,
   createMemo,
   createUniqueId,
   For,
@@ -29,7 +28,7 @@ import { ExternalLink } from "@/runtime/platform/external-link"
 import { usePlatform } from "@/runtime/platform/platform"
 import { useServerSDK } from "@/runtime/server/client"
 import { useIntegrations } from "@/providers/catalog/integrations"
-import { listedUnder, popularProviders } from "@/providers/catalog/order"
+import { popularProviders } from "@/providers/catalog/order"
 import { ProviderModelIcon } from "@/providers/models/provider-group"
 import type { ModelSelection } from "@/providers/models/selection"
 import { decode64 } from "@/runtime/persistence/base64"
@@ -162,7 +161,7 @@ export const DialogConnectProvider: Component<{
       >
         <DialogHeader closeLabel={language.t("common.close")}>
           <Switch>
-            <Match when={view().provider ?? view().group}>
+            <Match when={view().provider}>
               {(provider) => (
                 <>
                   <nav
@@ -174,17 +173,14 @@ export const DialogConnectProvider: Component<{
                         const last = () => index() === view().crumbs.length - 1
                         const target = () => crumb.target
 
-                        const group = () => (crumb.kind === "group" ? view().group : undefined)
-                        const name = () => (group() ? controller.groupName() : providerName())
-
                         const label = () =>
-                          crumb.kind === "root" ? language.t("provider.connect.breadcrumb.root") : name()
+                          crumb.kind === "root" ? language.t("provider.connect.breadcrumb.root") : providerName()
 
                         const content = () => (
                           <>
-                            <Show when={crumb.kind !== "root"}>
+                            <Show when={crumb.kind === "provider"}>
                               <ProviderModelIcon
-                                provider={{ id: group() ?? provider(), name: name() }}
+                                provider={{ id: provider(), name: providerName() }}
                                 class="shrink-0 text-v2-icon-icon-base"
                               />
                             </Show>
@@ -243,9 +239,7 @@ export const DialogConnectProvider: Component<{
                   </nav>
                   {/* The breadcrumb shows where the dialog is; the dialog itself is named for what it does. */}
                   <div class="sr-only">
-                    <DialogTitle>
-                      {language.t("provider.connect.title", { provider: providerName() || controller.groupName() })}
-                    </DialogTitle>
+                    <DialogTitle>{language.t("provider.connect.title", { provider: providerName() })}</DialogTitle>
                   </div>
                 </>
               )}
@@ -269,12 +263,7 @@ export const DialogConnectProvider: Component<{
               keyed
               when={view().provider}
               fallback={
-                <ProviderPicker
-                  directory={props.directory}
-                  group={view().group}
-                  onSelect={controller.select}
-                  onPrepare={holdFocus}
-                />
+                <ProviderPicker directory={props.directory} onSelect={controller.select} onPrepare={holdFocus} />
               }
             >
               {(provider) => <ProviderSteps provider={provider} controller={controller} />}
@@ -303,19 +292,11 @@ const METHOD_ICON = {
 
 const providerNote = (id: string) => {
   if (id === "opencode-go") return "dialog.provider.opencodeGo.tagline" as const
-
-  if (id === "claude-agent") return "dialog.provider.claudeAgent.note" as const
 }
 
 const rank = (id: string) => (popularProviders.includes(id) ? popularProviders.indexOf(id) : popularProviders.length)
 
-function ProviderPicker(props: {
-  directory?: string
-  /** Narrows the list to this provider's own sign-in and the providers listed under it. */
-  group?: string
-  onSelect: (provider: string) => void
-  onPrepare?: () => void
-}) {
+function ProviderPicker(props: { directory?: string; onSelect: (provider: string) => void; onPrepare?: () => void }) {
   const integrations = useIntegrations(() => props.directory)
   const language = useLanguage()
 
@@ -328,50 +309,24 @@ function ProviderPicker(props: {
 
   // MCP servers are connected and managed from the MCP dialog, not here. OpenCode Go connects through OpenCode, so
   // it's only listed for people who already saved a Go key.
-  const listed = createMemo(() =>
-    integrations
+  const all = createMemo(() => {
+    const query = store.filter.trim().toLowerCase()
+
+    return integrations
       .list()
       .filter((row) => row.metadata?.source !== "mcp")
-      .filter((row) => row.id !== "opencode-go" || row.connections.some((item) => item.type === "credential")),
-  )
-
-  // A provider's row stands for the providers listed under it too, which come first once the row is opened.
-  const members = (id: string) => [
-    ...listed().filter((row) => listedUnder.get(row.id) === id),
-    ...listed().filter((row) => row.id === id),
-  ]
-
-  const all = createMemo(() => {
-    if (props.group) return members(props.group)
-    const query = store.filter.trim().toLowerCase()
-    const ids = new Set(listed().map((row) => row.id))
-
-    return listed()
-      .filter((row) => !ids.has(listedUnder.get(row.id) ?? ""))
-      .filter(
-        (row) => !query || members(row.id).some((item) => `${item.id} ${item.name}`.toLowerCase().includes(query)),
-      )
+      .filter((row) => row.id !== "opencode-go" || row.connections.some((item) => item.type === "credential"))
+      .filter((row) => !query || `${row.id} ${row.name}`.toLowerCase().includes(query))
   })
-
-  const connections = (row: IntegrationInfo) =>
-    props.group ? row.connections : members(row.id).flatMap((item) => item.connections)
-
-  // Inside its group a provider's own row is named for how it signs in: the header already carries its name.
-  const name = (row: IntegrationInfo) =>
-    props.group === row.id
-      ? connectMethods(row)
-          .map((method) => methodLabel(language, method))
-          .join(", ")
-      : row.name
 
   const connected = createMemo(() =>
     all()
-      .filter((row) => connections(row).length > 0)
+      .filter((row) => row.connections.length > 0)
       // Popular providers keep their Popular order; the rest are alphabetical after them.
       .toSorted((a, b) => rank(a.id) - rank(b.id) || a.name.localeCompare(b.name)),
   )
 
-  const unconnected = createMemo(() => all().filter((row) => connections(row).length === 0))
+  const unconnected = createMemo(() => all().filter((row) => row.connections.length === 0))
 
   const popular = createMemo(() =>
     unconnected()
@@ -385,41 +340,21 @@ function ProviderPicker(props: {
       .toSorted((a, b) => a.name.localeCompare(b.name)),
   )
 
-  const groups = () =>
-    props.group
-      ? [{ title: undefined, items: all }]
-      : [
-          { title: language.t("dialog.provider.connected"), items: connected },
-          { title: language.t("dialog.provider.group.popular"), items: popular },
-          { title: language.t("dialog.provider.group.services"), items: services },
-        ]
+  const groups = () => [
+    { title: language.t("dialog.provider.connected"), items: connected },
+    { title: language.t("dialog.provider.group.popular"), items: popular },
+    { title: language.t("dialog.provider.group.services"), items: services },
+  ]
 
   // An integration that only reads environment variables has nothing to connect from here.
   const disabled = (row: IntegrationInfo) => connectMethods(row).length === 0 && providerAccounts(row).length === 0
 
-  const rows = createMemo(() =>
-    groups()
-      .flatMap((group) => group.items())
-      .filter((row) => !disabled(row)),
-  )
+  const rows = createMemo(() => [...connected(), ...popular(), ...services()].filter((row) => !disabled(row)))
 
   let picker: HTMLDivElement | undefined
   let search: HTMLInputElement | undefined
 
-  // A group has no search field, so its first row takes the focus. The highlight starts over with
-  // the list: the row it was on may not be in the new one.
-  createEffect(() => {
-    if (!props.group) {
-      setStore("active", undefined)
-
-      return search?.focus({ preventScroll: true })
-    }
-
-    const first = picker?.querySelector<HTMLElement>("[data-provider-id]")
-
-    setStore("active", first?.dataset.providerId)
-    first?.focus({ preventScroll: true })
-  })
+  onMount(() => search?.focus({ preventScroll: true }))
 
   const connect = (provider: string) => {
     props.onPrepare?.()
@@ -451,36 +386,32 @@ function ProviderPicker(props: {
 
   return (
     <div ref={picker} class="flex min-h-0 flex-1 flex-col gap-0.5" onKeyDown={handleKeyDown}>
-      <Show when={!props.group}>
-        <div class="search-dialog-search shrink-0 after:!-mx-2">
-          <TextInput
-            ref={search}
-            type="search"
-            class="!h-8 !w-full [font-family:var(--v2-font-family-sans)]"
-            leadingIcon={<Icon name="magnifying-glass" />}
-            placeholder={language.t("common.search.placeholder")}
-            aria-label={language.t("dialog.provider.search.placeholder")}
-            value={store.filter}
-            onInput={(event) => {
-              setStore({ filter: event.currentTarget.value, active: undefined })
-            }}
-          />
-        </div>
-      </Show>
+      <div class="search-dialog-search shrink-0 after:!-mx-2">
+        <TextInput
+          ref={search}
+          type="search"
+          class="!h-8 !w-full [font-family:var(--v2-font-family-sans)]"
+          leadingIcon={<Icon name="magnifying-glass" />}
+          placeholder={language.t("common.search.placeholder")}
+          aria-label={language.t("dialog.provider.search.placeholder")}
+          value={store.filter}
+          onInput={(event) => {
+            setStore({ filter: event.currentTarget.value, active: undefined })
+          }}
+        />
+      </div>
       <div class="relative flex min-h-0 flex-1 flex-col">
         <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <For each={groups()}>
             {(group) => (
               <Show when={group.items().length > 0}>
                 <section class="flex flex-col gap-0.5">
-                  <Show when={group.title}>
-                    <div class="px-2 pt-2.5 pb-0.5 text-[12px] font-[440] leading-[18px] tracking-[0.05px] text-v2-text-text-faint">
-                      {group.title}
-                    </div>
-                  </Show>
+                  <div class="px-2 pt-2.5 pb-0.5 text-[12px] font-[440] leading-[18px] tracking-[0.05px] text-v2-text-text-faint">
+                    {group.title}
+                  </div>
                   <For each={group.items()}>
                     {(provider) => {
-                      const connection = () => connections(provider)[0]
+                      const connection = () => provider.connections[0]
 
                       // The server lists the active account first.
                       const account = () => {
@@ -498,7 +429,6 @@ function ProviderPicker(props: {
                           class="flex min-h-8 w-full items-center gap-2 rounded-md py-1.5 ps-2 pe-2 text-left text-[13px] leading-5 tracking-[-0.04px] hover:bg-v2-overlay-simple-overlay-hover focus-visible:-outline-offset-2 disabled:pointer-events-none"
                           classList={{ "bg-v2-overlay-simple-overlay-hover": store.active === provider.id }}
                           onMouseEnter={() => setStore("active", provider.id)}
-                          onFocus={() => setStore("active", provider.id)}
                           disabled={disabled(provider)}
                           onClick={() => connect(provider.id)}
                         >
@@ -513,7 +443,7 @@ function ProviderPicker(props: {
                               "text-v2-text-text-faint": disabled(provider),
                             }}
                           >
-                            {name(provider)}
+                            {provider.name}
                           </span>
                           <Show when={disabled(provider)}>
                             <span class="min-w-0 truncate font-[440] text-v2-text-text-faint">

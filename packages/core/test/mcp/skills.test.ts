@@ -332,7 +332,7 @@ describe("MCP skills", () => {
           id: "call_read_mcp_resource",
           name: "execute",
           input: {
-            code: 'return await tools.opencode.read_mcp_resource({ server: "team", uri: "skill://team:deploy/scripts/run.sh" })',
+            code: 'return await tools.shuvcode.read_mcp_resource({ server: "team", uri: "skill://team:deploy/scripts/run.sh" })',
           },
         },
       })
