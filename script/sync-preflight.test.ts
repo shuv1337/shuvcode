@@ -61,6 +61,35 @@ describe("sync preflight", () => {
       for (const input of ["local-only", "missing", `${targetRef}~1`, "non-commit"]) {
         expect(() => pinnedTarget(input, cwd)).toThrow(`--target "${input}" must name an already-fetched tag`)
       }
+      expect(() => pinnedTarget("missing", cwd)).toThrow(
+        `git fetch --no-tags upstream '+refs/tags/missing:${namespace}/missing'`,
+      )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  test("--target fetches origin but skips upstream before checking the fork base", async () => {
+    const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
+    mkdirSync(temporary, { recursive: true })
+    const cwd = mkdtempSync(join(temporary, "sync-preflight-preview-"))
+    const git = fixtureGit(cwd)
+    try {
+      git("init", "-b", "fork-fixture")
+      git("commit", "--allow-empty", "-m", "pinned release")
+      git("update-ref", "refs/sync-preflight/upstream-tags/v1.0.0", "HEAD")
+      git("clone", "--bare", "--no-tags", ".", "origin.git")
+      git("remote", "add", "origin", "./origin.git")
+      const script = join(cwd, "script", "sync-preflight.ts")
+      await Bun.write(script, Bun.file(new URL("./sync-preflight.ts", import.meta.url)))
+
+      const result = Bun.spawnSync([process.execPath, script, "--target", "v1.0.0"], { cwd })
+
+      expect(result.stderr.toString()).toContain(
+        "git rev-parse --verify --end-of-options origin/integration-v2^{commit}",
+      )
+      expect(result.exitCode).toBe(1)
+      expect(git("rev-parse", "--verify", "refs/remotes/origin/fork-fixture")).toBe(git("rev-parse", "HEAD"))
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }

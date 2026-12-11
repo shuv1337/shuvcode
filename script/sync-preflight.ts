@@ -150,16 +150,20 @@ function paths(output: string) {
 
 export function pinnedTarget(input: string, cwd = root) {
   const targetRef = input.startsWith(`${upstreamTags}/`) ? input : `${upstreamTags}/${input}`
-  const object = run(["git", "show-ref", "--verify", "--hash", "--", targetRef], {
+  const ref = run(["git", "show-ref", "--verify", "--hash", "--", targetRef], {
     cwd,
     allow: [0, 1, 128],
-  }).stdout.trim()
+  })
+  const object = ref.stdout.trim()
   const target = object
     ? run(["git", "rev-parse", "--verify", "--quiet", `${object}^{commit}`], { cwd, allow: [0, 1] }).stdout.trim()
     : ""
   if (!target) {
+    const tag = targetRef.slice(upstreamTags.length + 1)
+    const refspec = `+refs/tags/${tag}:${targetRef}`.replaceAll("'", "'\\''")
     throw new Error(
-      `--target ${JSON.stringify(input)} must name an already-fetched tag under ${upstreamTags}/ that points to a commit`,
+      `--target ${JSON.stringify(input)} must name an already-fetched tag under ${upstreamTags}/ that points to a commit; fetch it with: git fetch --no-tags upstream '${refspec}'` +
+        (ref.exit === 128 ? `\n${ref.stderr.trim()}` : ""),
     )
   }
   return { targetRef, target }
@@ -1039,8 +1043,8 @@ async function main() {
   if (args.help) {
     console.log(`Usage: bun run sync:preflight [--gate | --apply | --target <ref>] [--since <ref>] [--json <file>]
 Default: fetch fork and upstream refs, preview conflicts, and gate the working tree.
---target: preview an already-fetched tag without running git fetch. Pass a tag name (e.g. v2.5.1)
-          or its full ref (${upstreamTags}/v2.5.1). Uses the local ${fork} as the fork base.
+--target: preview an already-fetched tag by name (e.g. v2.5.1) or full ref (${upstreamTags}/v2.5.1).
+          Fetches origin without tags and skips the upstream fetch.
 --gate: gate the working tree without fetching or previewing a merge.
 --apply: stage mechanical resolutions in a single-target merge already in progress.
 --since: base commit for the added-line brand and gitleaks checks (default: ${fork}).
@@ -1056,8 +1060,8 @@ Tests: cd script && bun test`)
     ? run(["git", "rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { allow: [0, 1] }).stdout.trim()
     : undefined
   if (args.apply && !mergeHead) throw new Error("--apply requires an in-progress merge (MERGE_HEAD)")
-  if (!pinned && !args.gate && !args.apply) {
-    git("fetch", "--quiet", "--prune", "--no-tags", "upstream", "dev", `+refs/tags/*:${upstreamTags}/*`)
+  if (!args.gate && !args.apply) {
+    if (!pinned) git("fetch", "--quiet", "--prune", "--no-tags", "upstream", "dev", `+refs/tags/*:${upstreamTags}/*`)
     git("fetch", "--quiet", "--prune", "--no-tags", "origin")
   }
   const base = git("rev-parse", "--verify", "--end-of-options", `${args.since ?? fork}^{commit}`).trim()
