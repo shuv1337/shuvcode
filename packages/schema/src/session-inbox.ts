@@ -15,6 +15,13 @@ export const Delivery = Schema.Literals(["steer", "queue"]).annotate({
 })
 export type Delivery = typeof Delivery.Type
 
+export interface PromptFence extends Schema.Schema.Type<typeof PromptFence> {}
+export const PromptFence = Schema.Struct({
+  sessionID: SessionID,
+  inboxID: SessionMessage.ID,
+  outcome: Schema.Literals(["fenced", "cancelled", "delivered"]),
+}).annotate({ identifier: "Session.Inbox.PromptFence" })
+
 export interface UserPayload extends Schema.Schema.Type<typeof UserPayload> {}
 export const UserPayload = Schema.Struct({
   ...Prompt.fields,

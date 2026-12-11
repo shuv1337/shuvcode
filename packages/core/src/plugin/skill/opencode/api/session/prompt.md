@@ -5,7 +5,7 @@
 Send a user message and start the agent unless resume is false. Returns once the message is queued, not when the agent finishes: wait with POST /api/experimental/session/:sessionID/wait or the session.execution.* events, then read the reply with GET /api/session/:sessionID/message.
 
 Body:
-- `id?: string` Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.
+- `id?: string` Sending the same ID again returns the original item instead of adding a second one. A fenced ID, or reuse in another session or for another kind of item, fails with 409.
 - `text: string`
 - `files?: PromptInput.FileAttachment[]`
 - `agents?: Prompt.AgentAttachment[]`
@@ -16,6 +16,12 @@ Body:
 
 Returns: `{ data: Session.Inbox.User }`
 
+## POST /api/experimental/session/{sessionID}/prompt/{inboxID}/fence (experimental)
+
+Use the id sent to session.prompt as inboxID to prevent future admission. Returns fenced if absent, cancelled if removed from the inbox, or delivered if already visible. Repeating the request returns the original outcome. Does not interrupt execution.
+
+Returns: `{ data: Session.Inbox.PromptFence }`
+
 ## Types
 
 - `Prompt.AgentAttachment`: `{ name: string; mention?: Prompt.Mention }` An agent @-mentioned in the prompt, such as @explore, to suggest the model use it. Only the @name in text reaches the model; this records which agent it names and doesn't change the session's own agent.
@@ -25,5 +31,6 @@ Returns: `{ data: Session.Inbox.User }`
 - `Prompt.SkillAttachment`: `{ id: string; name: string; text?: string; mention?: Prompt.Mention }`
 - `PromptInput.FileAttachment`: `{ uri: string; source?: Prompt.FileSource; name?: string; description?: string; mention?: Prompt.Mention }`
 - `PromptInput.SkillAttachment`: `{ id: string; mention?: Prompt.Mention }`
+- `Session.Inbox.PromptFence`: `{ sessionID: string; inboxID: string; outcome: "fenced" | "cancelled" | "delivered" }`
 - `Session.Inbox.User`: `{ id: string; sessionID: string; time: { created }; type: "user"; payload: Session.Inbox.UserPayload; delivery: "steer" | "queue" }`
 - `Session.Inbox.UserPayload`: `{ text: string; files?: Prompt.FileAttachment[]; agents?: Prompt.AgentAttachment[]; skills?: Prompt.SkillAttachment[]; metadata?: Record<string, unknown> }`

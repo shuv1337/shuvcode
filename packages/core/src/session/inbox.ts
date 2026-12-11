@@ -14,6 +14,7 @@ import {
   MediaUserPayload,
   Move,
   MovePayload,
+  PromptFence,
   Synthetic,
   SyntheticPayload,
   User,
@@ -27,7 +28,7 @@ import { SessionBlob } from "./blob.js"
 import { SessionMessage } from "./message.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStored } from "./stored.js"
-import { SessionInboxTable, SessionMessageTable } from "./sql.js"
+import { SessionInboxTable, SessionMessageTable, SessionPromptFenceTable, SessionTable } from "./sql.js"
 import { SessionHistory } from "./history.js"
 
 type DatabaseService = Database.Interface["db"]
@@ -57,6 +58,7 @@ export {
   MediaUserPayload,
   Move,
   MovePayload,
+  PromptFence,
   Synthetic,
   SyntheticPayload,
   User,
@@ -87,10 +89,48 @@ const encodeCompaction = Schema.encodeSync(CompactionPayload)
 const decodeMove = Schema.decodeUnknownSync(MovePayload)
 const encodeMove = Schema.encodeSync(MovePayload)
 type PendingRef = { readonly id: SessionMessage.ID; readonly sessionID: SessionSchema.ID }
+type Admission<Type extends Item["type"]> = PendingRef & {
+  readonly item: Item & { readonly type: Type }
+  readonly revertTo?: SessionMessage.ID
+}
 
 export class LifecycleConflict extends Schema.TaggedError<LifecycleConflict>()("SessionInbox.LifecycleConflict", {
   id: SessionMessage.ID,
 }) {}
+
+const findFence = (db: DatabaseService, id: SessionMessage.ID) =>
+  db
+    .select({ id: SessionPromptFenceTable.inbox_id })
+    .from(SessionPromptFenceTable)
+    .where(eq(SessionPromptFenceTable.inbox_id, id))
+    .get()
+    .pipe(Effect.orDie)
+
+// Read only identity and type: cancellation doesn't need to hydrate attachments.
+const fenceState = Effect.fn("SessionInbox.fenceState")(function* (db: DatabaseService, input: PendingRef) {
+  const row = yield* db
+    .select({
+      fence: { session: SessionPromptFenceTable.session_id, outcome: SessionPromptFenceTable.outcome },
+      pending: { session: SessionInboxTable.session_id, type: SessionInboxTable.type },
+      message: { session: SessionMessageTable.session_id, type: SessionMessageTable.type },
+    })
+    .from(SessionTable)
+    .leftJoin(SessionPromptFenceTable, eq(SessionPromptFenceTable.inbox_id, input.id))
+    .leftJoin(SessionInboxTable, eq(SessionInboxTable.id, input.id))
+    .leftJoin(SessionMessageTable, eq(SessionMessageTable.id, input.id))
+    .where(eq(SessionTable.id, input.sessionID))
+    .get()
+    .pipe(Effect.orDie)
+  if (!row) return yield* new LifecycleConflict({ id: input.id })
+  if (row.fence) {
+    if (row.fence.session !== input.sessionID) return yield* new LifecycleConflict({ id: input.id })
+    return { stored: true, outcome: row.fence.outcome } as const
+  }
+  const item = row.pending ?? row.message
+  if (item && (item.session !== input.sessionID || item.type !== "user"))
+    return yield* new LifecycleConflict({ id: input.id })
+  return { stored: false, outcome: row.pending ? "cancelled" : row.message ? "delivered" : "fenced" } as const
+})
 
 function matches<Type extends Item["type"]>(
   stored: Info,
@@ -164,6 +204,8 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const db = database.db
   const bus = yield* Bus.Service
   const locks = KeyedMutex.makeUnsafe<SessionSchema.ID>()
+  // Admission must stay independent of promotion so new steers can join a queued boundary.
+  const admissions = KeyedMutex.makeUnsafe<SessionMessage.ID>()
 
   const serialized = <A, E, R>(sessionID: SessionSchema.ID, effect: Effect.Effect<A, E, R>) =>
     locks.withLock(sessionID)(effect)
@@ -182,6 +224,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly type: Type
     readonly delivery: Delivery
   }) {
+    if (yield* findFence(db, request.id)) return yield* new LifecycleConflict({ id: request.id })
     const existing =
       (yield* find(db, request.id)) ?? (yield* promotedFromMessage(db, request.sessionID, request.id, request.delivery))
     if (existing === undefined) return undefined
@@ -190,49 +233,85 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     return existing
   })
 
-  const admit = Effect.fn("SessionInbox.admit")(function* <Type extends Item["type"]>(request: {
-    readonly id: SessionMessage.ID
-    readonly sessionID: SessionSchema.ID
-    readonly item: Item & { readonly type: Type }
-  }) {
+  const admitUnlocked = Effect.fn("SessionInbox.admit")(function* <Type extends Item["type"]>(
+    request: Admission<Type>,
+  ) {
     const existing = yield* reconcile({ ...request, type: request.item.type, delivery: request.item.delivery })
     if (existing !== undefined) return existing
-    const admitted = yield* bus
-      .publish(SessionEvent.InboxEnqueued, {
-        inboxID: request.id,
-        sessionID: request.sessionID,
-        item: request.item,
-      })
-      .pipe(
-        Effect.map((event) =>
-          Info.make({
-            id: request.id,
-            sessionID: request.sessionID,
-            time: { created: DateTime.makeUnsafe(event.created) },
-            ...request.item,
-          }),
-        ),
-        Effect.catchDefect((defect) =>
-          defect instanceof LifecycleConflict
-            ? find(db, request.id).pipe(
-                Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
-              )
-            : Effect.die(defect),
-        ),
-      )
+    const data = { inboxID: request.id, sessionID: request.sessionID, item: request.item }
+    // A fence winning the enqueue transaction must roll back the revert as well.
+    const enqueue = request.revertTo
+      ? bus
+          .publishAll([
+            [SessionEvent.RevertEvent.Committed, { sessionID: request.sessionID, to: request.revertTo }],
+            [SessionEvent.InboxEnqueued, data],
+          ])
+          .pipe(Effect.map((events) => events[1]))
+      : bus.publish(SessionEvent.InboxEnqueued, data)
+    const admitted = yield* enqueue.pipe(
+      Effect.map((event) =>
+        Info.make({
+          id: request.id,
+          sessionID: request.sessionID,
+          time: { created: DateTime.makeUnsafe(event.created) },
+          ...request.item,
+        }),
+      ),
+      Effect.catchDefect((defect) =>
+        defect instanceof LifecycleConflict
+          ? find(db, request.id).pipe(
+              Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
+            )
+          : Effect.die(defect),
+      ),
+    )
     if (!matches(admitted, { ...request, type: request.item.type }))
       return yield* new LifecycleConflict({ id: request.id })
     return admitted
+  })
+
+  const admit = <Type extends Item["type"]>(request: Admission<Type>) =>
+    admissions.withLock(request.id)(admitUnlocked(request))
+
+  const fence = Effect.fn("SessionInbox.fence")(function* (input: PendingRef) {
+    const ref = { sessionID: input.sessionID, inboxID: input.id }
+    const observe = fenceState(db, input)
+    const attempt = Effect.gen(function* () {
+      const state = yield* observe
+      const result = { ...ref, outcome: state.outcome }
+      if (state.stored) return result
+      // Recheck before InboxCancelled removes the evidence of ownership and type.
+      // A concurrent delivery, DELETE or fence changes the batch we must publish.
+      const validate = Effect.gen(function* () {
+        const current = yield* observe
+        if (current.stored || current.outcome !== state.outcome) return yield* Effect.fail("changed" as const)
+      })
+      const event = [SessionEvent.PromptFenced, result] as const
+      const batch =
+        state.outcome === "cancelled" ? ([[SessionEvent.InboxCancelled, ref], event] as const) : ([event] as const)
+      yield* bus.publishAll(batch, validate)
+      return result
+    })
+    return yield* admissions.withLock(input.id)(
+      attempt.pipe(
+        Effect.retry({ times: 1, while: (error) => error === "changed" }),
+        Effect.mapError(() => new LifecycleConflict({ id: input.id })),
+      ),
+    )
   })
 
   const admitCompaction = Effect.fn("SessionInbox.admitCompaction")(function* (input: {
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
     readonly delivery: Delivery
+    readonly commitRevert?: Effect.Effect<void>
   }) {
     return yield* serialized(
       input.sessionID,
       Effect.gen(function* () {
+        // Coalescing may return another ID without ever running the enqueue projector.
+        if (yield* findFence(db, input.id)) return yield* new LifecycleConflict({ id: input.id })
+        if (input.commitRevert) yield* input.commitRevert
         const exact = yield* find(db, input.id)
         if (exact) {
           if (exact.type === "compaction" && exact.sessionID === input.sessionID) return exact
@@ -253,12 +332,12 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           if (item.type === "compaction") return item
           return yield* Effect.die(new Error(`Expected pending compaction ${pending.id}`))
         }
-        return yield* admit({
+        return yield* admitUnlocked({
           id: input.id,
           sessionID: input.sessionID,
           item: { type: "compaction", payload: {}, delivery: input.delivery },
         })
-      }),
+      }).pipe(admissions.withLock(input.id)),
     )
   })
 
@@ -311,6 +390,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     reconcile,
     admit,
     admitCompaction,
+    fence,
     cancel,
     steer,
     queue,
@@ -331,6 +411,7 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
     readonly timeCreated: number
   },
 ) {
+  if (yield* findFence(db, request.id)) return yield* Effect.die(new LifecycleConflict({ id: request.id }))
   const message = yield* db
     .select({ id: SessionMessageTable.id })
     .from(SessionMessageTable)
@@ -591,27 +672,25 @@ const publish = Effect.fn("SessionInbox.publish")(function* (
   sessionID: SessionSchema.ID,
   items: ReadonlyArray<Prompt>,
 ) {
-  yield* Effect.forEach(
-    items,
-    (item) =>
-      bus
-        .publish(SessionEvent.InboxDelivered, {
-          sessionID,
-          inboxID: item.id,
-        })
-        .pipe(
-          Effect.catchDefect((defect) =>
-            defect instanceof LifecycleConflict
-              ? promotedFromMessage(db, sessionID, item.id, item.delivery).pipe(
-                  Effect.flatMap((stored) => (stored !== undefined ? Effect.void : Effect.die(defect))),
-                  Effect.orDie,
-                )
-              : Effect.die(defect),
-          ),
+  const delivered = yield* Effect.forEach(items, (item) =>
+    bus
+      .publish(SessionEvent.InboxDelivered, {
+        sessionID,
+        inboxID: item.id,
+      })
+      .pipe(
+        Effect.as(true),
+        Effect.catchDefect(
+          Effect.fnUntraced(function* (defect) {
+            if (!(defect instanceof LifecycleConflict)) return yield* Effect.die(defect)
+            if (yield* findFence(db, item.id)) return false
+            if (yield* promotedFromMessage(db, sessionID, item.id, item.delivery).pipe(Effect.orDie)) return true
+            return yield* Effect.die(defect)
+          }),
         ),
-    { discard: true },
+      ),
   )
-  return items.length
+  return delivered.filter(Boolean).length
 })
 
 const promoteUnlocked = (db: DatabaseService, bus: Bus.Interface, sessionID: SessionSchema.ID, scope: Promotable) =>

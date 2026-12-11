@@ -162,8 +162,17 @@ describe("Session.compact", () => {
 
       expect((yield* session.get(created.id)).revert?.messageID).toBe(messageID)
 
+      const fenced = { sessionID: created.id, id: SessionMessage.ID.create() }
+      yield* session.fencePrompt({ sessionID: created.id, inboxID: fenced.id })
+      expect(yield* session.compact(fenced).pipe(Effect.flip)).toBeInstanceOf(Session.CompactionConflictError)
+      expect((yield* session.get(created.id)).revert?.messageID).toBe(messageID)
+
       const compacted = yield* session.compact({ sessionID: created.id })
 
+      expect(yield* session.compact(fenced).pipe(Effect.flip)).toBeInstanceOf(Session.CompactionConflictError)
+      expect(
+        yield* session.fencePrompt({ sessionID: created.id, inboxID: compacted.id }).pipe(Effect.flip),
+      ).toBeInstanceOf(Session.InboxConflictError)
       expect((yield* session.get(created.id)).revert).toBeUndefined()
       expect(yield* session.context(created.id)).toEqual([])
       expect(yield* session.inbox(created.id)).toEqual([

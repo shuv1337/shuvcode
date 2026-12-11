@@ -175,6 +175,20 @@ export const SessionInboxTable = sqliteTable(
   ],
 )
 
+export const SessionPromptFenceTable = sqliteTable(
+  "session_prompt_fence",
+  {
+    inbox_id: text().$type<SessionMessage.ID>().primaryKey(),
+    session_id: text()
+      .$type<SessionSchema.ID>()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    outcome: text().$type<SessionInbox.PromptFence["outcome"]>().notNull(),
+    time_created: integer().notNull(),
+  },
+  (table) => [index("session_prompt_fence_session_idx").on(table.session_id)],
+)
+
 export const InstructionEntryTable = sqliteTable(
   "instruction_entry",
   {

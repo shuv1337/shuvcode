@@ -621,6 +621,12 @@ export type SessionMessageCompactionRunning = {
   summary: string
 }
 
+export type SessionInboxPromptFence = {
+  sessionID: SessionID
+  inboxID: SessionMessageID
+  outcome: "fenced" | "cancelled" | "delivered"
+}
+
 export type UsageLimitsBudgetModel = { providerID: ProviderID; modelID: string; name: string; spent?: MoneyUSD }
 
 export type SessionGenerateResponse = { data: { text: string; tokens: TokenUsageInfo; cost: MoneyUSD } }
@@ -1694,6 +1700,16 @@ export type SessionInboxDeliveryChanged = {
   durable: { aggregateID: string; seq: EventSeq; version: 1 }
   location?: LocationRef
   data: { sessionID: SessionID; inboxID: SessionMessageID; delivery: SessionInboxDelivery }
+}
+
+export type SessionPromptFenced = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.prompt.fenced"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; inboxID: SessionMessageID; outcome: "fenced" | "cancelled" | "delivered" }
 }
 
 export type SessionExecutionStarted = {
@@ -3489,6 +3505,7 @@ export type SessionEventDurable =
   | SessionInboxEnqueued
   | SessionInboxCancelled
   | SessionInboxDeliveryChanged
+  | SessionPromptFenced
   | SessionExecutionStarted
   | SessionExecutionSucceeded
   | SessionExecutionFailed
@@ -3550,6 +3567,7 @@ export type V2Event =
   | SessionInboxEnqueued
   | SessionInboxCancelled
   | SessionInboxDeliveryChanged
+  | SessionPromptFenced
   | SessionExecutionStarted
   | SessionExecutionSucceeded
   | SessionExecutionFailed
@@ -4614,6 +4632,10 @@ export type ExperimentalSessionContextRawInput = {
 
 export type ExperimentalSessionContextRawOutput = { data: SessionContextUsageRawInfo }["data"]
 
+export type ExperimentalSessionFencePromptInput = { readonly sessionID: string; readonly inboxID: string }
+
+export type ExperimentalSessionFencePromptOutput = { data: SessionInboxPromptFence }["data"]
+
 export type ExperimentalSessionInstructionsEntryListInput = { readonly sessionID: string }
 
 export type ExperimentalSessionInstructionsEntryListOutput = { data: Array<InstructionEntryInfo> }["data"]
@@ -5188,6 +5210,7 @@ export type EventSubscribeInput = {
         | "session.inbox.enqueued"
         | "session.inbox.cancelled"
         | "session.inbox.delivery.changed"
+        | "session.prompt.fenced"
         | "session.execution.started"
         | "session.execution.succeeded"
         | "session.execution.failed"

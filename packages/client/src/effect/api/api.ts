@@ -610,6 +610,15 @@ export type ExperimentalSessionContextRawOperation<E = never> = (
   input: ExperimentalSessionContextRawInput,
 ) => Effect.Effect<ExperimentalSessionContextRawOutput, E>
 
+export type ExperimentalSessionFencePromptInput = {
+  readonly sessionID: Session.ID
+  readonly inboxID: SessionMessage.ID
+}
+export type ExperimentalSessionFencePromptOutput = SessionInbox.PromptFence
+export type ExperimentalSessionFencePromptOperation<E = never> = (
+  input: ExperimentalSessionFencePromptInput,
+) => Effect.Effect<ExperimentalSessionFencePromptOutput, E>
+
 export type ExperimentalSessionInstructionsEntryListInput = { readonly sessionID: Session.ID }
 export type ExperimentalSessionInstructionsEntryListOutput = ReadonlyArray<InstructionEntry.Info>
 export type ExperimentalSessionInstructionsEntryListOperation<E = never> = (
@@ -856,6 +865,21 @@ export type ExperimentalSessionLogOutput =
             readonly sessionID: Session.ID
             readonly inboxID: SessionMessage.ID
             readonly delivery: SessionInbox.Delivery
+          }
+        }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.prompt.fenced"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly inboxID: SessionMessage.ID
+            readonly outcome: "fenced" | "cancelled" | "delivered"
           }
         }
       | {
@@ -1511,6 +1535,7 @@ export interface ExperimentalSessionApi<E = never> {
   readonly wait: ExperimentalSessionWaitOperation<E>
   readonly contextUsage: ExperimentalSessionContextUsageOperation<E>
   readonly contextRaw: ExperimentalSessionContextRawOperation<E>
+  readonly fencePrompt: ExperimentalSessionFencePromptOperation<E>
   readonly instructions: {
     readonly entry: {
       readonly list: ExperimentalSessionInstructionsEntryListOperation<E>
@@ -2255,6 +2280,7 @@ export type EventSubscribeInput = {
         | "session.inbox.enqueued"
         | "session.inbox.cancelled"
         | "session.inbox.delivery.changed"
+        | "session.prompt.fenced"
         | "session.execution.started"
         | "session.execution.succeeded"
         | "session.execution.failed"

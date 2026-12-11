@@ -99,6 +99,8 @@ import type {
   ExperimentalSessionContextUsageOutput,
   ExperimentalSessionContextRawInput,
   ExperimentalSessionContextRawOutput,
+  ExperimentalSessionFencePromptInput,
+  ExperimentalSessionFencePromptOutput,
   ExperimentalSessionInstructionsEntryListInput,
   ExperimentalSessionInstructionsEntryListOutput,
   ExperimentalSessionInstructionsEntryPutInput,
@@ -1231,6 +1233,17 @@ export function make(options: ClientOptions) {
               query: { includePrompt: input["includePrompt"] },
               successStatus: 200,
               declaredStatuses: [400, 401, 404, 500],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        fencePrompt: (input: ExperimentalSessionFencePromptInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalSessionFencePromptOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/session/${encodeURIComponent(input.sessionID)}/prompt/${encodeURIComponent(input.inboxID)}/fence`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404, 409],
               empty: false,
             },
             requestOptions,

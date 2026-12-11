@@ -20,10 +20,7 @@ import { AbsolutePath } from "@opencode/schema/schema"
 export type Subscriber<D extends Event.Definition = Event.Definition> = (event: Event.Payload<D>) => Effect.Effect<void>
 export type Unsubscribe = Effect.Effect<void>
 
-export const latestSequence = Effect.fnUntraced(function* (
-  db: Database.Interface["db"],
-  aggregateID: string,
-) {
+export const latestSequence = Effect.fnUntraced(function* (db: Database.Interface["db"], aggregateID: string) {
   const row = yield* db
     .select({ seq: EventSequenceTable.seq })
     .from(EventSequenceTable)
@@ -167,9 +164,11 @@ export interface Interface {
     data: Event.Data<D>,
     options?: PublishOptions<E>,
   ) => Effect.Effect<Event.Payload<D>, E>
-  readonly publishAll: <const I extends readonly [AnyPublishInput, ...AnyPublishInput[]]>(
+  readonly publishAll: <const I extends readonly [AnyPublishInput, ...AnyPublishInput[]], E = never>(
     events: I,
-  ) => Effect.Effect<PublishResult<I>, PublishError<I>>
+    /** Validate the batch against the write transaction before its first projector mutates state. */
+    validate?: Effect.Effect<void, E>,
+  ) => Effect.Effect<PublishResult<I>, PublishError<I> | E>
   readonly subscribe: Subscribe
   /**
    * Durable, ordered per-aggregate log read. Forked aggregates may reserve an
@@ -551,7 +550,10 @@ export function configured(options?: Options) {
           })
         }
 
-        function publishAll<const I extends readonly [AnyPublishInput, ...AnyPublishInput[]]>(events: I) {
+        function publishAll<const I extends readonly [AnyPublishInput, ...AnyPublishInput[]], E = never>(
+          events: I,
+          validate?: Effect.Effect<void, E>,
+        ) {
           return Effect.gen(function* () {
             const payloads = yield* Effect.forEach(events, ([definition, data, options]) =>
               Effect.gen(function* () {
@@ -588,6 +590,7 @@ export function configured(options?: Options) {
                             .get()
                             .pipe(Effect.orDie)
                           const firstSeq = (row?.seq ?? -1) + 1
+                          if (validate) yield* validate
                           const finalSeq = firstSeq + payloads.length - 1
                           const queued = payloads.map((item, index) => ({
                             ...item.event,
@@ -899,7 +902,10 @@ export function configured(options?: Options) {
             })
           })
 
-        const project = <D extends Event.Definition>(definition: D, projector: Subscriber<D>): Effect.Effect<Unsubscribe> =>
+        const project = <D extends Event.Definition>(
+          definition: D,
+          projector: Subscriber<D>,
+        ): Effect.Effect<Unsubscribe> =>
           Effect.sync(() => {
             const key = definition.durable
               ? versionedType(definition.type, definition.durable.version)

@@ -234,6 +234,13 @@ export const InboxCancelled = Event.durable({
 })
 export type InboxCancelled = typeof InboxCancelled.Type
 
+export const PromptFenced = Event.durable({
+  type: "session.prompt.fenced",
+  ...options,
+  schema: SessionInbox.PromptFence.fields,
+})
+export type PromptFenced = typeof PromptFenced.Type
+
 export const InboxDeliveryChanged = Event.durable({
   type: "session.inbox.delivery.changed",
   ...options,
@@ -713,6 +720,7 @@ export const Definitions = Event.inventory(
   InboxEnqueued,
   InboxCancelled,
   InboxDeliveryChanged,
+  PromptFenced,
   Execution.Started,
   Execution.Succeeded,
   Execution.Failed,

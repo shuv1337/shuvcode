@@ -150,6 +150,7 @@ Call any endpoint below from Code Mode with `fetch("opencode:///api/...")`. Each
 ## api/session/prompt.md
 
 - POST /api/session/{sessionID}/prompt: Send message
+- POST /api/experimental/session/{sessionID}/prompt/{inboxID}/fence (experimental): Fence a user prompt
 
 ## api/session/synthetic.md
 
