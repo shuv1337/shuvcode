@@ -65,7 +65,7 @@ export interface Interface {
     readonly agents: readonly AbsolutePath[]
   }>
   /**
-   * Streams raw filesystem updates under config roots. Config owns root
+   * Streams changes to config roots and their contents. Config owns root
    * topology and watch reconciliation; domain owners filter this feed for the
    * source files they parse and rebuild their own state.
    */
@@ -489,15 +489,28 @@ export const layer = (options?: Options) =>
       // Readiness rescans recover writes made before a watch attached.
       const requestReload = PubSub.publish(reloads, undefined).pipe(Effect.asVoid)
       const watched = yield* FiberMap.make<string>()
-      const reconcile = Effect.fn("Config.reconcileWatches")(function* (sources: ConfigDiscovery.Sources) {
-        const plan = ConfigWatch.plan(sources)
+      const workspace = options?.project === false ? undefined : location.directory
+      const directoryChanges = new Set<string>()
+      const reconcile = Effect.fn("Config.reconcileWatches")(function* (
+        sources: ConfigDiscovery.Sources,
+        changed: readonly string[] = [],
+      ) {
+        const plan = ConfigWatch.plan(sources, workspace)
+        const replaced = new Set<string>()
         for (const key of Array.from(watched, ([key]) => key)) {
-          if (!plan.has(key)) yield* FiberMap.remove(watched, key)
+          const target = plan.get(key)
+          // Paths can stay the same across a rename, but existing native watches follow the old directory.
+          if (target && changed.some((directory) => FSUtil.contains(directory, target.path))) replaced.add(key)
+          if (!target || replaced.has(key)) yield* FiberMap.remove(watched, key)
         }
         for (const [key, target] of plan) {
           let real = target.path
           const ready = Effect.gen(function* () {
             real = yield* fs.resolve(target.path)
+            if (replaced.has(key) && target.type === "directory") {
+              // Rescan directory-backed sources for edits made while the replacement watch was attaching.
+              yield* PubSub.publish(updates, { type: "update", path: target.path })
+            }
             yield* requestReload
           })
           yield* watcher.subscribe(target, ready).pipe(
@@ -505,7 +518,10 @@ export const layer = (options?: Options) =>
               Stream.runForEach((update) =>
                 Effect.gen(function* () {
                   yield* PubSub.publish(updates, update)
-                  if (isInput(update.path)) return yield* requestReload
+                  if (update.path === workspace || isInput(update.path)) {
+                    if (target.type === "entries") directoryChanges.add(update.path)
+                    return yield* requestReload
+                  }
                   // Native watches can report the canonical path even after the root was deleted.
                   if (real === target.path || !FSUtil.contains(real, update.path)) return
                   if (isInput(path.join(target.path, path.relative(real, update.path)))) yield* requestReload
@@ -515,17 +531,20 @@ export const layer = (options?: Options) =>
             FiberMap.run(watched, key, { onlyIfMissing: true, startImmediately: true }),
           )
         }
+        return replaced.size > 0
       })
 
       const reloadUnlocked = Effect.fn("Config.reload")(function* () {
+        const changed = [...directoryChanges]
+        directoryChanges.clear()
         const next = yield* load(yield* ConfigDiscovery.discover(options))
         isInput = next.isInput
         integrationResults = next.integrationResults
-        yield* reconcile(next.sources)
+        const replaced = yield* reconcile(next.sources, changed)
         const compatibilityChanged =
           !isDeepStrictEqual(sources.claude, next.sources.claude) ||
           !isDeepStrictEqual(sources.agents, next.sources.agents)
-        if (isDeepStrictEqual(configs, next.configs) && !compatibilityChanged) return
+        if (isDeepStrictEqual(configs, next.configs) && !compatibilityChanged && !replaced) return
         sources = next.sources
         configs = next.configs
         yield* bus.publish(Event.Updated, {})
@@ -714,7 +733,8 @@ function applyAgentModelPatch(text: string, id: string, model: string | null) {
           : withoutModel
       return pruneEmptyObjectPath(withoutVariant, [root, id])
     }, text)
-    if (id === "title" && typeof parsed.small_model === "string") return editConfigJson(cleared, ["agents", "title"], {})
+    if (id === "title" && typeof parsed.small_model === "string")
+      return editConfigJson(cleared, ["agents", "title"], {})
     return cleared
   }
 
