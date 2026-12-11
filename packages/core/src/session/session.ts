@@ -136,9 +136,13 @@ export const make = Effect.fn("Session.make")(function* () {
     mutation: (input: {
       readonly id: SessionMessage.ID
       readonly sessionID: SessionSchema.ID
-    }) => Effect.Effect<A, SessionInbox.LifecycleConflict>,
+    }) => Effect.Effect<A, SessionInbox.LifecycleConflict | SessionInbox.FenceChanged>,
   ) =>
     mutation({ sessionID, id: inboxID }).pipe(
+      Effect.catchTag(
+        "SessionInbox.FenceChanged",
+        () => new InboxConflictError({ sessionID, inboxID, reason: "changed" }),
+      ),
       Effect.catchTag("SessionInbox.LifecycleConflict", () =>
         Effect.gen(function* () {
           yield* get(sessionID)
@@ -201,9 +205,13 @@ export const make = Effect.fn("Session.make")(function* () {
               Effect.provideService(FSUtil.Service, fs),
             )
           }).pipe(
+            Effect.tap(() =>
+              admission.finishPrompt(messageID, () =>
+                input.resume === false ? Effect.void : execution.wake(sessionID),
+              ),
+            ),
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
           )
-          if (input.resume !== false) yield* execution.wake(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.
           if (onAccepted) yield* onAccepted
           return admitted
@@ -294,7 +302,7 @@ export const make = Effect.fn("Session.make")(function* () {
         id: inputID,
         sessionID,
         delivery: input.delivery ?? "steer",
-        commitRevert: session.revert ? SessionRevert.commit(bus, session) : undefined,
+        revertTo: session.revert?.messageID,
       })
       .pipe(
         Effect.catchTag("SessionInbox.LifecycleConflict", () => new CompactionConflictError({ sessionID, inputID })),

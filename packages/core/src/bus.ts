@@ -20,7 +20,10 @@ import { AbsolutePath } from "@opencode/schema/schema"
 export type Subscriber<D extends Event.Definition = Event.Definition> = (event: Event.Payload<D>) => Effect.Effect<void>
 export type Unsubscribe = Effect.Effect<void>
 
-export const latestSequence = Effect.fnUntraced(function* (db: Database.Interface["db"], aggregateID: string) {
+export const latestSequence = Effect.fnUntraced(function* (
+  db: Database.Interface["db"],
+  aggregateID: string,
+) {
   const row = yield* db
     .select({ seq: EventSequenceTable.seq })
     .from(EventSequenceTable)
@@ -902,10 +905,7 @@ export function configured(options?: Options) {
             })
           })
 
-        const project = <D extends Event.Definition>(
-          definition: D,
-          projector: Subscriber<D>,
-        ): Effect.Effect<Unsubscribe> =>
+        const project = <D extends Event.Definition>(definition: D, projector: Subscriber<D>): Effect.Effect<Unsubscribe> =>
           Effect.sync(() => {
             const key = definition.durable
               ? versionedType(definition.type, definition.durable.version)

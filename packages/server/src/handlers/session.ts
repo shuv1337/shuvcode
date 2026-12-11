@@ -641,7 +641,13 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
             Effect.catchTag(
               "Session.InboxConflictError",
               (error) =>
-                new ConflictError({ resource: error.inboxID, message: "ID belongs to another session or input type" }),
+                new ConflictError({
+                  resource: error.inboxID,
+                  message:
+                    error.reason === "changed"
+                      ? "Inbox item changed concurrently; retry"
+                      : "ID belongs to another session or input type",
+                }),
             ),
           )
           return { data }

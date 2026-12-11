@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import type { FileSystem } from "@opencode/core/filesystem"
 import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Statement } from "effect/sql"
 import path from "path"
 import { pathToFileURL } from "url"
 import { eq } from "drizzle-orm"
@@ -289,6 +290,41 @@ const forkInlineParent = Effect.fnUntraced(function* (id: string, directory: str
 })
 
 describe("Session.fencePrompt", () => {
+  it.effect("does not wake when a fence cancels a retry during media hydration", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const database = yield* Database.Service
+      const session = yield* Session.Service
+      yield* database.db.update(SessionTable).set({ directory: mediaDirectory }).run().pipe(Effect.orDie)
+      const prompt = {
+        sessionID,
+        id: messageID,
+        text: "pending",
+        files: [{ uri: `data:image/png;base64,${pngBase64}` }],
+      }
+      yield* session.prompt({ ...prompt, resume: false })
+      wakeCalls.length = 0
+      const loading = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const retry = yield* session.prompt(prompt).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          statement.compile()[0].includes("blob_v2")
+            ? Deferred.succeed(loading, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(statement))
+            : Effect.succeed(statement),
+        ),
+        Effect.result,
+        Effect.forkScoped,
+      )
+      yield* Deferred.await(loading)
+      const result = yield* session.fencePrompt({ sessionID, inboxID: messageID })
+      yield* Deferred.succeed(release, undefined)
+      const response = yield* Fiber.join(retry)
+      expect(result.outcome).toBe("cancelled")
+      expect(wakeCalls).toEqual([])
+      expect(response).toMatchObject({ _tag: "Failure", failure: { _tag: "Session.PromptConflictError" } })
+    }),
+  )
+
   it.effect("atomically cancels pending media, releases its refs and reconciles concurrent retries", () =>
     Effect.gen(function* () {
       yield* setup
