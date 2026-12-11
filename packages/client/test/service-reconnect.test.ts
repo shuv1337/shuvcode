@@ -18,6 +18,45 @@ const clients = [
 ]
 
 for (const client of clients) {
+  test.each([500, 200])(
+    `${client.name} preserves a same-URL successor during PTY handoff (HTTP %i)`,
+    async (status) => {
+      await using fixture = await serviceFixture()
+      const file = fixture.registration
+      const original = { pid: 2_147_483_647, password: "original" }
+      const successor = status === 500 ? { ...original, pid: original.pid - 1 } : { ...original, password: "successor" }
+      const terminals = ["shell"]
+      const posts: string[] = []
+      let owner = original
+      using server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request): Promise<Response> {
+          const path = new URL(request.url).pathname
+          if (path === "/api/info")
+            return Response.json({ pid: owner.pid, version: owner === original ? "old" : "new" })
+          if (request.method === "POST") posts.push(path)
+          if (path === "/api/experimental/persistent-pty/handoff") {
+            // Switch owners before the old reply reaches the client, without racing to rebind the port.
+            owner = successor
+            await Bun.write(file, JSON.stringify({ ...owner, url: server.url.toString() }))
+            return Response.json({ handoff: null }, { status })
+          }
+          if (path === "/api/experimental/persistent-pty/shutdown") terminals.length = 0
+          return new Response()
+        },
+      })
+      const url = server.url.toString()
+      await Bun.write(file, JSON.stringify({ ...original, url }))
+
+      const endpoint = await client.ensure({ file, version: "new", command: [] })
+      expect(endpoint.auth?.password).toBe(successor.password)
+      expect(posts).toEqual(["/api/experimental/persistent-pty/handoff"])
+      expect(terminals).toEqual(["shell"])
+      expect(await Bun.file(file + ".pty-handoff").exists()).toBe(false)
+    },
+  )
+
   for (const policy of [
     { name: "no version requirement", version: undefined },
     { name: "matching exact version", version: "test" },
