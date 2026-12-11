@@ -10,10 +10,69 @@ import {
   invariantViolations,
   manifestVersion,
   parseWeaveWarnings,
+  pinnedTarget,
   resolveIdentityHunks,
 } from "./sync-preflight"
 
+function fixtureGit(cwd: string) {
+  return (...args: string[]) => {
+    const result = Bun.spawnSync(
+      [
+        "git",
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "tag.gpgsign=false",
+        ...args,
+      ],
+      { cwd },
+    )
+    if (result.exitCode) throw new Error(result.stderr.toString())
+    return result.stdout.toString().trim()
+  }
+}
+
 describe("sync preflight", () => {
+  test("resolves the exact private tag by name or full ref", () => {
+    const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
+    mkdirSync(temporary, { recursive: true })
+    const cwd = mkdtempSync(join(temporary, "sync-preflight-target-"))
+    const git = fixtureGit(cwd)
+    const namespace = "refs/sync-preflight/upstream-tags"
+    const targetRef = `${namespace}/v1.0.0`
+    try {
+      git("init")
+      git("commit", "--allow-empty", "-m", "pinned release")
+      const target = git("rev-parse", "HEAD")
+      git("tag", "-a", "upstream-release", "-m", "pinned release")
+      git("update-ref", targetRef, "refs/tags/upstream-release")
+      git("commit", "--allow-empty", "-m", "newer release")
+      git("update-ref", `${namespace}/v2.0.0`, "HEAD")
+      git("tag", "v1.0.0")
+      git("tag", "local-only")
+      git("update-ref", `${namespace}/non-commit`, "HEAD^{tree}")
+
+      expect(pinnedTarget("v1.0.0", cwd)).toEqual({ targetRef, target })
+      expect(pinnedTarget(targetRef, cwd)).toEqual({ targetRef, target })
+      for (const input of ["local-only", "missing", `${targetRef}~1`, "non-commit"]) {
+        expect(() => pinnedTarget(input, cwd)).toThrow(`--target "${input}" must name an already-fetched tag`)
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  test.each(["--apply", "--gate"])("rejects --target with %s", (mode) => {
+    const script = fileURLToPath(new URL("./sync-preflight.ts", import.meta.url))
+    const result = Bun.spawnSync([process.execPath, script, "--target", "v1.0.0", mode])
+    expect(result.stderr.toString()).toContain("--target is only for preview")
+    expect(result.exitCode).toBe(1)
+  })
+
   test.each([
     ["packages/core/src/database/migration.gen.ts", "migrations"],
     ["packages/app/src/shell/deep-links/machine.test.ts", "rebrand/deep-links"],
@@ -311,23 +370,7 @@ test.each(["UD", "DU"])("--apply restores the fork's .github after a %s conflict
   const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
   mkdirSync(temporary, { recursive: true })
   const cwd = mkdtempSync(join(temporary, "sync-preflight-test-"))
-  const git = (...args: string[]) => {
-    const result = Bun.spawnSync(
-      [
-        "git",
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.test",
-        "-c",
-        "commit.gpgsign=false",
-        ...args,
-      ],
-      { cwd },
-    )
-    if (result.exitCode) throw new Error(result.stderr.toString())
-    return result.stdout.toString().trim()
-  }
+  const git = fixtureGit(cwd)
   const workflow = ".github/workflows/check.yml"
   const retained = ".github/workflows/retained.yml"
   const incoming = ".github/workflows/incoming.yml"

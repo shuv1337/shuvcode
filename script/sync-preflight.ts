@@ -148,7 +148,34 @@ function paths(output: string) {
   return output.split("\0").filter(Boolean)
 }
 
-function preview(base: string) {
+export function pinnedTarget(input: string, cwd = root) {
+  const targetRef = input.startsWith(`${upstreamTags}/`) ? input : `${upstreamTags}/${input}`
+  const object = run(["git", "show-ref", "--verify", "--hash", "--", targetRef], {
+    cwd,
+    allow: [0, 1, 128],
+  }).stdout.trim()
+  const target = object
+    ? run(["git", "rev-parse", "--verify", "--quiet", `${object}^{commit}`], { cwd, allow: [0, 1] }).stdout.trim()
+    : ""
+  if (!target) {
+    throw new Error(
+      `--target ${JSON.stringify(input)} must name an already-fetched tag under ${upstreamTags}/ that points to a commit`,
+    )
+  }
+  return { targetRef, target }
+}
+
+function defaultTarget(base: string) {
+  const latestStable = git("for-each-ref", "--sort=-version:refname", "--format=%(refname)", upstreamTags)
+    .split("\n")
+    .find((ref) => /^v\d+\.\d+\.\d+$/.test(ref.slice(upstreamTags.length + 1)))
+  const unsynced =
+    latestStable && run(["git", "merge-base", "--is-ancestor", latestStable, base], { allow: [0, 1] }).exit === 1
+  const targetRef = unsynced ? latestStable : "upstream/dev"
+  return { targetRef, target: git("rev-parse", `${targetRef}^{commit}`).trim() }
+}
+
+function preview(base: string, pinned?: ReturnType<typeof pinnedTarget>) {
   const open: { title: string; url: string; labels: { name: string }[] }[] = JSON.parse(
     run([
       "gh",
@@ -169,13 +196,7 @@ function preview(base: string) {
   )
   if (syncs.length) throw new Error(`Upstream sync PR already open: ${syncs.map((pr) => pr.url).join(", ")}`)
 
-  const latestStable = git("for-each-ref", "--sort=-version:refname", "--format=%(refname)", upstreamTags)
-    .split("\n")
-    .find((ref) => /^v\d+\.\d+\.\d+$/.test(ref.slice(upstreamTags.length + 1)))
-  const unsynced =
-    latestStable && run(["git", "merge-base", "--is-ancestor", latestStable, base], { allow: [0, 1] }).exit === 1
-  const targetRef = unsynced ? latestStable : "upstream/dev"
-  const target = git("rev-parse", `${targetRef}^{commit}`).trim()
+  const { targetRef, target } = pinned ?? defaultTarget(base)
   const mergeBase = git("merge-base", base, target).trim()
   const behind = Number(git("rev-list", "--count", `${base}..${target}`).trim())
   const result = run(["git", "merge-tree", "--write-tree", "--name-only", "-z", base, target], { allow: [0, 1] })
@@ -1009,14 +1030,17 @@ async function main() {
     options: {
       apply: { type: "boolean" },
       gate: { type: "boolean" },
+      target: { type: "string" },
       since: { type: "string" },
       json: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   }).values
   if (args.help) {
-    console.log(`Usage: bun run sync:preflight [--gate | --apply] [--since <ref>] [--json <file>]
+    console.log(`Usage: bun run sync:preflight [--gate | --apply | --target <ref>] [--since <ref>] [--json <file>]
 Default: fetch fork and upstream refs, preview conflicts, and gate the working tree.
+--target: preview an already-fetched tag without running git fetch. Pass a tag name (e.g. v2.5.1)
+          or its full ref (${upstreamTags}/v2.5.1). Uses the local ${fork} as the fork base.
 --gate: gate the working tree without fetching or previewing a merge.
 --apply: stage mechanical resolutions in a single-target merge already in progress.
 --since: base commit for the added-line brand and gitleaks checks (default: ${fork}).
@@ -1024,16 +1048,20 @@ Tests: cd script && bun test`)
     return
   }
   if (args.apply && args.gate) throw new Error("Choose --apply or --gate")
+  if (args.target !== undefined && (args.apply || args.gate)) {
+    throw new Error("--target is only for preview; use it without --apply or --gate")
+  }
+  const pinned = args.target === undefined ? undefined : pinnedTarget(args.target)
   const mergeHead = args.apply
     ? run(["git", "rev-parse", "--verify", "--quiet", "MERGE_HEAD"], { allow: [0, 1] }).stdout.trim()
     : undefined
   if (args.apply && !mergeHead) throw new Error("--apply requires an in-progress merge (MERGE_HEAD)")
-  if (!args.gate && !args.apply) {
+  if (!pinned && !args.gate && !args.apply) {
     git("fetch", "--quiet", "--prune", "--no-tags", "upstream", "dev", `+refs/tags/*:${upstreamTags}/*`)
     git("fetch", "--quiet", "--prune", "--no-tags", "origin")
   }
   const base = git("rev-parse", "--verify", "--end-of-options", `${args.since ?? fork}^{commit}`).trim()
-  const planned = args.gate || mergeHead ? undefined : preview(git("rev-parse", fork).trim())
+  const planned = args.gate || mergeHead ? undefined : preview(git("rev-parse", fork).trim(), pinned)
   const applied = mergeHead ? await apply(mergeHead) : undefined
   const checked = await gate(base)
   const changes = planned ?? applied
