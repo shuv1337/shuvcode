@@ -16,6 +16,7 @@ import { Location } from "../../location.js"
 import { SessionInstructions } from "../../session/instructions.js"
 
 const decoder = new TextDecoder()
+// Any retained watch in a swapped directory triggers a full re-glob on recovery.
 const MAX_RETIRED_MATCHES = 16
 
 type Loaded =

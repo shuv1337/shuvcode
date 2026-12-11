@@ -2,7 +2,7 @@ export * as Database from "./database.js"
 
 import { EffectDrizzleSqlite } from "./drizzle.js"
 import { sqliteLayer } from "#sqlite"
-import { Context, Effect, Layer, Schema, Semaphore } from "effect"
+import { Context, Effect, Layer, Schema, Scope, Semaphore } from "effect"
 import type { SqlClient } from "effect/sql"
 import { Global } from "@opencode/util/global"
 import { randomUUID } from "node:crypto"
@@ -19,6 +19,8 @@ export interface Interface {
   db: DatabaseShape
   /** Identifies storage shared by runtimes that open the same database. */
   readonly storageKey?: string
+  /** The lifetime of an in-memory or injected database, which has no file to reopen. */
+  readonly ephemeralScope?: Scope.Scope
 }
 
 export const Options = Schema.Struct({
@@ -51,7 +53,8 @@ const databaseLayer = (lock: Effect.Effect<Semaphore.Semaphore>, filename?: stri
       const semaphore = yield* lock
       yield* semaphore.withPermit(DatabaseMigration.apply(db, { legacyCredentials: filename !== undefined }))
 
-      return { db, storageKey: filename ? yield* Effect.promise(() => realpath(filename)) : randomUUID() }
+      if (filename) return { db, storageKey: yield* Effect.promise(() => realpath(filename)) }
+      return { db, storageKey: randomUUID(), ephemeralScope: yield* Scope.Scope }
     }).pipe(Effect.orDie),
   )
 

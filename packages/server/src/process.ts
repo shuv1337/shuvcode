@@ -28,7 +28,7 @@ import { RequestSite } from "./request-site"
 import { createRoutes } from "./routes"
 import { ServerInfo } from "./server-info"
 import { Status } from "./service-status"
-import type { ServerOptions } from "./options"
+import { resolveTemporaryRoot, type ServerOptions } from "./options"
 
 export interface Lifecycle<E = never, R = never> {
   readonly onListen: (
@@ -63,6 +63,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
   const hostname = options.hostname ?? "127.0.0.1"
   const port = Option.fromNullishOr(options.port)
+  const tmp = resolveTemporaryRoot(options.fs?.tmp)
   const shutdown = yield* Latch.make()
   const status = yield* Status.make()
   const bound = yield* listen({ hostname, port })
@@ -83,7 +84,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     machinesFlag,
     options.app?.version ?? "unknown",
     urls,
-    options.fs?.tmp ?? Global.Path.tmp,
+    tmp ?? Global.Path.tmp,
   )
   // Request fibers may continue inbound trace context, but must not inherit the server startup parent.
   yield* bound.http
@@ -125,6 +126,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
         {
           ...options,
           password,
+          ...(tmp !== undefined ? { fs: { ...options.fs, tmp } } : {}),
         },
         urls,
       ).pipe(Layer.provideMerge(NodeHttpServer.layerHttpServices)),

@@ -610,18 +610,17 @@ test("the sign-in bar's import confirmation goes by itself after 5 seconds, and 
   await expect(confirmation).toHaveCount(0)
 
   // Close ends it at once, and only once: the timer it no longer needs does not report a second close.
-  // Keyboard activation doesn't wait for the animation frames paused by the clock.
-  await importing.press("Enter")
+  await importing.click()
   await expect(record).toHaveAttribute("data-imported", "1")
   await expect(confirmation).toBeVisible()
-  await confirmation.getByRole("button", { name: "Close", exact: true }).press("Enter")
+  await confirmation.getByRole("button", { name: "Close", exact: true }).click()
   await expect(confirmation).toHaveCount(0)
   await expect(record).toHaveAttribute("data-closes", "1")
   await page.clock.runFor(10_000)
   await expect(record).toHaveAttribute("data-closes", "1")
 
   // Left alone, it goes after 5 seconds.
-  await importing.press("Enter")
+  await importing.click()
   await expect(record).toHaveAttribute("data-imported", "2")
   await expect(confirmation).toBeVisible()
   await page.clock.runFor(4_999)

@@ -5,7 +5,7 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
-import { DateTime, Duration, Effect, Layer, Option } from "effect"
+import { DateTime, Duration, Effect, Layer, Option, Scope } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import type { File } from "effect/FileSystem"
 import path from "path"
@@ -132,6 +132,17 @@ export const node = makeGlobalNode({
       const database = yield* Database.Service
       if (database.storageKey === undefined) return
       const directory = root(global.tmp, database.storageKey)
+      if (database.ephemeralScope) {
+        // Jobs and the sweep depend on the database and stop before its scope closes.
+        yield* Scope.addFinalizer(
+          database.ephemeralScope,
+          Effect.gen(function* () {
+            if ((yield* fs.lstat(path.dirname(directory))).type !== "Directory") return
+            if ((yield* fs.lstat(directory)).type !== "Directory") return
+            yield* fs.remove(directory, { recursive: true, force: true })
+          }).pipe(Effect.catch((error) => logCleanup(directory, error))),
+        )
+      }
       const store = yield* SessionStore.Service
       const jobs = yield* Job.Service
       const active = Effect.gen(function* () {

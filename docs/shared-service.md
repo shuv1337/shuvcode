@@ -34,11 +34,13 @@ File names inside them are upstream formats and stay as upstream:
   root for uploads, generated media, and other temporary files.
 - `$TMPDIR/shuvcode/sessions/db-<hash>/` — private, pre-approved scratch
   directories created on demand for local sessions, grouped by database.
-  Each database's hourly sweep removes a directory
-  after 24 hours without changes anywhere in it, keeping sessions with active
-  execution or background jobs. Deleting a session also removes its scratch
-  directory. The sweep only covers session scratch; the OS may clear other
-  temporary files on reboot or on its own schedule. Keep files that must
+  Each database's hourly sweep only visits its own `db-<hash>` root and
+  removes session directories named with exactly 64 lowercase hex characters
+  after 24 hours without changes anywhere in them. It keeps sessions with
+  active execution or background jobs and leaves other entries alone. Deleting
+  a session removes its scratch directory. Disposing an in-memory host removes
+  its own root; file-backed roots survive shutdown. The OS may clear temporary
+  files on reboot or on its own schedule. Keep files that must
   outlive a session somewhere durable. Older unscoped scratch directories are
   left to the OS's temp cleanup because they do not identify their database.
 

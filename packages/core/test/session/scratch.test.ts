@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import path from "path"
 import { symlink } from "node:fs/promises"
-import { Clock, Effect, Layer, Logger } from "effect"
+import { Clock, Context, Deferred, Effect, Exit, Layer, Logger, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Database } from "@opencode/core/database/database"
@@ -201,10 +201,59 @@ it.effect("keeps scratch for claimed sessions and running jobs in this database"
   }),
 )
 
+it.live("disposes only the closing in-memory database's scratch, after its jobs stop", () =>
+  Effect.gen(function* () {
+    const fs = yield* FSUtil.Service
+    const tmp = (yield* tmpdirScoped()).path
+    const layer = AppNodeBuilder.build(LayerNode.group([SessionScratch.node, Database.node, Job.node]), [
+      Global.node.replace(Global.layerWith({ tmp })),
+    ])
+    const parent = yield* Scope.Scope
+    const firstScope = yield* Scope.fork(parent)
+    const secondScope = yield* Scope.fork(parent)
+    const first = yield* Layer.buildWithScope(layer, firstScope)
+    // Fresh builds have independent databases, even when using the same layer definition and temp root.
+    const second = yield* Layer.buildWithScope(layer, secondScope)
+    const prepare = (storageKey: string | undefined) =>
+      Effect.gen(function* () {
+        const root = SessionScratch.root(tmp, yield* Effect.fromNullishOr(storageKey))
+        const directory = yield* SessionScratch.prepare(fs, root, SessionID.create()).pipe(
+          Effect.flatMap(Effect.fromNullishOr),
+        )
+        return { root, directory }
+      })
+    const closing = yield* prepare(Context.get(first, Database.Service).storageKey)
+    const remaining = yield* prepare(Context.get(second, Database.Service).storageKey)
+    const started = yield* Deferred.make<void>()
+    const jobs = Context.get(first, Job.Service)
+    let scratchPresentAtJobShutdown: boolean | undefined
+    yield* jobs.start({
+      id: "scratch-worker",
+      type: "test",
+      run: Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(
+          fs
+            .isDir(closing.directory)
+            .pipe(Effect.andThen((exists) => Effect.sync(() => (scratchPresentAtJobShutdown = exists)))),
+        ),
+      ),
+    })
+    yield* Deferred.await(started)
+
+    yield* Scope.close(firstScope, Exit.void)
+    expect(scratchPresentAtJobShutdown).toBe(true)
+    expect(yield* fs.exists(closing.root)).toBe(false)
+    expect(yield* fs.isDir(remaining.directory)).toBe(true)
+  }),
+)
+
 it.effect("logs a failed sweep and sweeps again on the next hourly tick", () =>
   Effect.gen(function* () {
     const { fs, tmp, touch } = yield* setup
-    const database = yield* Database.Service.pipe(Effect.provide(AppNodeBuilder.build(Database.node)))
+    const database = yield* Database.Service.pipe(
+      Effect.provide(AppNodeBuilder.build(Database.configured({ path: path.join(tmp, "sweep.db") }))),
+    )
     const root = SessionScratch.root(tmp, yield* Effect.fromNullishOr(database.storageKey))
     const stale = yield* SessionScratch.prepare(fs, root, SessionID.create()).pipe(Effect.flatMap(Effect.fromNullishOr))
     yield* touch(stale, 2)

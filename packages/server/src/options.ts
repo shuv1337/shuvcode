@@ -3,6 +3,7 @@ import { ModelsDev } from "@opencode/core/models-dev"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Schema } from "effect"
 import type { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
+import path from "node:path"
 
 /** The application runtime: everything the service graph reads, with or without an HTTP listener in front. */
 export const AppOptions = Schema.Struct({
@@ -51,7 +52,7 @@ export const AppOptions = Schema.Struct({
     Schema.Struct({
       filewatcher: Schema.optional(Schema.Boolean),
       fff: Schema.optional(Schema.Boolean),
-      /** Override the host temporary root for this server. */
+      /** @internal Override the host temporary root for isolated fixtures. */
       tmp: Schema.optional(Schema.String),
     }),
   ),
@@ -80,3 +81,8 @@ export type ServerOptions = typeof ServerOptions.Type
  * owns access control.
  */
 export type EmbeddedRoutesOptions = AppOptions & Pick<ServerOptions, "cors" | "simulation">
+
+/** @internal Resolve relative overrides before passing them to the listener or route layer. */
+export function resolveTemporaryRoot(tmp: string | undefined) {
+  return tmp === undefined || path.isAbsolute(tmp) ? tmp : path.resolve(tmp)
+}
