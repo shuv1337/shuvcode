@@ -16,7 +16,9 @@ const size = 4 * 1024 * 1024
 test("api writes a response much larger than a pipe in full", async () => {
   await using root = await tmpdir()
   const body = JSON.stringify({ data: "x".repeat(size) })
+  const requests: Array<string | undefined> = []
   const server = createServer((request, response) => {
+    requests.push(request.url)
     if (request.url === "/api/info") {
       response.writeHead(200, { "content-type": "application/json" })
       response.end(JSON.stringify({ version: OPENCODE_VERSION, pid: process.pid, urls: [], paths: { tmp: root.path } }))
@@ -72,6 +74,11 @@ test("api writes a response much larger than a pipe in full", async () => {
   expect(broken.stderr).toStartWith("The output of GET /api/broken is incomplete: ")
   expect(broken.stderr.trim().split("\n")).toHaveLength(1)
   expect(broken.code).toBe(1)
+
+  // Raw routes outside the plugin catalogs must still go straight to the requested endpoint.
+  expect(requests.filter((url) => url !== "/api/info").toSorted()).toEqual(
+    full ? ["/api/broken", "/api/large", "/api/large"] : ["/api/broken", "/api/large"],
+  )
 
   if (!disk) return
   expect(disk.stderr).toStartWith("The output of GET /api/large is incomplete: ")
