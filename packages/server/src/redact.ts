@@ -243,6 +243,7 @@ export function redactConfigEntries(entries: readonly Config.Entry[]) {
 function redactConfigInfo(info: ConfigInfo): ConfigInfo {
   return {
     ...info,
+    ...(info.$schema === undefined ? {} : { $schema: redactUrl(info.$schema) }),
     ...(info.enterprise?.url === undefined
       ? {}
       : { enterprise: { ...info.enterprise, url: redactString(info.enterprise.url) } }),
@@ -263,6 +264,10 @@ function redactConfigInfo(info: ConfigInfo): ConfigInfo {
       ? {}
       : { mcp: { ...info.mcp, servers: mapValues(info.mcp.servers, redactMcpServer) } }),
     ...(info.skills === undefined ? {} : { skills: info.skills.map(redactString) }),
+    // Templates can contain expanded secrets in arbitrary text; the command list does not need them.
+    ...(info.commands === undefined
+      ? {}
+      : { commands: mapValues(info.commands, (command) => ({ ...command, template: REDACTED })) }),
     ...(info.instructions === undefined ? {} : { instructions: info.instructions.map(redactString) }),
     ...(info.references === undefined ? {} : { references: mapValues(info.references, redactReference) }),
     ...(info.plugins === undefined ? {} : { plugins: info.plugins.map(redactPlugin) }),

@@ -21,6 +21,7 @@ it.live("returns ordered config entries for the requested directory", () =>
       fs.writeFile(
         config,
         JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
           permissions: [
             { action: "shell", resource: "*", effect: "ask" },
             { action: "shell", resource: "git status", effect: "allow" },
@@ -41,6 +42,7 @@ it.live("returns ordered config entries for the requested directory", () =>
     const document = entries.find(
       (entry): entry is Config.Document => entry.type === "document" && entry.path === config,
     )
+    expect(document?.info.$schema).toBe("https://opencode.ai/config.json")
     expect(document?.info.permissions).toEqual([
       { action: "shell", resource: "*", effect: "ask" },
       { action: "shell", resource: "git status", effect: "allow" },
@@ -280,14 +282,33 @@ it.live("redacts secrets from config reads and keeps them through an update", ()
     const global = path.join(tmp.path, "global")
     const config = path.join(global, "opencode.jsonc")
     const claims = Buffer.from(JSON.stringify({ u: "user_1", w: "wrk_1" })).toString("base64url")
-    const secrets = ["gateway-signature", "mcp-env-token", "oauth-client-secret", "provider-api-key", "model-header"]
+    const secrets = [
+      "gateway-signature",
+      "mcp-env-token",
+      "oauth-client-secret",
+      "provider-api-key",
+      "model-header",
+      "schema-url-sentinel",
+      "command-template-sentinel",
+    ]
     yield* Effect.promise(() => fs.mkdir(global, { recursive: true }))
     yield* Effect.promise(() =>
       fs.writeFile(
         config,
         JSON.stringify(
           {
+            $schema: "https://user:schema-url-sentinel@example.com/config.json",
             shell: "bash",
+            commands: {
+              check: {
+                template: "deploy --token command-template-sentinel --target https://example.com",
+                description: "Check the API",
+                agent: "build",
+                model: "custom/chat",
+                subagent: true,
+                subtask: true,
+              },
+            },
             mcp: {
               servers: {
                 console: {
@@ -329,6 +350,15 @@ it.live("redacts secrets from config reads and keeps them through an update", ()
       (entry): entry is Config.Document => entry.type === "document" && entry.path === config,
     )
     if (!document) throw new Error("Expected the global config document")
+    expect(document.info.$schema).toBe("https://%5Bredacted%5D:%5Bredacted%5D@example.com/config.json")
+    expect(document.info.commands?.["check"]).toMatchObject({
+      template: "[redacted]",
+      description: "Check the API",
+      agent: "build",
+      model: { providerID: "custom", model: "chat" },
+      subagent: true,
+      subtask: true,
+    })
     expect(document.info.mcp?.servers?.["console"]).toMatchObject({
       url: "https://opencode.ai/console/api/integration-gateway/slack/mcp",
       headers: {
