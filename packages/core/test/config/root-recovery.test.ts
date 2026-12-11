@@ -1,7 +1,7 @@
 import { expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Duration, Effect, Fiber, Layer, Stream } from "effect"
+import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Command } from "@opencode/core/command"
 import { Config } from "@opencode/core/config"
@@ -250,6 +250,71 @@ it.live("recovers a configured instruction glob after its matched directory disa
     yield* waitUntil(content.pipe(Effect.map((value) => value === undefined)))
     yield* Effect.promise(() => Bun.write(policy, "recreated"))
     yield* waitUntil(content.pipe(Effect.map((value) => value === "recreated")))
+  }),
+)
+
+nativeIt.live("keeps a configured instruction glob watched after a rescan of an empty replacement", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const workspace = path.join(tmp.path, "workspace")
+    const notes = path.join(tmp.path, "notes")
+    const policy = path.join(notes, "policy.md")
+    const ambient = path.join(workspace, "AGENTS.md")
+    const native = yield* Watcher.Native
+    const ready = yield* Deferred.make<void>()
+    const poll = yield* Deferred.make<void>()
+    const watcher = Watcher.layer().pipe(
+      Layer.provide(
+        Layer.succeed(Watcher.Native, {
+          subscribe: (input) =>
+            native
+              .subscribe(input)
+              .pipe(
+                Effect.tap((subscription) =>
+                  subscription && input.target === policy ? Deferred.succeed(ready, undefined) : Effect.void,
+                ),
+              ),
+          statRoot: (root) =>
+            Effect.gen(function* () {
+              // Make the ambient rescan run before the instruction watch notices the swap.
+              if (root === notes && (yield* Deferred.isDone(ready))) yield* Deferred.await(poll)
+              return yield* native.statRoot?.(root) ?? Effect.die("expected a filesystem backend")
+            }),
+        }),
+      ),
+    )
+    yield* Effect.promise(async () => {
+      await Bun.write(
+        path.join(workspace, "opencode.json"),
+        JSON.stringify({ instructions: [path.join(notes, "*.md")] }),
+      )
+      await Bun.write(policy, "first")
+    })
+    yield* Effect.gen(function* () {
+      const map = yield* locations(path.join(tmp.path, "home"), path.join(tmp.path, "global"))
+      const context = yield* instance(map, workspace)
+      const list = InstructionDiscovery.Service.use((discovery) => discovery.list()).pipe(
+        Effect.provideContext(context),
+      )
+      const has = (path: string, content: string) =>
+        list.pipe(
+          Effect.map(
+            (files) => Array.isArray(files) && files.some((file) => file.path === path && file.content === content),
+          ),
+        )
+      expect(yield* has(policy, "first")).toBe(true)
+      yield* Deferred.await(ready).pipe(Effect.timeout("5 seconds"))
+      yield* Effect.promise(async () => {
+        await fs.rename(notes, path.join(tmp.path, "retired"))
+        await fs.mkdir(notes)
+        await Bun.write(ambient, "rescan")
+      })
+      yield* waitUntil(has(ambient, "rescan"))
+      expect(yield* has(policy, "first")).toBe(false)
+      yield* Effect.promise(() => Bun.write(policy, "recreated"))
+      yield* Deferred.succeed(poll, undefined)
+      yield* waitUntil(has(policy, "recreated"))
+    }).pipe(Effect.provide(watcher))
   }),
 )
 

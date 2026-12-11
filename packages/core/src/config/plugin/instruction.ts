@@ -38,8 +38,8 @@ export const Plugin = define({
       const changes = yield* PubSub.sliding<string>(1)
       const watches = yield* FiberMap.make<string>()
       const matchedBySource = new Map<string, Set<string>>()
-      const parked = new Set<string>()
       const lock = Semaphore.makeUnsafe(1)
+      const reconfigureLock = Semaphore.makeUnsafe(1)
       const rules = environment.path
       const home = environment.available ? yield* fs.resolve(global.home) : undefined
       // Non-local locations (remote workspaces, bare workerd) skip the eager project walk and host
@@ -75,19 +75,7 @@ export const Plugin = define({
           // Catch writes between the read and native watch readiness.
           PubSub.publish(changes, file).pipe(Effect.asVoid),
         )
-        yield* FiberMap.run(
-          watches,
-          file,
-          updates.pipe(
-            Stream.runForEach((update) =>
-              Effect.suspend(() => {
-                if (Watcher.isRootChange(update)) parked.add(file)
-                return publish(update)
-              }),
-            ),
-          ),
-          { startImmediately: true },
-        )
+        yield* FiberMap.run(watches, file, updates.pipe(Stream.runForEach(publish)), { startImmediately: true })
       })
       // Host-local global and configured files live on this server, never inside a remote workspace sandbox.
       const readHost = (filepath: string) =>
@@ -155,11 +143,10 @@ export const Plugin = define({
             continue
           }
           if (!environment.available) continue
-          const matched = new Set<string>()
+          const matched = matchedBySource.get(source) ?? new Set<string>()
           for (const item of (yield* match(source, paths)).toSorted()) {
             const resolved = yield* fs.resolve(item)
-            matched.add(resolved)
-            parked.delete(resolved)
+            if (environment.local) matched.add(resolved)
             if (seen.has(resolved)) continue
             seen.add(resolved)
             const found = yield* readHost(resolved)
@@ -169,15 +156,9 @@ export const Plugin = define({
             }
             if (found instanceof InstructionDiscovery.File) files.push(found)
           }
-          if (!environment.local) continue
-          // Keep a still-configured glob's parked file watches even if their
-          // directories reappear before their matching files do.
-          for (const file of matchedBySource.get(source) ?? []) {
-            if (matched.has(file) || !FiberMap.hasUnsafe(watches, file)) continue
-            if (!parked.has(file) && (yield* fs.isDir(path.dirname(file)))) continue
-            parked.add(file)
-            matched.add(file)
-          }
+          if (matched.size === 0) continue
+          // An unrelated rescan can see an empty replacement before the watcher
+          // notices the root swap. Keep past matches watched until deconfigured.
           matchedBySource.set(source, matched)
           for (const file of matched) watched.add(file)
         }
@@ -209,13 +190,17 @@ export const Plugin = define({
               ),
             { concurrency: 4 },
           )
-          configured.sources = sources
-          for (const source of matchedBySource.keys()) if (!sources.includes(source)) matchedBySource.delete(source)
-          configured.remote = new Map(
-            fetched.filter((file) => file !== undefined).map((file) => [file.path, file] as const),
+          yield* lock.withPermit(
+            Effect.sync(() => {
+              configured.sources = sources
+              for (const source of matchedBySource.keys()) if (!sources.includes(source)) matchedBySource.delete(source)
+              configured.remote = new Map(
+                fetched.filter((file) => file !== undefined).map((file) => [file.path, file] as const),
+              )
+            }),
           )
         },
-        (effect) => lock.withPermit(effect),
+        (effect) => reconfigureLock.withPermit(effect),
       )
 
       const isolate = <A, E, R>(source: string, effect: Effect.Effect<A, E, R>) =>
@@ -251,11 +236,7 @@ export const Plugin = define({
             configured: isolate("configured", configuredSource(paths, watched)),
           })
           if (environment.local) {
-            for (const [file] of Array.from(watches)) {
-              if (watched.has(file)) continue
-              yield* FiberMap.remove(watches, file)
-              parked.delete(file)
-            }
+            for (const [file] of Array.from(watches)) if (!watched.has(file)) yield* FiberMap.remove(watches, file)
             yield* Effect.forEach(watched, watchFile, { discard: true })
           }
           loaded.current =

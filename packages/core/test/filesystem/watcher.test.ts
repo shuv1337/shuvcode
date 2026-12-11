@@ -426,6 +426,30 @@ describe("Watcher root recovery", () => {
     }).pipe(withNative(fake.native))
   })
 
+  it.effect("keeps polling other watch roots after an individual root's check defects", () => {
+    const fake = recoveringNative()
+    const other = path.join(recoveryRoot, "other")
+    let fail = false
+    return Effect.gen(function* () {
+      const first = yield* recordWatch()
+      const second = yield* recordWatch({ path: other, type: "directory" })
+      fake.state.identity = "new"
+      fail = true
+      yield* TestClock.adjust("1 second")
+      expect(first.events).toEqual([])
+      expect(second.events).toEqual([{ path: other, type: "update" }])
+      fail = false
+      yield* TestClock.adjust("1 second")
+      expect(first.events).toEqual([{ path: recoveryRoot, type: "update" }])
+    }).pipe(
+      withNative({
+        ...fake.native,
+        statRoot: (root: string) =>
+          fail && root === recoveryRoot ? Effect.die("failed root check") : fake.native.statRoot(),
+      } satisfies Watcher.NativeInterface),
+    )
+  })
+
   it.live("releases Parcel's cached callbacks for a directory and its symlink before rebinding", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
