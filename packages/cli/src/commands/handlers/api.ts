@@ -4,10 +4,18 @@ import { Effect, Option, Schema } from "effect"
 import { errorReported } from "effect/Runtime"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
+import { OpenCode } from "@opencode/client"
 import { Service, type Endpoint } from "@opencode/client/effect/service"
+import { waitForPluginActivation } from "../../services/plugin-startup"
 import { ServerConnection } from "../../services/server-connection"
 
 const methods = new Set(["delete", "get", "head", "options", "patch", "post", "put"])
+// Other reads (including server-global and streaming endpoints) don't need the plugin inventory first.
+const pluginReads = [
+  /^\/api\/(?:agent|provider|integration)(?:\/[^/]+)?\/?$/,
+  /^\/api\/(?:skill|command|model(?:\/default)?|plugin(?:\/gui)?|mcp(?:\/resource)?|websearch\/provider)\/?$/,
+  /^\/api\/experimental\/skill\/[^/]+\/file\/.*$/,
+]
 
 type Operation = {
   operationId?: string
@@ -35,8 +43,20 @@ export default Runtime.handler(
     const body = Option.getOrUndefined(input.data)
     if (body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")
 
+    const url = new URL(request.path, endpoint.url)
+    if (request.method === "GET" && pluginReads.some((route) => route.test(url.pathname))) {
+      // Preserve the request's Location and auth, including the server's default when no directory is given.
+      const client = OpenCode.make({ baseUrl: url.origin, headers })
+      const activation = yield* waitForPluginActivation(
+        client,
+        url.searchParams.get("location[directory]") ?? undefined,
+      )
+      if (activation === "timed-out") {
+        process.stderr.write(`Warning: Plugins were still loading; the result may be incomplete.${EOL}`)
+      }
+    }
     const response = yield* Effect.tryPromise(() =>
-      fetch(new URL(request.path, endpoint.url), {
+      fetch(url, {
         method: request.method,
         headers,
         body,

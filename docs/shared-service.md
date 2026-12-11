@@ -67,6 +67,24 @@ version, and `service status` only prints the registered URL.
 The server keeps running after the client exits. Nothing starts it at boot; a
 remote-only host needs one `shuvcode service start` after a reboot.
 
+## Check which agent a workspace loads
+
+Before sending a prompt, inspect the effective agent and its `data.permissions`
+with a read-only request:
+
+```sh
+shuvcode api agent.get --param agentID=reviewer --param "location[directory]=/absolute/workspace"
+```
+
+`shuvcode api` gives a cold Location up to five seconds for plugin activation
+before reading agent and skill catalogs. This also works with `--standalone`.
+Use `shuvcode api skill.list` and `shuvcode api plugin.list` with the same
+Location parameter to see registered skills and active or failed plugins.
+
+After replacing an entire workspace at the same path, run
+`shuvcode api location.reload` before checking its effective permissions. This
+rebuilds all loaded Locations.
+
 ## Restart and upgrade
 
 - `shuvcode service restart` is explicit: it shuts persistent terminals down,

@@ -6,14 +6,17 @@ import { requireConfig } from "./config-diagnostics"
 // One-shot commands read once and exit, so they give that activation a moment before reading.
 export const waitForPlugins = (client: OpenCodeClient, directory: string, fail: "never" | "any" = "never") =>
   Effect.tryPromise({ try: (signal) => requireConfig(client, directory, signal, fail), catch: (cause) => cause }).pipe(
-    Effect.andThen(waitForActivation(client, directory)),
+    Effect.andThen(waitForPluginActivation(client, directory)),
+    Effect.asVoid,
   )
 
-const waitForActivation = (client: OpenCodeClient, directory: string) =>
-  Effect.tryPromise((signal) => client.plugin.list({ location: { directory } }, { signal })).pipe(
+export const waitForPluginActivation = (client: OpenCodeClient, directory?: string) =>
+  Effect.tryPromise((signal) => client.plugin.list(directory ? { location: { directory } } : {}, { signal })).pipe(
     Effect.repeat({
       until: (plugins) => plugins.data.length > 0,
-      schedule: Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "5 seconds" })),
+      schedule: Schedule.spaced("25 millis"),
     }),
-    Effect.ignore,
+    Effect.as("ready" as const),
+    Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed("timed-out" as const) }),
+    Effect.orElseSucceed(() => "unavailable" as const),
   )
