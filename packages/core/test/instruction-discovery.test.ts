@@ -478,6 +478,64 @@ describe("ConfigInstructionPlugin.Plugin", () => {
     ),
   )
 
+  it.effect("rescans local instructions while a configured URL refetch is still pending", () =>
+    Effect.gen(function* () {
+      const directory = AbsolutePath.make(path.resolve("instruction-refetch"))
+      const target = path.join(directory, "AGENTS.md")
+      const remote = "https://example.test/instructions.md"
+      const started = yield* Deferred.make<void>()
+      const respondToRefetch = yield* Deferred.make<void>()
+      let local = "first"
+      let fetched = false
+      const http = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          if (fetched) {
+            yield* Deferred.succeed(started, undefined)
+            yield* Deferred.await(respondToRefetch)
+            return HttpClientResponse.fromWeb(request, new Response("updated remote"))
+          }
+          fetched = true
+          return HttpClientResponse.fromWeb(request, new Response("original remote"))
+        }),
+      )
+      const environmentLayer = memoryLocalEnvironment((file) =>
+        file === target
+          ? Effect.sync(() => ({
+              info: { type: "file" as const, size: local.length, mtimeMs: 0 },
+              bytes: bytes(local),
+            }))
+          : Effect.fail(new Environment.NotFound({ path: file })),
+      )
+      yield* Effect.gen(function* () {
+        const events = yield* PubSub.unbounded<ReturnType<typeof configUpdated>>()
+        const discovery = yield* start(host({ event: { subscribe: () => Stream.fromPubSub(events) } }))
+        const watcher = yield* Watcher.Test
+        expect(yield* discovery.list()).toEqual([file(target, "first"), file(remote, "original remote")])
+
+        yield* PubSub.publish(events, configUpdated())
+        yield* Deferred.await(started)
+        local = "second"
+        yield* watcher.emit({ type: "update", path: target })
+        // Advance the filesystem debounce without reaching the five-second HTTP timeout.
+        yield* drain
+        expect(yield* discovery.list()).toEqual([file(target, "second"), file(remote, "original remote")])
+
+        yield* triggerAndWait(Deferred.succeed(respondToRefetch, undefined).pipe(Effect.asVoid))
+        expect(yield* discovery.list()).toEqual([file(target, "second"), file(remote, "updated remote")])
+      }).pipe(
+        Effect.provide(
+          instructionLayer({
+            global: false,
+            instructions: [remote],
+            http,
+            environmentLayer,
+            locationServiceLayer: Layer.succeed(Location.Service, Location.Service.of(location({ directory }))),
+          }),
+        ),
+      )
+    }),
+  )
+
   it.live("falls back to CLAUDE.md where no AGENTS.md exists", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) => {

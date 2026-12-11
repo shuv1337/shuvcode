@@ -83,7 +83,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     machinesFlag,
     options.app?.version ?? "unknown",
     urls,
-    Global.Path.tmp,
+    options.fs?.tmp ?? Global.Path.tmp,
   )
   // Request fibers may continue inbound trace context, but must not inherit the server startup parent.
   yield* bound.http

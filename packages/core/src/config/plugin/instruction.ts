@@ -16,6 +16,7 @@ import { Location } from "../../location.js"
 import { SessionInstructions } from "../../session/instructions.js"
 
 const decoder = new TextDecoder()
+const MAX_RETIRED_MATCHES = 16
 
 type Loaded =
   | { readonly type: "available"; readonly files: InstructionDiscovery.File[] }
@@ -143,7 +144,7 @@ export const Plugin = define({
             continue
           }
           if (!environment.available) continue
-          const matched = matchedBySource.get(source) ?? new Set<string>()
+          const matched = new Set<string>()
           for (const item of (yield* match(source, paths)).toSorted()) {
             const resolved = yield* fs.resolve(item)
             if (environment.local) matched.add(resolved)
@@ -156,16 +157,19 @@ export const Plugin = define({
             }
             if (found instanceof InstructionDiscovery.File) files.push(found)
           }
-          if (matched.size === 0) continue
           // An unrelated rescan can see an empty replacement before the watcher
-          // notices the root swap. Keep past matches watched until deconfigured.
-          matchedBySource.set(source, matched)
-          for (const file of matched) watched.add(file)
+          // notices the root swap. Keep a bounded tail of recently lost matches
+          // for recovery, alongside every current match.
+          const retired = [...(matchedBySource.get(source) ?? [])].filter((file) => !matched.has(file))
+          const retained = new Set([...retired.slice(-MAX_RETIRED_MATCHES), ...matched])
+          matchedBySource.set(source, retained)
+          for (const file of retained) watched.add(file)
         }
         return unavailable ? Instructions.unavailable : files
       })
 
       // Fetch remote instructions on initial config load and config.updated, not on filesystem rescans.
+      // Fetch before taking the rescan lock so local changes can load while the URL is pending.
       // A failed fetch keeps the last good copy or skips the URL, so an unreachable URL
       // never makes the whole instruction set unavailable.
       const reconfigure = Effect.fn("ConfigInstructionPlugin.reconfigure")(

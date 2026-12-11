@@ -1,5 +1,4 @@
 import { describe, expect } from "bun:test"
-import os from "os"
 import path from "path"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
@@ -12,13 +11,13 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { InstructionBuiltIns } from "@opencode/core/instructions/builtins"
 import { SessionID } from "@opencode/schema/session-id"
 import { location } from "../fixture/location"
+import { tempGlobalLayer } from "../fixture/global"
 import { testEffect } from "../lib/effect"
 import { readInitial, readUpdate } from "../lib/instructions"
 
 const directory = AbsolutePath.make(FSUtil.resolve("/repo/packages/core"))
 const projectDirectory = AbsolutePath.make(FSUtil.resolve("/repo"))
 const timestamp = Date.parse("2026-06-03T12:00:00.000Z")
-const temporary = os.tmpdir()
 const localDate = (time: number) => new Date(time).toDateString()
 const locationLayer = Layer.succeed(
   Location.Service,
@@ -30,9 +29,9 @@ const locationLayer = Layer.succeed(
   ),
 )
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([InstructionBuiltIns.node, FSUtil.node]), [
+  AppNodeBuilder.build(LayerNode.group([InstructionBuiltIns.node, FSUtil.node, Global.node]), [
     Location.node.replace(locationLayer),
-    Global.node.replace(Global.layerWith({ config: temporary, tmp: temporary })),
+    Global.node.replace(tempGlobalLayer),
   ]),
 )
 
@@ -63,6 +62,7 @@ describe("InstructionBuiltIns", () => {
     Effect.gen(function* () {
       const context = yield* InstructionBuiltIns.Service
       const fs = yield* FSUtil.Service
+      const global = yield* Global.Service
       const sessionID = SessionID.create()
       const load = (id: SessionID) =>
         context.load({ sessionID: id }).pipe(
@@ -75,7 +75,7 @@ describe("InstructionBuiltIns", () => {
       expect(first).not.toBe(second)
       expect(yield* load(sessionID)).toBe(first)
       for (const directory of [first, second]) {
-        expect(path.dirname(directory)).toBe(path.join(temporary, "sessions"))
+        expect(path.dirname(path.dirname(directory))).toBe(path.join(global.tmp, "sessions"))
         expect(yield* fs.isDir(directory)).toBe(true)
         if (process.platform !== "win32") {
           expect((yield* fs.stat(directory)).mode & 0o777).toBe(0o700)

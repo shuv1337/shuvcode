@@ -51,6 +51,8 @@ export const AppOptions = Schema.Struct({
     Schema.Struct({
       filewatcher: Schema.optional(Schema.Boolean),
       fff: Schema.optional(Schema.Boolean),
+      /** Override the host temporary root for this server. */
+      tmp: Schema.optional(Schema.String),
     }),
   ),
 })
