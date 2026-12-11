@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import fs from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import { OPENCODE_VERSION } from "../src/version"
+import { isolatedEnv } from "./fixture/environment"
 import { renderHelp } from "./fixture/help"
 import type { FormFields } from "@opencode/client"
 
@@ -434,6 +437,42 @@ describe.concurrent("auth command", () => {
   })
 })
 
+test("auth list waits for a busy managed service and leaves its registration intact", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "shuvcode-569-auth-"))
+  const channel = "test-569-auth"
+  const config = path.join(root, "config")
+  const state = path.join(root, "state", "shuvcode")
+  const registration = path.join(state, `service-${channel}.json`)
+  const env = isolatedEnv(root, { OPENCODE_CHANNEL: channel, XDG_RUNTIME_DIR: path.join(root, "runtime") })
+  const ready = Promise.withResolvers<{ url: string; port: number }>()
+  const owner = Bun.spawn(
+    [process.execPath, path.join(import.meta.dir, "fixture/busy-auth-service.ts"), OPENCODE_VERSION],
+    { env, ipc: ready.resolve },
+  )
+  void owner.exited.then((code) => ready.reject(new Error(`Busy auth fixture exited with code ${code}`)))
+  try {
+    const server = await ready.promise
+    await Promise.all([fs.mkdir(config, { recursive: true }), fs.mkdir(state, { recursive: true })])
+    await fs.writeFile(path.join(config, `service-${channel}.json`), JSON.stringify({ port: server.port }))
+    const info = JSON.stringify({
+      id: channel,
+      version: OPENCODE_VERSION,
+      url: server.url,
+      pid: owner.pid,
+    })
+    await fs.writeFile(registration, info, { mode: 0o600 })
+    const result = await cli(["auth", "list", "--format", "json"], { env, channel })
+    expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
+    expect(JSON.parse(result.stdout)).toEqual([])
+    expect(owner.exitCode).toBeNull()
+    expect(await fs.readFile(registration, "utf8")).toBe(info)
+  } finally {
+    owner.kill()
+    await owner.exited
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 function authServer(fetch: (request: Request, url: URL) => Response | Promise<Response>, requests?: string[]) {
   return Bun.serve({
     port: 0,
@@ -462,9 +501,11 @@ function located<T>(data: T) {
   }
 }
 
-async function cli(args: string[]) {
-  const child = Bun.spawn([process.execPath, "run", "src/index.ts", ...args], {
+async function cli(args: string[], options?: { readonly env: NodeJS.ProcessEnv; readonly channel: string }) {
+  const define = options ? ["--define", `OPENCODE_CHANNEL:${JSON.stringify(options.channel)}`] : []
+  const child = Bun.spawn([process.execPath, "run", ...define, "src/index.ts", ...args], {
     cwd: path.join(import.meta.dir, ".."),
+    env: options?.env,
     stdout: "pipe",
     stderr: "pipe",
   })

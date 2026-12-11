@@ -11,6 +11,7 @@ import {
   stoppedExitCode,
 } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
+import { verifyBusyService, verifyReplacementKeepsSuccessor } from "./fixture/service-busy"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -178,29 +179,13 @@ test("reports a failed registered service without spawning", async () => {
   expect(process.exitCode).toBe(null)
 })
 
-test("evicts an unresponsive registered service before starting its replacement", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-  const existing = fixture.spawn("hanging")
-  await fixture.waitForFile()
-  const original = await Bun.file(registration).json()
+test.each(["hanging", "slow", "mismatch"] as const)(
+  "keeps the original registration and terminals in the %s scenario",
+  (mode) => verifyBusyService(mode, (options) => run(ensure(options))),
+)
 
-  const endpoint = await run(
-    ensure({
-      file: registration,
-      version: "test",
-      command: fixture.command("delayed", "10"),
-    }),
-  )
-  const replacement = await Bun.file(registration).json()
-  fixture.track(replacement.pid)
-
-  expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(3)
-  expect(await existing.exited).toBe(stoppedExitCode)
-  expect(replacement.pid).not.toBe(original.pid)
-  expect(endpoint.url).toBe(replacement.url)
-  expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
-})
+test("rechecks the registration before a version-mismatch replacement", () =>
+  verifyReplacementKeepsSuccessor((options) => run(ensure(options))))
 
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()

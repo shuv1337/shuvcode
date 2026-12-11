@@ -16,6 +16,13 @@ if (mode === "environment") {
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
 }
+if (mode === "scope-payload") {
+  await appendFile(registration + ".starts", process.pid + "\n")
+  if (delay === "fail") {
+    process.stderr.write("Failed to initialize service storage\n")
+    process.exit(23)
+  }
+}
 if (mode === "signal") process.kill(process.pid, process.platform === "win32" ? "SIGTERM" : "SIGKILL")
 
 let controlled = ""
@@ -94,7 +101,7 @@ const server = Bun.serve({
     requests += 1
     if (mode === "coordinated" && requests === 1) await writeFile(winnerProbed, "")
     if (mode === "starting") await writeFile(registration + ".status-request", "")
-    if (mode === "hanging" || controlled === "hang") {
+    if (mode === "hanging" || (mode === "slow" && requests <= 4) || controlled === "hang") {
       await appendFile(registration + ".requests", process.pid + "\n")
       return new Promise<Response>(() => {})
     }

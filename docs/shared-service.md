@@ -4,9 +4,8 @@ A Shuvcode host runs one background V2 server for the interactive TUI and for
 every local or remote client. The server owns sessions, projects, integrations,
 providers, agents, plugins, MCP servers, skills, and instructions.
 
-Shuvcode uses upstream's portable service model. There is no systemd unit and
-no `manager` setting: the first client that needs the server starts it, and the
-registration file decides who owns it.
+The first client that needs the server starts it, and the registration file
+decides who owns it. There is no systemd unit to install or `manager` setting.
 
 ## Paths
 
@@ -57,15 +56,22 @@ The default port is `4919` (`0x1337`); the `local` channel uses `4920`.
 Configure while the server is stopped; `service set` does not restart it.
 
 `service start`, the TUI, `shuvcode run`, and every other command that needs a
-server call the same `Service.ensure`: if a ready server is registered, they
-reuse it; otherwise they spawn `shuvcode serve --service` and wait for it to
-register. Only the TUI (`shuvcode` and `shuvcode mini`) also checks the
-version: it replaces a registered server whose version differs from its own.
+server call the same `Service.ensure`: they reuse a ready registered server
+and spawn `shuvcode serve --service` when there is no live registration. If a
+live server does not respond, they retry health checks with longer timeouts
+and leave it running. Use `shuvcode service restart` to explicitly replace a
+stuck server, or pass `--server` to connect to another server. The TUI
+(`shuvcode` and `shuvcode mini`) can also replace a server that answers with a
+different version.
 `service start`, `run`, `api` and the other commands reuse a server of any
 version, and `service status` only prints the registered URL.
 
-The server keeps running after the client exits. Nothing starts it at boot; a
-remote-only host needs one `shuvcode service start` after a reboot.
+The server keeps running after the client exits. On Linux with a systemd user
+manager, a new service starts in its own transient user scope so stopping
+the caller's systemd unit does not kill it. If a scope cannot be created, Shuvcode
+starts the process directly; it then inherits the caller's cgroup. Nothing
+starts it at boot; a remote-only host needs one `shuvcode service start` after
+a reboot.
 
 ## Check which agent a workspace loads
 

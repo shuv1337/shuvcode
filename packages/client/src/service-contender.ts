@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
+import { scopeSetupFailed, serviceLaunch } from "./service-launch.js"
 import type { EnsureTiming } from "./service-timing.js"
 
 export type ServiceContender = {
@@ -6,6 +7,7 @@ export type ServiceContender = {
   readonly error: () => Error | undefined
   readonly exited: () => boolean
   readonly stderr: () => string
+  readonly scopeFailed: () => boolean
   readonly release: () => void
 }
 
@@ -16,21 +18,28 @@ const stderrDrain = 100
 // Set by the AppImage runtime for Desktop itself. Tools that inherit them can mistake Desktop's AppImage for their own.
 const appImageEnv = Object.fromEntries(["APPIMAGE", "APPDIR", "ARGV0", "OWD"].map((key) => [key, undefined]))
 
-export function spawnServiceContender(
+function spawnServiceContender(
   command: string,
   args: ReadonlyArray<string>,
-  env?: Readonly<Record<string, string | undefined>>,
+  scope: boolean,
+  env?: NodeJS.ProcessEnv,
 ): ServiceContender {
-  const child = spawn(command, args, {
+  const environment = { ...process.env, ...appImageEnv, ...env }
+  const launch = serviceLaunch(command, args, scope, environment)
+  const child = spawn(launch.command, launch.args, {
     detached: true,
     windowsHide: true,
     stdio: ["ignore", "ignore", "pipe"],
-    env: { ...process.env, ...appImageEnv, ...env },
+    env: environment,
   })
   let error: Error | undefined
+  let scopeSpawnFailed = false
   let exited = false
   let stderr = Buffer.alloc(0)
+  let stderrStart = ""
   const onStderr = (chunk: Buffer) => {
+    if (launch.scoped && stderrStart.length < 256)
+      stderrStart += chunk.subarray(0, 256 - stderrStart.length).toString("utf8")
     const tail = chunk.subarray(-stderrLimit)
     stderr =
       tail.length === stderrLimit
@@ -40,6 +49,7 @@ export function spawnServiceContender(
   child.stderr?.on("data", onStderr)
   if (child.stderr !== null && "unref" in child.stderr && typeof child.stderr.unref === "function") child.stderr.unref()
   child.once("error", (cause) => {
+    scopeSpawnFailed = "code" in cause && (cause.code === "ENOENT" || cause.code === "EACCES")
     error = new Error("Failed to start server", { cause })
   })
   child.once("exit", () => {
@@ -56,6 +66,9 @@ export function spawnServiceContender(
     error: () => error,
     exited: () => exited,
     stderr: () => stderr.toString("utf8").trim(),
+    scopeFailed: () =>
+      launch.scoped &&
+      (scopeSpawnFailed || (child.exitCode !== null && child.exitCode !== 0 && scopeSetupFailed(stderrStart))),
     release: () => {
       child.stderr?.off("data", onStderr)
       child.stderr?.resume()
@@ -69,10 +82,11 @@ export function spawnServiceContender(
  * the first startup failure, and backs off when attempts exit cleanly because another one won.
  */
 export function contenderPool(timing: EnsureTiming) {
-  const contenders = new Set<ServiceContender>()
+  const contenders = new Map<ServiceContender, boolean>()
   let failure: Error | undefined
   let spawnDelay = timing.spawnDelay
-  let lastSpawn = 0
+  let lastSpawn: number | undefined
+  let direct = false
   return {
     /** The first startup failure seen since the last eviction. */
     failure: () => failure,
@@ -80,49 +94,56 @@ export function contenderPool(timing: EnsureTiming) {
     serviceAnswered() {
       spawnDelay = timing.spawnDelay
     },
+    observeRegistration(pid: number) {
+      for (const contender of contenders.keys()) {
+        if (contender.child.pid !== pid) continue
+        contenders.set(contender, true)
+        return contender.child.exitCode === null && contender.child.signalCode === null && !contenderFinished(contender)
+      }
+      return false
+    },
     /**
      * The owner `pid` was replaced. Drop its attempt and any finished ones, forget their
      * failure, and restart the spawn clock.
      */
     evict(pid: number) {
-      for (const item of contenders) {
+      for (const item of contenders.keys()) {
         if (item.child.pid === pid || contenderFinished(item)) {
           item.release()
           contenders.delete(item)
         }
       }
       failure = undefined
-      lastSpawn = 0
-    },
-    /** Let the next attempt start without waiting a spawn delay. */
-    recruitNow() {
-      lastSpawn = Date.now() - spawnDelay
+      lastSpawn = undefined
     },
     /** Collect finished attempts. Returns the startup failure once no attempt is left alive. */
     reap() {
-      const finished = [...contenders].filter(contenderFinished)
-      failure ??= finished.map(contenderFailure).find((error) => error !== undefined)
-      if (finished.some((item) => item.child.exitCode === 0))
-        spawnDelay = Math.min(spawnDelay * 2, timing.maxSpawnDelay)
-      finished.forEach((item) => contenders.delete(item))
+      for (const [contender, registered] of contenders) {
+        if (!contenderFinished(contender)) continue
+        if (!registered && contender.scopeFailed()) {
+          if (!direct) lastSpawn = undefined
+          direct = true
+        } else {
+          failure ??= contenderFailure(contender)
+          if (contender.child.exitCode === 0) spawnDelay = Math.min(spawnDelay * 2, timing.maxSpawnDelay)
+        }
+        contender.release()
+        contenders.delete(contender)
+      }
       return contenders.size === 0 ? failure : undefined
     },
-    /**
-     * Whether to start another attempt now. A registration that has not answered yet gets one
-     * spawn delay before an attempt competes with it.
-     */
-    shouldRecruit(registered: boolean) {
-      if (lastSpawn === 0 && registered) lastSpawn = Date.now()
+    /** Whether to start another attempt while there is no live registration. */
+    shouldRecruit(now: number) {
       // Keep one candidate plus one lock probe for pre-lock stalls. After a failure, let the
       // survivors finish without recruiting replacements that could hide the error indefinitely.
-      return failure === undefined && contenders.size < 2 && Date.now() - lastSpawn >= spawnDelay
+      return failure === undefined && contenders.size < 2 && (lastSpawn === undefined || now - lastSpawn >= spawnDelay)
     },
-    add(contender: ServiceContender) {
-      contenders.add(contender)
-      lastSpawn = Date.now()
+    spawn(command: string, args: ReadonlyArray<string>, scope: boolean, env: NodeJS.ProcessEnv, now: number) {
+      contenders.set(spawnServiceContender(command, args, scope && !direct, env), false)
+      lastSpawn = now
     },
     releaseAll() {
-      contenders.forEach((contender) => contender.release())
+      contenders.forEach((_, contender) => contender.release())
     },
   }
 }

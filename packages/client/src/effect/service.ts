@@ -1,10 +1,21 @@
-import { Effect, FileSystem, Option, Schedule, Schema } from "effect"
+import { Clock, Effect, FileSystem, Option, Schedule, Schema } from "effect"
 import type { DiscoverOptions, EnsureOptions, StopOptions } from "../service.js"
-import { contenderPool, spawnServiceContender } from "../service-contender.js"
+import { contenderPool } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
-import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
+import {
+  deadlineError,
+  decide,
+  decideUnanswered,
+  fallback,
+  headers,
+  isProcessAlive,
+  probeResult,
+  requestTimeout,
+  same,
+  type Unanswered,
+} from "../service-probe.js"
 
 export * from "../service.js"
 export { headers }
@@ -23,7 +34,9 @@ export type Info = typeof Info.Type
 // Never spawns; escalation to ensure() is the caller's policy.
 /** Discover a healthy, compatible local service without starting one. */
 export const discover = Effect.fn("service.discover")(function* (options: DiscoverOptions = {}) {
-  const found = (yield* registered(options.file)).service
+  const info = yield* read(options.file)
+  if (info === undefined) return undefined
+  const found = (yield* Effect.promise((signal) => probeResult(info, undefined, signal))).service
   if (found?.state !== "ready") return undefined
   if (!found.compatible) return undefined
   if (!matchesVersion(found.version, options)) return undefined
@@ -42,14 +55,12 @@ export const incumbent = Effect.fn("service.incumbent")(function* (
   return { endpoint: found.endpoint, state: found.state }
 })
 
-// Idempotent ensure-running: reuses a healthy compatible server, replaces a
-// version-mismatched one, and otherwise spawns small contenders until a server
-// becomes discoverable. A contender is never killed merely for slow startup.
 /** Ensure a healthy, compatible local service is running. */
 export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOptions = {}) {
   const timing = ensureTiming(options)
+  const deadline = (yield* Clock.currentTimeMillis) + timing.promiseTimeout
   const pool = contenderPool(timing)
-  let timeouts: { readonly info: Info; readonly count: number } | undefined
+  let unanswered: Unanswered | undefined
   let announced = false
   const announce = (reason: "missing" | "version-mismatch", previousVersion?: string) =>
     Effect.sync(() => {
@@ -57,86 +68,96 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
       announced = true
       options.onStart?.(reason, previousVersion)
     })
-  const spawnContender = Effect.gen(function* () {
-    const [command, ...args] = options.command ?? ["shuvcode", "serve", "--service"]
-    if (command === undefined) return yield* Effect.fail(new Error("Missing service command"))
-    const env = yield* Effect.tryPromise(() => PtyHandoff.environment(options.file ?? fallback(), options.env))
-    return yield* Effect.try({
-      try: () => {
-        return spawnServiceContender(command, args, env)
-      },
-      catch: (cause) => new Error("Failed to start server", { cause }),
-    })
-  })
-  const found = yield* Effect.gen(function* () {
-    const registration = yield* registered(options.file, timing.requestTimeout)
-    const info = registration.info
-    const service = registration.service
-    if (registration.timedOut && info !== undefined) {
-      timeouts = {
+  const attempt = Effect.gen(function* () {
+    const info = yield* read(options.file)
+    const remaining = deadline - (yield* Clock.currentTimeMillis)
+    if (remaining <= 0) return
+    const owned = info !== undefined && pool.observeRegistration(info.pid)
+    const response =
+      info === undefined
+        ? undefined
+        : yield* Effect.promise((signal) =>
+            probeResult(info, Math.min(requestTimeout(info, unanswered, timing), remaining), signal),
+          )
+    const service = response?.service
+    if (service === undefined) {
+      const decision = decideUnanswered(
         info,
-        count: timeouts !== undefined && same(timeouts.info, info) ? timeouts.count + 1 : 1,
-      }
-      if (timeouts.count >= 3) {
+        unanswered,
+        { alive: info !== undefined && isProcessAlive(info.pid), owned, timedOut: response?.timedOut === true },
+        timing,
+      )
+      unanswered = decision._tag === "wait" ? decision.attempt : undefined
+      if (decision._tag === "fail") return yield* Effect.fail(decision.error)
+      if (decision._tag === "wait") return
+      if (decision._tag === "evict") {
+        const current = yield* read(options.file)
+        if (current === undefined || !same(current, decision.info)) return
         yield* announce("missing")
         yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
         yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
-        yield* terminate(info, options, timing)
-        pool.evict(info.pid)
-        pool.recruitNow()
-        timeouts = undefined
+        yield* terminate(decision.info, options, timing)
+        pool.evict(decision.info.pid)
+        return
       }
-    } else timeouts = undefined
-    if (service !== undefined) {
-      pool.serviceAnswered()
-      const decision = decide(service, options)
-      if (decision._tag === "fail") return yield* Effect.fail(decision.error)
-      if (decision._tag === "reuse") {
-        yield* Effect.tryPromise(() => PtyHandoff.complete(options.file ?? fallback(), service.info))
-        return Option.some(service)
-      }
-      if (decision._tag === "replace") {
-        yield* announce("version-mismatch", service.version)
-        if (service.state !== "ready")
-          yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
-        yield* stop({ file: options.file, pty: decision.pty }).pipe(Effect.ignore)
-        pool.evict(service.info.pid)
-      }
-      return Option.none()
+      const failed = pool.reap()
+      if (failed !== undefined) return yield* Effect.fail(failed)
+      if (!pool.shouldRecruit(yield* Clock.currentTimeMillis)) return
+      const [command, ...args] = options.command ?? ["shuvcode", "serve", "--service"]
+      if (command === undefined) return yield* Effect.fail(new Error("Missing service command"))
+      const env = yield* Effect.tryPromise(() => PtyHandoff.environment(options.file ?? fallback(), options.env))
+      yield* announce("missing")
+      const now = yield* Clock.currentTimeMillis
+      yield* Effect.try({
+        try: () => pool.spawn(command, args, options.systemdScope ?? options.command === undefined, env, now),
+        catch: (cause) => new Error("Failed to start server", { cause }),
+      })
+      return
     }
 
-    const failed = pool.reap()
-    if (failed !== undefined) return yield* Effect.fail(failed)
-    if (pool.shouldRecruit(info !== undefined)) {
-      yield* announce("missing")
-      pool.add(yield* spawnContender)
+    unanswered = undefined
+    pool.serviceAnswered()
+    const decision = decide(service, options)
+    if (decision._tag === "fail") return yield* Effect.fail(decision.error)
+    if (decision._tag === "reuse") {
+      yield* Effect.tryPromise(() => PtyHandoff.complete(options.file ?? fallback(), service.info))
+      return service.endpoint
     }
-    return Option.none()
-  }).pipe(
-    Effect.repeat({
-      until: Option.isSome,
-      // Probes run sequentially, so a slow probe stretches each iteration; bound the loop by wall clock
-      // like the Promise variant rather than by attempt count.
-      schedule: Schedule.spaced(timing.pollInterval).pipe(Schedule.upTo({ duration: timing.promiseTimeout })),
-    }),
-    Effect.ensuring(Effect.sync(() => pool.releaseAll())),
-  )
-  if (Option.isNone(found))
-    return yield* Effect.fail(pool.failure() ?? new Error("Timed out waiting for the background service to start"))
-  return found.value.endpoint
+    if (decision._tag !== "replace") return
+    const current = yield* read(options.file)
+    if (current === undefined || !same(current, service.info)) return
+    yield* announce("version-mismatch", service.version)
+    if (service.state !== "ready")
+      yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
+    yield* prepareStop(service.info, { file: options.file, pty: decision.pty })
+    yield* terminate(service.info, options, timing).pipe(Effect.ignore)
+    pool.evict(service.info.pid)
+  })
+  return yield* Effect.gen(function* () {
+    while ((yield* Clock.currentTimeMillis) < deadline) {
+      const endpoint = yield* attempt
+      if (endpoint !== undefined) return endpoint
+      const remaining = deadline - (yield* Clock.currentTimeMillis)
+      if (remaining > 0) yield* Effect.sleep(Math.min(timing.pollInterval, remaining))
+    }
+    return yield* Effect.fail(deadlineError(unanswered, pool.failure()))
+  }).pipe(Effect.ensuring(Effect.sync(() => pool.releaseAll())))
 })
 
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
   const info = yield* read(options.file)
+  yield* prepareStop(info, options)
+  if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
+})
+
+const prepareStop = (info: Info | undefined, options: StopOptions) =>
   // Terminal handoff is best-effort; it must never keep the old service running.
-  yield* Effect.tryPromise(() =>
+  Effect.tryPromise(() =>
     options.pty === "handoff" && info !== undefined
       ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
       : PtyHandoff.clear(options.file ?? fallback()),
   ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
-  if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
-})
 
 /** Schema for the local service registration file. */
 export const Info = Schema.Struct({
@@ -154,17 +175,11 @@ const read = Effect.fnUntraced(function* (file?: string) {
   const fs = yield* FileSystem.FileSystem
   const text = yield* fs.readFileString(file ?? fallback()).pipe(Effect.option)
   if (Option.isNone(text)) return undefined
-  return yield* decode(text.value).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+  const info = yield* decode(text.value).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+  return info !== undefined && URL.canParse("/api/info", info.url) ? info : undefined
 })
 
-const registered = Effect.fnUntraced(function* (file?: string, timeout?: number) {
-  const info = yield* read(file)
-  if (info === undefined) return { info: undefined, service: undefined, timedOut: false }
-  return { info, ...(yield* Effect.promise(() => probeResult(info, timeout))) }
-})
-
-// 50ms cadence bounded at ~5s, shared by stop escalation and each ensure
-// discovery window.
+// 50ms cadence bounded at ~5s for each stop escalation stage.
 const poll = (timing: EnsureTiming) =>
   Schedule.max([Schedule.spaced(timing.stopPollInterval), Schedule.recurs(timing.stopPollAttempts)])
 
@@ -172,10 +187,7 @@ const signal = (pid: number, name: NodeJS.Signals) =>
   Effect.try({ try: () => process.kill(pid, name), catch: (cause) => cause }).pipe(Effect.ignore)
 
 const stopped = Effect.fnUntraced(function* (pid: number) {
-  const running = yield* Effect.try({ try: () => process.kill(pid, 0), catch: () => false }).pipe(
-    Effect.orElseSucceed(() => false),
-  )
-  if (!running) return true
+  if (!isProcessAlive(pid)) return true
   return yield* Effect.fail(new Error(`Server process ${pid} is still running`))
 })
 
