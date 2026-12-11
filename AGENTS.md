@@ -1,4 +1,4 @@
-- After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client`. Do not edit generated client files directly.
+- After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client` to regenerate the Protocol OpenAPI document and API skill before the clients. Do not edit generated files directly.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server; `sdk` composes Client, Core, and Server.
 - Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, and related generated client surfaces when required.
 - This repository does not use Changesets. Do not add `.changeset` files; follow the existing release workflow instead.
@@ -288,7 +288,8 @@ const table = sqliteTable("session", {
 
 ## Checks
 
-- Run `bun run check` from the repository root as the canonical full lint and type-check verification.
+- Run `bun run check` from the repository root for lint, type-checking, and the Protocol OpenAPI freshness check.
+- Run `bun run hygiene:gitleaks` on a clean checkout or `git archive` export to match CI's pinned gitleaks scan.
 - When changing files in GUI packages (`packages/app`, `packages/desktop`, `packages/gui-plugins`, `packages/plugin/src/gui`, `packages/ui`, `packages/session-ui`), also run `bun run lint:changed`. `bun run check` does not run it, and fork CI does not run it either; the pre-push hook runs `lint:changed --committed` against `origin/integration-v2` and fails on warn-level `anti-slop` oxlint diagnostics.
 - When changing `packages/app/e2e` or anything its specs and probes import, run `bun run typecheck:e2e` from `packages/app`. CI's `typecheck` job runs it; `bun run check` does not.
 - During focused iteration, run `bun typecheck` from the affected package directory (for example, `packages/core`). Never run `tsc` directly.
