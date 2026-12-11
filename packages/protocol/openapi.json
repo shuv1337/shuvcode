@@ -2189,7 +2189,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409."
+                    "description": "Sending the same ID again returns the original item instead of adding a second one. A fenced ID, or reuse in another session or for another kind of item, fails with 409."
                   },
                   "text": {
                     "type": "string"
@@ -2584,7 +2584,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409."
+                    "description": "Sending the same ID again returns the original item instead of adding a second one. A fenced ID, or reuse in another session or for another kind of item, fails with 409."
                   },
                   "text": {
                     "type": "string"
@@ -3651,6 +3651,92 @@
         },
         "description": "List user, synthetic, compaction and move items not yet delivered to the agent, oldest first. Delivered user and synthetic items move to session.message.list.",
         "summary": "List session inbox"
+      }
+    },
+    "/api/experimental/session/{sessionID}/prompt/{inboxID}/fence": {
+      "post": {
+        "tags": ["session"],
+        "operationId": "experimental.session.fencePrompt",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.ID"
+            },
+            "required": true
+          },
+          {
+            "name": "inboxID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Session.Message.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Session.Inbox.PromptFence"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Use the id sent to session.prompt as inboxID to prevent future admission. Returns fenced if absent, cancelled if removed from the inbox, or delivered if already visible. Repeating the request returns the original outcome. Does not interrupt execution. Experimental: may change without compatibility guarantees.",
+        "summary": "Fence a user prompt"
       }
     },
     "/api/session/{sessionID}/inbox/{inboxID}": {
@@ -11406,6 +11492,7 @@
                     "session.inbox.enqueued",
                     "session.inbox.cancelled",
                     "session.inbox.delivery.changed",
+                    "session.prompt.fenced",
                     "session.execution.started",
                     "session.execution.succeeded",
                     "session.execution.failed",
@@ -11523,6 +11610,7 @@
                           "session.inbox.enqueued",
                           "session.inbox.cancelled",
                           "session.inbox.delivery.changed",
+                          "session.prompt.fenced",
                           "session.execution.started",
                           "session.execution.succeeded",
                           "session.execution.failed",
@@ -28870,6 +28958,9 @@
             "$ref": "#/components/schemas/session.inbox.delivery.changed"
           },
           {
+            "$ref": "#/components/schemas/session.prompt.fenced"
+          },
+          {
             "$ref": "#/components/schemas/session.execution.started"
           },
           {
@@ -29203,6 +29294,23 @@
           }
         },
         "required": ["location", "projectID"],
+        "additionalProperties": false
+      },
+      "Session.Inbox.PromptFence": {
+        "type": "object",
+        "properties": {
+          "sessionID": {
+            "$ref": "#/components/schemas/Session.ID"
+          },
+          "inboxID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": ["fenced", "cancelled", "delivered"]
+          }
+        },
+        "required": ["sessionID", "inboxID", "outcome"],
         "additionalProperties": false
       },
       "Session.Inbox.Synthetic": {
@@ -32175,6 +32283,9 @@
           },
           {
             "$ref": "#/components/schemas/session.inbox.delivery.changed"
+          },
+          {
+            "$ref": "#/components/schemas/session.prompt.fenced"
           },
           {
             "$ref": "#/components/schemas/session.execution.started"
@@ -35674,6 +35785,62 @@
               }
             },
             "required": ["sessionID", "permissions"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.prompt.fenced": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.prompt.fenced"]
+          },
+          "durable": {
+            "type": "object",
+            "properties": {
+              "aggregateID": {
+                "type": "string"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Event.Seq"
+              },
+              "version": {
+                "$ref": "#/components/schemas/Event.VersionEncoded_c77c5abcb68d"
+              }
+            },
+            "required": ["aggregateID", "seq", "version"],
+            "additionalProperties": false
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "inboxID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": ["fenced", "cancelled", "delivered"]
+              }
+            },
+            "required": ["sessionID", "inboxID", "outcome"],
             "additionalProperties": false
           }
         },

@@ -130,15 +130,19 @@ export const make = Effect.fn("Session.make")(function* () {
       return
     yield* bus.publish(SessionEvent.ModelSelected, { sessionID, model: input.model, previous: session.model })
   })
-  const mutatePending = (
+  const mutateInbox = <A>(
     sessionID: SessionSchema.ID,
     inboxID: SessionMessage.ID,
     mutation: (input: {
       readonly id: SessionMessage.ID
       readonly sessionID: SessionSchema.ID
-    }) => Effect.Effect<void, SessionInbox.LifecycleConflict>,
+    }) => Effect.Effect<A, SessionInbox.LifecycleConflict | SessionInbox.FenceChanged>,
   ) =>
     mutation({ sessionID, id: inboxID }).pipe(
+      Effect.catchTag(
+        "SessionInbox.FenceChanged",
+        () => new InboxConflictError({ sessionID, inboxID, reason: "changed" }),
+      ),
       Effect.catchTag("SessionInbox.LifecycleConflict", () =>
         Effect.gen(function* () {
           yield* get(sessionID)
@@ -152,18 +156,21 @@ export const make = Effect.fn("Session.make")(function* () {
     return yield* admission.list(sessionID)
   })
   const cancelInbox = Effect.fn("Session.cancelInbox")(
-    (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) => mutatePending(sessionID, inboxID, admission.cancel),
+    (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) => mutateInbox(sessionID, inboxID, admission.cancel),
     Effect.uninterruptible,
+  )
+  const fencePrompt = Effect.fn("Session.fencePrompt")((sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) =>
+    mutateInbox(sessionID, inboxID, admission.fence),
   )
   const steerInbox = Effect.fn("Session.steerInbox")(function* (
     sessionID: SessionSchema.ID,
     inboxID: SessionMessage.ID,
   ) {
-    yield* mutatePending(sessionID, inboxID, admission.steer)
+    yield* mutateInbox(sessionID, inboxID, admission.steer)
     yield* execution.wake(sessionID)
   }, Effect.uninterruptible)
   const queueInbox = Effect.fn("Session.queueInbox")(
-    (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) => mutatePending(sessionID, inboxID, admission.queue),
+    (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) => mutateInbox(sessionID, inboxID, admission.queue),
     Effect.uninterruptible,
   )
   const prompt = Effect.fn("Session.prompt")(
@@ -185,12 +192,12 @@ export const make = Effect.fn("Session.make")(function* () {
             // services, so projections see its config whoever called prompt.
             return yield* Effect.gen(function* () {
               const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
-              // Commit a staged revert only after preparation succeeds, before admitting new work.
-              if (session.revert) yield* SessionRevert.commit(bus, session)
+              // Reconcile under the ID lock after interruptible preparation, before committing any revert.
               return yield* admission.admit({
                 id: messageID,
                 sessionID: session.id,
                 item,
+                revertTo: session.revert?.messageID,
               })
             }).pipe(
               instances.provide(session),
@@ -198,9 +205,13 @@ export const make = Effect.fn("Session.make")(function* () {
               Effect.provideService(FSUtil.Service, fs),
             )
           }).pipe(
+            Effect.tap(() =>
+              admission.finishPrompt(messageID, () =>
+                input.resume === false ? Effect.void : execution.wake(sessionID),
+              ),
+            ),
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
           )
-          if (input.resume !== false) yield* execution.wake(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.
           if (onAccepted) yield* onAccepted
           return admitted
@@ -285,13 +296,13 @@ export const make = Effect.fn("Session.make")(function* () {
   ) {
     const session = yield* get(sessionID)
     yield* requireOpen(session)
-    if (session.revert) yield* SessionRevert.commit(bus, session)
     const inputID = input.id ?? SessionMessage.ID.create()
     const admitted = yield* admission
       .admitCompaction({
         id: inputID,
         sessionID,
         delivery: input.delivery ?? "steer",
+        revertTo: session.revert?.messageID,
       })
       .pipe(
         Effect.catchTag("SessionInbox.LifecycleConflict", () => new CompactionConflictError({ sessionID, inputID })),
@@ -370,6 +381,7 @@ export const make = Effect.fn("Session.make")(function* () {
     resume,
     interrupt,
     cancelInbox,
+    fencePrompt,
     steerInbox,
     queueInbox,
     revert,
@@ -396,6 +408,7 @@ export const make = Effect.fn("Session.make")(function* () {
     const resume = operations.resume.bind(undefined, sessionID)
     const interrupt = operations.interrupt.bind(undefined, sessionID)
     const cancelInbox = operations.cancelInbox.bind(undefined, sessionID)
+    const fencePrompt = operations.fencePrompt.bind(undefined, sessionID)
     const steerInbox = operations.steerInbox.bind(undefined, sessionID)
     const queueInbox = operations.queueInbox.bind(undefined, sessionID)
     const stage = operations.revert.stage.bind(undefined, sessionID)
@@ -425,6 +438,7 @@ export const make = Effect.fn("Session.make")(function* () {
       resume,
       interrupt,
       cancelInbox,
+      fencePrompt,
       steerInbox,
       queueInbox,
       revert,

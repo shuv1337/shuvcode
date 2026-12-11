@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "3fcebf04-5dcd-46fb-806e-30a1ea45c6a4",
-  "prevIds": ["fa2b5922-2420-455d-9238-8bcf52b11b2a"],
+  "id": "d3461ce2-dcc0-42ce-ac5a-4b2ed2fdc592",
+  "prevIds": ["3fcebf04-5dcd-46fb-806e-30a1ea45c6a4"],
   "ddl": [
     {
       "name": "account_state",
@@ -117,15 +117,19 @@
       "entityType": "tables"
     },
     {
+      "name": "session_prompt_fence",
+      "entityType": "tables"
+    },
+    {
       "name": "session_v2",
       "entityType": "tables"
     },
     {
-      "name": "space",
+      "name": "subagent_operation",
       "entityType": "tables"
     },
     {
-      "name": "subagent_operation",
+      "name": "space",
       "entityType": "tables"
     },
     {
@@ -2142,6 +2146,46 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "inbox_id",
+      "entityType": "columns",
+      "table": "session_prompt_fence"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_prompt_fence"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "outcome",
+      "entityType": "columns",
+      "table": "session_prompt_fence"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "time_created",
+      "entityType": "columns",
+      "table": "session_prompt_fence"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "id",
       "entityType": "columns",
       "table": "session_v2"
@@ -2512,46 +2556,6 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
-      "name": "space",
-      "entityType": "columns",
-      "table": "space"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "key",
-      "entityType": "columns",
-      "table": "space"
-    },
-    {
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "value",
-      "entityType": "columns",
-      "table": "space"
-    },
-    {
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "name": "revision",
-      "entityType": "columns",
-      "table": "space"
-    },
-    {
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
       "name": "session_id",
       "entityType": "columns",
       "table": "subagent_operation"
@@ -2635,6 +2639,46 @@
       "name": "status",
       "entityType": "columns",
       "table": "subagent_operation"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "space",
+      "entityType": "columns",
+      "table": "space"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "key",
+      "entityType": "columns",
+      "table": "space"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "value",
+      "entityType": "columns",
+      "table": "space"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "revision",
+      "entityType": "columns",
+      "table": "space"
     },
     {
       "type": "text",
@@ -2914,6 +2958,17 @@
       "table": "session_part"
     },
     {
+      "columns": ["session_id"],
+      "tableTo": "session_v2",
+      "columnsTo": ["id"],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "name": "fk_session_prompt_fence_session_id_session_v2_id_fk",
+      "entityType": "fks",
+      "table": "session_prompt_fence"
+    },
+    {
       "columns": ["project_id"],
       "tableTo": "project",
       "columnsTo": ["id"],
@@ -2994,6 +3049,13 @@
       "name": "session_part_pk",
       "entityType": "pks",
       "table": "session_part"
+    },
+    {
+      "columns": ["session_id", "assistant_message_id", "call_id"],
+      "nameExplicit": false,
+      "name": "subagent_operation_pk",
+      "entityType": "pks",
+      "table": "subagent_operation"
     },
     {
       "columns": ["space", "key"],
@@ -3157,18 +3219,18 @@
       "entityType": "pks"
     },
     {
+      "columns": ["inbox_id"],
+      "nameExplicit": false,
+      "name": "session_prompt_fence_pk",
+      "table": "session_prompt_fence",
+      "entityType": "pks"
+    },
+    {
       "columns": ["id"],
       "nameExplicit": false,
       "name": "session_v2_pk",
       "table": "session_v2",
       "entityType": "pks"
-    },
-    {
-      "columns": ["session_id", "assistant_message_id", "call_id"],
-      "nameExplicit": false,
-      "name": "subagent_operation_pk",
-      "entityType": "pks",
-      "table": "subagent_operation"
     },
     {
       "columns": ["id"],
@@ -3652,6 +3714,20 @@
       "name": "session_part_session_message_idx",
       "entityType": "indexes",
       "table": "session_part"
+    },
+    {
+      "columns": [
+        {
+          "value": "session_id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "session_prompt_fence_session_idx",
+      "entityType": "indexes",
+      "table": "session_prompt_fence"
     },
     {
       "columns": [

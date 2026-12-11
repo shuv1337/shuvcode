@@ -48,7 +48,7 @@ export const SessionPromptPayload = Schema.StructWithRest(
   Schema.Struct({
     id: SessionMessage.ID.pipe(Schema.optional).annotate({
       description:
-        "Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.",
+        "Sending the same ID again returns the original item instead of adding a second one. A fenced ID, or reuse in another session or for another kind of item, fails with 409.",
     }),
     ...PromptInput.Prompt.fields,
     metadata: Schema.Record(Schema.String, Schema.Unknown)
@@ -468,7 +468,7 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
         payload: Schema.Struct({
           id: SessionMessage.ID.pipe(Schema.optional).annotate({
             description:
-              "Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.",
+              "Sending the same ID again returns the original item instead of adding a second one. A fenced ID, or reuse in another session or for another kind of item, fails with 409.",
           }),
           text: Schema.String,
           description: Schema.String.pipe(Schema.optional).annotate({
@@ -678,6 +678,20 @@ export const makeSessionGroup = <I extends HttpApiMiddleware.AnyId, S, FormI ext
           summary: "List session inbox",
           description:
             "List user, synthetic, compaction and move items not yet delivered to the agent, oldest first. Delivered user and synthetic items move to session.message.list.",
+        }),
+      ),
+    )
+    .add(
+      HttpApiEndpoint.post("session.fencePrompt", "/api/experimental/session/:sessionID/prompt/:inboxID/fence", {
+        params: { sessionID: Session.ID, inboxID: SessionMessage.ID },
+        success: Schema.Struct({ data: SessionInbox.PromptFence }),
+        error: [SessionNotFoundError, ConflictError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.session.fencePrompt",
+          summary: "Fence a user prompt",
+          description:
+            "Use the id sent to session.prompt as inboxID to prevent future admission. Returns fenced if absent, cancelled if removed from the inbox, or delivered if already visible. Repeating the request returns the original outcome. Does not interrupt execution. Experimental: may change without compatibility guarantees.",
         }),
       ),
     )

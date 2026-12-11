@@ -202,6 +202,9 @@ export interface Interface {
   /** Experimental: {@link Interface.inbox} with files stored in `blob` left as `media:` refs when the session's location enables `experimental.media_blob`. */
   readonly inboxWithRefs: (sessionID: SessionSchema.ID) => Effect.Effect<SessionInbox.MediaInfo[], NotFoundError>
   readonly cancelInbox: (input: InboxItemRef) => Effect.Effect<void, NotFoundError | InboxConflictError>
+  readonly fencePrompt: (
+    input: InboxItemRef,
+  ) => Effect.Effect<SessionInbox.PromptFence, NotFoundError | InboxConflictError>
   readonly steerInbox: (input: InboxItemRef) => Effect.Effect<void, NotFoundError | InboxConflictError>
   readonly queueInbox: (input: InboxItemRef) => Effect.Effect<void, NotFoundError | InboxConflictError>
   /**
@@ -552,6 +555,7 @@ const layer = Layer.effect(
         return yield* SessionInbox.listWithRefs(db, sessionID)
       }),
       cancelInbox: (input) => sessions.operations.cancelInbox(input.sessionID, input.inboxID),
+      fencePrompt: (input) => sessions.operations.fencePrompt(input.sessionID, input.inboxID),
       steerInbox: (input) => sessions.operations.steerInbox(input.sessionID, input.inboxID),
       queueInbox: (input) => sessions.operations.queueInbox(input.sessionID, input.inboxID),
       log: (input) =>

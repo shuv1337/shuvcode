@@ -20,6 +20,7 @@ import { SessionBlob } from "./blob.js"
 import {
   SessionInboxTable,
   SessionMessageTable,
+  SessionPromptFenceTable,
   SessionPartTable,
   SessionTable,
   SubagentOperationTable,
@@ -1168,6 +1169,17 @@ function projectSession(
         })
         yield* touch(db, event)
       })
+    case SessionEvent.PromptFenced.type:
+      return db
+        .insert(SessionPromptFenceTable)
+        .values({
+          inbox_id: event.data.inboxID,
+          session_id: event.data.sessionID,
+          outcome: event.data.outcome,
+          time_created: event.created,
+        })
+        .run()
+        .pipe(Effect.orDie, Effect.asVoid)
     case SessionEvent.InboxCancelled.type:
       return SessionInbox.projectCancelled(db, {
         id: event.data.inboxID,

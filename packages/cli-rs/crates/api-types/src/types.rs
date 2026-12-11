@@ -3415,6 +3415,33 @@ pub struct SessionContextUsageRawInfo {
 /// Output of `Client::experimental_session_context_raw`.
 pub type ExperimentalSessionContextRawOutput = SessionContextUsageRawInfo;
 
+/// Input of `Client::experimental_session_fence_prompt`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalSessionFencePromptInput {
+    pub session_id: SessionID,
+    pub inbox_id: SessionMessageID,
+}
+
+literal_enum! {
+SessionInboxPromptFenceOutcome {
+    Fenced => "fenced",
+    Cancelled => "cancelled",
+    Delivered => "delivered",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionInboxPromptFence {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "inboxID")]
+    pub inbox_id: SessionMessageID,
+    pub outcome: SessionInboxPromptFenceOutcome,
+}
+
+/// Output of `Client::experimental_session_fence_prompt`.
+pub type ExperimentalSessionFencePromptOutput = SessionInboxPromptFence;
+
 /// Input of `Client::experimental_session_instructions_entry_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalSessionInstructionsEntryListInput {
@@ -3938,6 +3965,29 @@ pub struct SessionInboxDeliveryChanged {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRef>,
     pub data: SessionInboxDeliveryChangedData,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionPromptFencedData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "inboxID")]
+    pub inbox_id: SessionMessageID,
+    pub outcome: SessionInboxPromptFenceOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionPromptFenced {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::SessionPromptFenced,
+    pub durable: SessionCreatedDurable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionPromptFencedData,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -4877,6 +4927,7 @@ pub enum SessionEventDurable {
     SessionInboxEnqueued(SessionInboxEnqueued),
     SessionInboxCancelled(SessionInboxCancelled),
     SessionInboxDeliveryChanged(SessionInboxDeliveryChanged),
+    SessionPromptFenced(SessionPromptFenced),
     SessionExecutionStarted(SessionExecutionStarted),
     SessionExecutionSucceeded(SessionExecutionSucceeded),
     SessionExecutionFailed(SessionExecutionFailed),
@@ -4940,6 +4991,7 @@ impl SessionEventDurable {
             Some("session.inbox.enqueued") => raw.variant().map(Self::SessionInboxEnqueued),
             Some("session.inbox.cancelled") => raw.variant().map(Self::SessionInboxCancelled),
             Some("session.inbox.delivery.changed") => raw.variant().map(Self::SessionInboxDeliveryChanged),
+            Some("session.prompt.fenced") => raw.variant().map(Self::SessionPromptFenced),
             Some("session.execution.started") => raw.variant().map(Self::SessionExecutionStarted),
             Some("session.execution.succeeded") => raw.variant().map(Self::SessionExecutionSucceeded),
             Some("session.execution.failed") => raw.variant().map(Self::SessionExecutionFailed),
@@ -4999,6 +5051,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.r#type.as_str(),
             Self::SessionInboxCancelled(value) => value.r#type.as_str(),
             Self::SessionInboxDeliveryChanged(value) => value.r#type.as_str(),
+            Self::SessionPromptFenced(value) => value.r#type.as_str(),
             Self::SessionExecutionStarted(value) => value.r#type.as_str(),
             Self::SessionExecutionSucceeded(value) => value.r#type.as_str(),
             Self::SessionExecutionFailed(value) => value.r#type.as_str(),
@@ -5056,6 +5109,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.id.as_str(),
             Self::SessionInboxCancelled(value) => value.id.as_str(),
             Self::SessionInboxDeliveryChanged(value) => value.id.as_str(),
+            Self::SessionPromptFenced(value) => value.id.as_str(),
             Self::SessionExecutionStarted(value) => value.id.as_str(),
             Self::SessionExecutionSucceeded(value) => value.id.as_str(),
             Self::SessionExecutionFailed(value) => value.id.as_str(),
@@ -5113,6 +5167,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.created,
             Self::SessionInboxCancelled(value) => value.created,
             Self::SessionInboxDeliveryChanged(value) => value.created,
+            Self::SessionPromptFenced(value) => value.created,
             Self::SessionExecutionStarted(value) => value.created,
             Self::SessionExecutionSucceeded(value) => value.created,
             Self::SessionExecutionFailed(value) => value.created,
@@ -5170,6 +5225,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.metadata.as_ref(),
             Self::SessionInboxCancelled(value) => value.metadata.as_ref(),
             Self::SessionInboxDeliveryChanged(value) => value.metadata.as_ref(),
+            Self::SessionPromptFenced(value) => value.metadata.as_ref(),
             Self::SessionExecutionStarted(value) => value.metadata.as_ref(),
             Self::SessionExecutionSucceeded(value) => value.metadata.as_ref(),
             Self::SessionExecutionFailed(value) => value.metadata.as_ref(),
@@ -5227,6 +5283,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.durable.aggregate_id.as_str(),
             Self::SessionInboxCancelled(value) => value.durable.aggregate_id.as_str(),
             Self::SessionInboxDeliveryChanged(value) => value.durable.aggregate_id.as_str(),
+            Self::SessionPromptFenced(value) => value.durable.aggregate_id.as_str(),
             Self::SessionExecutionStarted(value) => value.durable.aggregate_id.as_str(),
             Self::SessionExecutionSucceeded(value) => value.durable.aggregate_id.as_str(),
             Self::SessionExecutionFailed(value) => value.durable.aggregate_id.as_str(),
@@ -5286,6 +5343,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.durable.seq,
             Self::SessionInboxCancelled(value) => value.durable.seq,
             Self::SessionInboxDeliveryChanged(value) => value.durable.seq,
+            Self::SessionPromptFenced(value) => value.durable.seq,
             Self::SessionExecutionStarted(value) => value.durable.seq,
             Self::SessionExecutionSucceeded(value) => value.durable.seq,
             Self::SessionExecutionFailed(value) => value.durable.seq,
@@ -5345,6 +5403,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.durable.version,
             Self::SessionInboxCancelled(value) => value.durable.version,
             Self::SessionInboxDeliveryChanged(value) => value.durable.version,
+            Self::SessionPromptFenced(value) => value.durable.version,
             Self::SessionExecutionStarted(value) => value.durable.version,
             Self::SessionExecutionSucceeded(value) => value.durable.version,
             Self::SessionExecutionFailed(value) => value.durable.version,
@@ -5404,6 +5463,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.location.as_ref(),
             Self::SessionInboxCancelled(value) => value.location.as_ref(),
             Self::SessionInboxDeliveryChanged(value) => value.location.as_ref(),
+            Self::SessionPromptFenced(value) => value.location.as_ref(),
             Self::SessionExecutionStarted(value) => value.location.as_ref(),
             Self::SessionExecutionSucceeded(value) => value.location.as_ref(),
             Self::SessionExecutionFailed(value) => value.location.as_ref(),
@@ -5461,6 +5521,7 @@ impl SessionEventDurable {
             Self::SessionInboxEnqueued(value) => value.data.session_id.as_str(),
             Self::SessionInboxCancelled(value) => value.data.session_id.as_str(),
             Self::SessionInboxDeliveryChanged(value) => value.data.session_id.as_str(),
+            Self::SessionPromptFenced(value) => value.data.session_id.as_str(),
             Self::SessionExecutionStarted(value) => value.data.session_id.as_str(),
             Self::SessionExecutionSucceeded(value) => value.data.session_id.as_str(),
             Self::SessionExecutionFailed(value) => value.data.session_id.as_str(),
@@ -5546,6 +5607,7 @@ impl SessionLogItem {
             | Some("session.inbox.enqueued")
             | Some("session.inbox.cancelled")
             | Some("session.inbox.delivery.changed")
+            | Some("session.prompt.fenced")
             | Some("session.execution.started")
             | Some("session.execution.succeeded")
             | Some("session.execution.failed")
@@ -10184,6 +10246,7 @@ pub enum V2Event {
     SessionInboxEnqueued(SessionInboxEnqueued),
     SessionInboxCancelled(SessionInboxCancelled),
     SessionInboxDeliveryChanged(SessionInboxDeliveryChanged),
+    SessionPromptFenced(SessionPromptFenced),
     SessionExecutionStarted(SessionExecutionStarted),
     SessionExecutionSucceeded(SessionExecutionSucceeded),
     SessionExecutionFailed(SessionExecutionFailed),
@@ -10306,6 +10369,7 @@ impl V2Event {
             Some("session.inbox.enqueued") => raw.variant().map(Self::SessionInboxEnqueued),
             Some("session.inbox.cancelled") => raw.variant().map(Self::SessionInboxCancelled),
             Some("session.inbox.delivery.changed") => raw.variant().map(Self::SessionInboxDeliveryChanged),
+            Some("session.prompt.fenced") => raw.variant().map(Self::SessionPromptFenced),
             Some("session.execution.started") => raw.variant().map(Self::SessionExecutionStarted),
             Some("session.execution.succeeded") => raw.variant().map(Self::SessionExecutionSucceeded),
             Some("session.execution.failed") => raw.variant().map(Self::SessionExecutionFailed),
@@ -10424,6 +10488,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(value) => value.r#type.as_str(),
             Self::SessionInboxCancelled(value) => value.r#type.as_str(),
             Self::SessionInboxDeliveryChanged(value) => value.r#type.as_str(),
+            Self::SessionPromptFenced(value) => value.r#type.as_str(),
             Self::SessionExecutionStarted(value) => value.r#type.as_str(),
             Self::SessionExecutionSucceeded(value) => value.r#type.as_str(),
             Self::SessionExecutionFailed(value) => value.r#type.as_str(),
@@ -10540,6 +10605,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(value) => value.id.as_str(),
             Self::SessionInboxCancelled(value) => value.id.as_str(),
             Self::SessionInboxDeliveryChanged(value) => value.id.as_str(),
+            Self::SessionPromptFenced(value) => value.id.as_str(),
             Self::SessionExecutionStarted(value) => value.id.as_str(),
             Self::SessionExecutionSucceeded(value) => value.id.as_str(),
             Self::SessionExecutionFailed(value) => value.id.as_str(),
@@ -10656,6 +10722,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(value) => Some(value.created),
             Self::SessionInboxCancelled(value) => Some(value.created),
             Self::SessionInboxDeliveryChanged(value) => Some(value.created),
+            Self::SessionPromptFenced(value) => Some(value.created),
             Self::SessionExecutionStarted(value) => Some(value.created),
             Self::SessionExecutionSucceeded(value) => Some(value.created),
             Self::SessionExecutionFailed(value) => Some(value.created),
@@ -10771,6 +10838,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(value) => value.metadata.as_ref(),
             Self::SessionInboxCancelled(value) => value.metadata.as_ref(),
             Self::SessionInboxDeliveryChanged(value) => value.metadata.as_ref(),
+            Self::SessionPromptFenced(value) => value.metadata.as_ref(),
             Self::SessionExecutionStarted(value) => value.metadata.as_ref(),
             Self::SessionExecutionSucceeded(value) => value.metadata.as_ref(),
             Self::SessionExecutionFailed(value) => value.metadata.as_ref(),
@@ -10878,6 +10946,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionInboxCancelled(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionInboxDeliveryChanged(value) => Some(value.durable.aggregate_id.as_str()),
+            Self::SessionPromptFenced(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionExecutionStarted(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionExecutionSucceeded(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionExecutionFailed(value) => Some(value.durable.aggregate_id.as_str()),
@@ -10994,6 +11063,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(value) => Some(value.durable.seq),
             Self::SessionInboxCancelled(value) => Some(value.durable.seq),
             Self::SessionInboxDeliveryChanged(value) => Some(value.durable.seq),
+            Self::SessionPromptFenced(value) => Some(value.durable.seq),
             Self::SessionExecutionStarted(value) => Some(value.durable.seq),
             Self::SessionExecutionSucceeded(value) => Some(value.durable.seq),
             Self::SessionExecutionFailed(value) => Some(value.durable.seq),
@@ -11110,6 +11180,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(value) => Some(value.durable.version),
             Self::SessionInboxCancelled(value) => Some(value.durable.version),
             Self::SessionInboxDeliveryChanged(value) => Some(value.durable.version),
+            Self::SessionPromptFenced(value) => Some(value.durable.version),
             Self::SessionExecutionStarted(value) => Some(value.durable.version),
             Self::SessionExecutionSucceeded(value) => Some(value.durable.version),
             Self::SessionExecutionFailed(value) => Some(value.durable.version),
@@ -11237,6 +11308,7 @@ pub enum EventKind {
     SessionInboxEnqueued,
     SessionInboxCancelled,
     SessionInboxDeliveryChanged,
+    SessionPromptFenced,
     SessionExecutionStarted,
     SessionExecutionSucceeded,
     SessionExecutionFailed,
@@ -11326,7 +11398,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 110;
+    pub const COUNT: usize = 111;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -11356,6 +11428,7 @@ impl EventKind {
             "session.inbox.enqueued" => Self::SessionInboxEnqueued,
             "session.inbox.cancelled" => Self::SessionInboxCancelled,
             "session.inbox.delivery.changed" => Self::SessionInboxDeliveryChanged,
+            "session.prompt.fenced" => Self::SessionPromptFenced,
             "session.execution.started" => Self::SessionExecutionStarted,
             "session.execution.succeeded" => Self::SessionExecutionSucceeded,
             "session.execution.failed" => Self::SessionExecutionFailed,
@@ -11479,6 +11552,7 @@ impl V2Event {
             Self::SessionInboxEnqueued(_) => EventKind::SessionInboxEnqueued,
             Self::SessionInboxCancelled(_) => EventKind::SessionInboxCancelled,
             Self::SessionInboxDeliveryChanged(_) => EventKind::SessionInboxDeliveryChanged,
+            Self::SessionPromptFenced(_) => EventKind::SessionPromptFenced,
             Self::SessionExecutionStarted(_) => EventKind::SessionExecutionStarted,
             Self::SessionExecutionSucceeded(_) => EventKind::SessionExecutionSucceeded,
             Self::SessionExecutionFailed(_) => EventKind::SessionExecutionFailed,
@@ -15848,30 +15922,31 @@ pub mod tag {
         SessionMessageContentUpdated = "session.message.content.updated",
         SessionMetadataUpdated = "session.metadata.updated", SessionModelSelected = "session.model.selected",
         SessionMoved = "session.moved", SessionPermissions = "session.permissions",
-        SessionReasoningDelta = "session.reasoning.delta", SessionReasoningEnded = "session.reasoning.ended",
-        SessionReasoningStarted = "session.reasoning.started", SessionRenamed = "session.renamed",
-        SessionRetryScheduled = "session.retry.scheduled", SessionRevertCleared = "session.revert.cleared",
-        SessionRevertCommitted = "session.revert.committed", SessionRevertStaged = "session.revert.staged",
-        SessionShellEnded = "session.shell.ended", SessionShellStarted = "session.shell.started",
-        SessionSkillActivated = "session.skill.activated", SessionStatus = "session.status",
-        SessionStepEnded = "session.step.ended", SessionStepFailed = "session.step.failed",
-        SessionStepFirstToken = "session.step.first-token", SessionStepStarted = "session.step.started",
-        SessionStepStreamed = "session.step.streamed", SessionSynthetic = "session.synthetic",
-        SessionTextDelta = "session.text.delta", SessionTextEnded = "session.text.ended",
-        SessionTextStarted = "session.text.started", SessionToolCalled = "session.tool.called",
-        SessionToolDurable = "session.tool.durable", SessionToolFailed = "session.tool.failed",
-        SessionToolInputDelta = "session.tool.input.delta", SessionToolInputEnded = "session.tool.input.ended",
-        SessionToolInputStarted = "session.tool.input.started", SessionToolProgress = "session.tool.progress",
-        SessionToolSubagentPrepared = "session.tool.subagent.prepared", SessionToolSuccess = "session.tool.success",
-        SessionUnarchived = "session.unarchived", SessionUsageRecorded = "session.usage.recorded",
-        SessionUsageUpdated = "session.usage.updated", SessionViewed = "session.viewed", Shell = "shell",
-        ShellCreated = "shell.created", ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill",
-        SkillUpdated = "skill.updated", Snapshot = "snapshot", Streaming = "streaming", String = "string",
-        Subagent = "subagent", Summary = "summary", Synthetic = "synthetic", System = "system", Text = "text",
-        Through = "through", Tool = "tool", TuiCommandExecute = "tui.command.execute",
-        TuiPromptAppend = "tui.prompt.append", TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show",
-        Unpaired = "unpaired", Uri = "uri", Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated",
-        Video = "video", Webrtc = "webrtc", WebsearchUpdated = "websearch.updated", Websocket = "websocket",
-        WorktreeResolved = "worktree.resolved", WorktreeUpdated = "worktree.updated",
+        SessionPromptFenced = "session.prompt.fenced", SessionReasoningDelta = "session.reasoning.delta",
+        SessionReasoningEnded = "session.reasoning.ended", SessionReasoningStarted = "session.reasoning.started",
+        SessionRenamed = "session.renamed", SessionRetryScheduled = "session.retry.scheduled",
+        SessionRevertCleared = "session.revert.cleared", SessionRevertCommitted = "session.revert.committed",
+        SessionRevertStaged = "session.revert.staged", SessionShellEnded = "session.shell.ended",
+        SessionShellStarted = "session.shell.started", SessionSkillActivated = "session.skill.activated",
+        SessionStatus = "session.status", SessionStepEnded = "session.step.ended",
+        SessionStepFailed = "session.step.failed", SessionStepFirstToken = "session.step.first-token",
+        SessionStepStarted = "session.step.started", SessionStepStreamed = "session.step.streamed",
+        SessionSynthetic = "session.synthetic", SessionTextDelta = "session.text.delta",
+        SessionTextEnded = "session.text.ended", SessionTextStarted = "session.text.started",
+        SessionToolCalled = "session.tool.called", SessionToolDurable = "session.tool.durable",
+        SessionToolFailed = "session.tool.failed", SessionToolInputDelta = "session.tool.input.delta",
+        SessionToolInputEnded = "session.tool.input.ended", SessionToolInputStarted = "session.tool.input.started",
+        SessionToolProgress = "session.tool.progress", SessionToolSubagentPrepared = "session.tool.subagent.prepared",
+        SessionToolSuccess = "session.tool.success", SessionUnarchived = "session.unarchived",
+        SessionUsageRecorded = "session.usage.recorded", SessionUsageUpdated = "session.usage.updated",
+        SessionViewed = "session.viewed", Shell = "shell", ShellCreated = "shell.created",
+        ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill", SkillUpdated = "skill.updated",
+        Snapshot = "snapshot", Streaming = "streaming", String = "string", Subagent = "subagent", Summary = "summary",
+        Synthetic = "synthetic", System = "system", Text = "text", Through = "through", Tool = "tool",
+        TuiCommandExecute = "tui.command.execute", TuiPromptAppend = "tui.prompt.append",
+        TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show", Unpaired = "unpaired", Uri = "uri",
+        Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated", Video = "video", Webrtc = "webrtc",
+        WebsearchUpdated = "websearch.updated", Websocket = "websocket", WorktreeResolved = "worktree.resolved",
+        WorktreeUpdated = "worktree.updated",
     }
 }

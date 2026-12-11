@@ -680,6 +680,316 @@ describe("Session-owned handles", () => {
     }),
   )
 
+  it.live("fences a prompt stalled in preparation without accepting it or committing its staged revert", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup({
+        snapshot: () => Layer.mock(Snapshot.Service, { capture: () => Effect.undefined }),
+      })
+      const handle = fixture.sessions.forSession(sessionID)
+      const boundary = yield* handle.synthetic({ text: "Revert boundary", resume: false })
+      yield* SessionInbox.promote(fixture.db, fixture.bus, sessionID, "steer")
+      yield* handle.revert.stage({ messageID: boundary.id, files: false })
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const accepted = yield* Deferred.make<void>()
+      const calls: SessionMessage.ID[] = []
+      yield* fixture.hooks.register("session", "prompt", (event) =>
+        Effect.gen(function* () {
+          calls.push(event.messageID)
+          yield* Deferred.succeed(entered, undefined)
+          yield* Deferred.await(release)
+        }),
+      )
+      const id = SessionMessage.ID.create()
+      const submit = handle.prompt({ id, text: "Delayed" }, Deferred.succeed(accepted, undefined).pipe(Effect.asVoid))
+      const submission = yield* submit.pipe(Effect.flip, Effect.forkScoped)
+      yield* Deferred.await(entered)
+      expect(yield* fixture.sessions.forSession(sessionID).fencePrompt(id)).toEqual({
+        sessionID,
+        inboxID: id,
+        outcome: "fenced",
+      })
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(submission)).toMatchObject({ _tag: "Session.PromptConflictError", messageID: id })
+      expect(yield* submit.pipe(Effect.flip)).toBeInstanceOf(PromptConflictError)
+      expect(calls).toEqual([id])
+      expect(yield* Deferred.isDone(accepted)).toBe(false)
+      expect(yield* handle.inbox()).toEqual([])
+      expect(yield* handle.message(id)).toBeUndefined()
+      expect((yield* handle.get()).revert?.messageID).toBe(boundary.id)
+      expect(yield* fixture.store.context(sessionID)).toMatchObject([{ id: boundary.id }])
+      expect(fixture.wakes).toEqual([])
+      const events = yield* fixture.db.select().from(EventTable).orderBy(EventTable.seq).all().pipe(Effect.orDie)
+      expect(events.filter((event) => event.data.inboxID === id).map((event) => event.type)).toEqual([
+        "session.prompt.fenced.1",
+      ])
+    }),
+  )
+
+  it.live("does not wake when a fence wins during post-admission Location cleanup", () =>
+    Effect.gen(function* () {
+      const cleanup = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const fixture = yield* setup({
+        snapshot: () =>
+          Layer.mock(Snapshot.Service, {}).pipe(
+            Layer.provide(
+              Layer.effectDiscard(
+                Effect.addFinalizer(() =>
+                  Deferred.succeed(cleanup, undefined).pipe(Effect.andThen(Deferred.await(release))),
+                ),
+              ),
+            ),
+          ),
+      })
+      const handle = fixture.sessions.forSession(sessionID)
+      const id = SessionMessage.ID.create()
+      const submission = yield* handle.prompt({ id, text: "Delayed" }).pipe(Effect.result, Effect.forkScoped)
+      yield* Deferred.await(cleanup)
+      const result = yield* handle.fencePrompt(id)
+      yield* Deferred.succeed(release, undefined)
+      const response = yield* Fiber.join(submission)
+      expect(result.outcome).toBe("cancelled")
+      expect(fixture.wakes).toEqual([])
+      expect(response).toMatchObject({ _tag: "Failure", failure: { _tag: "Session.PromptConflictError" } })
+    }),
+  )
+
+  it.live("serializes a fence with a wake already underway for the same ID only", () =>
+    Effect.gen(function* () {
+      const waking = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const execution = yield* SessionExecution.Service.pipe(Effect.provide(SessionExecution.noopLayer))
+      const fixture = yield* setup({
+        execution: {
+          ...execution,
+          wake: () => Deferred.succeed(waking, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        },
+      })
+      const handle = fixture.sessions.forSession(sessionID)
+      const id = SessionMessage.ID.create()
+      const submit = yield* handle.prompt({ id, text: "Wake" }).pipe(Effect.forkScoped)
+      yield* Deferred.await(waking)
+      const fence = yield* handle.fencePrompt(id).pipe(Effect.forkScoped({ startImmediately: true }))
+      const unrelated = yield* handle.fencePrompt(SessionMessage.ID.create())
+      const pending = yield* handle.inbox()
+      yield* Deferred.succeed(release, undefined)
+      expect(unrelated.outcome).toBe("fenced")
+      expect(pending).toEqual([yield* Fiber.join(submit)])
+      expect((yield* Fiber.join(fence)).outcome).toBe("cancelled")
+    }),
+  )
+
+  it.live("keeps a staged revert when another inbox fences manual compaction before publication", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const other = yield* SessionInbox.Service
+      const id = SessionMessage.ID.create()
+      const fence = other.fence({ sessionID, id })
+      const writer: Bus.Interface = {
+        ...bus,
+        publish: (definition, data, options) =>
+          definition.type === SessionEvent.RevertEvent.Committed.type
+            ? fence.pipe(Effect.orDie, Effect.andThen(bus.publish(definition, data, options)))
+            : bus.publish(definition, data, options),
+        publishAll: (events, validate) =>
+          events[0][0] === SessionEvent.RevertEvent.Committed
+            ? fence.pipe(Effect.orDie, Effect.andThen(bus.publishAll(events, validate)))
+            : bus.publishAll(events, validate),
+      }
+      const inbox = yield* SessionInbox.make().pipe(Effect.provideService(Bus.Service, writer))
+      const fixture = yield* setup().pipe(
+        Effect.provideService(SessionInbox.Service, inbox),
+        Effect.provideService(Bus.Service, writer),
+      )
+      const handle = fixture.sessions.forSession(sessionID)
+      const boundary = yield* handle.prompt({ text: "Keep", resume: false })
+      yield* inbox.promote(sessionID, "steer")
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, { sessionID, revert: { messageID: boundary.id, files: [] } })
+      expect(yield* handle.compact({ id }).pipe(Effect.flip)).toMatchObject({ _tag: "Session.CompactionConflictError" })
+      expect((yield* handle.get()).revert?.messageID).toBe(boundary.id)
+      expect(yield* handle.message(boundary.id)).toMatchObject({ text: "Keep" })
+      expect(yield* handle.inbox()).toEqual([])
+      expect(fixture.wakes).toEqual([])
+    }),
+  )
+
+  it.live("returns the other writer's fence when delivery already consumed the retry", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const handle = fixture.sessions.forSession(sessionID)
+      const user = yield* handle.prompt({ text: "Delivered", resume: false })
+      const other = yield* SessionInbox.Service
+      const input = { sessionID, id: user.id }
+      const inbox = yield* SessionInbox.make().pipe(
+        Effect.provideService(Bus.Service, {
+          ...fixture.bus,
+          publishAll: (events, validate) =>
+            Effect.gen(function* () {
+              if (events.length === 2) yield* other.promote(sessionID, "steer")
+              if (events.length === 1) yield* other.fence(input).pipe(Effect.orDie)
+              return yield* fixture.bus.publishAll(events, validate)
+            }),
+        }),
+      )
+      const result = yield* inbox.fence(input)
+      expect(result.outcome).toBe("delivered")
+      expect(result).toEqual(yield* other.fence(input))
+      const events = yield* fixture.db
+        .select()
+        .from(EventTable)
+        .where(eq(EventTable.type, "session.prompt.fenced.1"))
+        .all()
+        .pipe(Effect.orDie)
+      expect(events.map((event) => event.data)).toEqual([result])
+    }),
+  )
+
+  it.live("distinguishes repeated state changes from a fence ownership conflict", () =>
+    Effect.gen(function* () {
+      const bus = yield* Bus.Service
+      const other = yield* SessionInbox.Service
+      const id = SessionMessage.ID.create()
+      const input = { sessionID, id }
+      const writer = yield* SessionInbox.make().pipe(
+        Effect.provideService(Bus.Service, {
+          ...bus,
+          publishAll: (events, validate) =>
+            Effect.gen(function* () {
+              if (events.length === 2) yield* other.cancel(input).pipe(Effect.orDie)
+              if (events.length === 1)
+                yield* other
+                  .admit({ ...input, item: { type: "user", delivery: "steer", payload: { text: "Retry" } } })
+                  .pipe(Effect.orDie)
+              return yield* bus.publishAll(events, validate)
+            }),
+        }),
+      )
+      const fixture = yield* setup().pipe(Effect.provideService(SessionInbox.Service, writer))
+      const handle = fixture.sessions.forSession(sessionID)
+      expect(yield* handle.fencePrompt(id).pipe(Effect.flip)).toMatchObject({
+        _tag: "Session.InboxConflictError",
+        reason: "changed",
+      })
+      expect(yield* handle.inbox()).toEqual([])
+    }),
+  )
+
+  it.live("replays legacy cancellation after another session fenced the released ID", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const handle = fixture.sessions.forSession(sessionID)
+      const other = fixture.sessions.forSession(otherID)
+      const user = yield* handle.prompt({ text: "Old", resume: false })
+      yield* handle.cancelInbox(user.id)
+      expect((yield* other.fencePrompt(user.id)).outcome).toBe("fenced")
+      const events = yield* fixture.db
+        .select()
+        .from(EventTable)
+        .where(eq(EventTable.aggregate_id, sessionID))
+        .orderBy(EventTable.seq)
+        .all()
+        .pipe(Effect.orDie)
+      yield* fixture.bus.remove(sessionID)
+      yield* fixture.db.delete(SessionTable).where(eq(SessionTable.id, sessionID)).run().pipe(Effect.orDie)
+      yield* Effect.forEach(events, (event) => fixture.bus.replay({ ...event, aggregateID: event.aggregate_id }))
+      expect(yield* handle.inbox()).toEqual([])
+      expect((yield* other.fencePrompt(user.id)).outcome).toBe("fenced")
+      expect(yield* handle.prompt({ id: user.id, text: "Live" }).pipe(Effect.flip)).toBeInstanceOf(PromptConflictError)
+    }),
+  )
+
+  it.live("checks fence ownership for pending, delivered and previously fenced IDs without mutating them", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const handle = fixture.sessions.forSession(sessionID)
+      const other = fixture.sessions.forSession(otherID)
+      const user = yield* handle.prompt({ text: "User", resume: false })
+      const synthetic = yield* handle.synthetic({ text: "Synthetic", resume: false })
+      const check = Effect.gen(function* () {
+        expect(yield* other.fencePrompt(user.id).pipe(Effect.flip)).toBeInstanceOf(InboxConflictError)
+        expect(yield* handle.fencePrompt(synthetic.id).pipe(Effect.flip)).toBeInstanceOf(InboxConflictError)
+      })
+      yield* check
+      expect(yield* handle.inbox()).toEqual([user, synthetic])
+      expect(yield* SessionInbox.promote(fixture.db, fixture.bus, sessionID, "steer")).toBe(2)
+      yield* check
+      expect((yield* handle.fencePrompt(user.id)).outcome).toBe("delivered")
+      yield* check
+      expect(yield* handle.prompt({ id: user.id, text: "Retry" }).pipe(Effect.flip)).toBeInstanceOf(PromptConflictError)
+      expect(yield* handle.message(user.id)).toMatchObject({ text: "User" })
+      expect(yield* handle.message(synthetic.id)).toMatchObject({ text: "Synthetic" })
+      const events = yield* fixture.db
+        .select()
+        .from(EventTable)
+        .where(eq(EventTable.type, "session.prompt.fenced.1"))
+        .all()
+        .pipe(Effect.orDie)
+      expect(events.map((event) => event.data)).toEqual([{ sessionID, inboxID: user.id, outcome: "delivered" }])
+      expect(fixture.wakes).toEqual([])
+    }),
+  )
+
+  it.live("skips a selected delivery when a fence commits before the delivery transaction", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const handle = fixture.sessions.forSession(sessionID)
+      const user = yield* handle.prompt({ text: "Drop", resume: false })
+      const keep = yield* handle.prompt({ text: "Keep", resume: false })
+      const selected = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const bus: Bus.Interface = {
+        ...fixture.bus,
+        publish: (definition, data, options) =>
+          Deferred.succeed(selected, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(fixture.bus.publish(definition, data, options)),
+          ),
+      }
+      const promotion = yield* SessionInbox.promote(fixture.db, bus, sessionID, "steer").pipe(Effect.forkScoped)
+      yield* Deferred.await(selected)
+      expect((yield* handle.fencePrompt(user.id)).outcome).toBe("cancelled")
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(promotion)).toBe(1)
+      expect(yield* handle.message(user.id)).toBeUndefined()
+      expect(yield* handle.message(keep.id)).toMatchObject({ text: "Keep" })
+      expect(yield* handle.inbox()).toEqual([])
+    }),
+  )
+
+  it.live("reconciles a fence with delivery that committed after its initial read", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup()
+      const handle = fixture.sessions.forSession(sessionID)
+      const user = yield* handle.prompt({ text: "Delivered first", resume: false })
+      const selected = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const inbox = yield* SessionInbox.make().pipe(
+        Effect.provideService(Bus.Service, {
+          ...fixture.bus,
+          publishAll: (events, validate) =>
+            Deferred.succeed(selected, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(fixture.bus.publishAll(events, validate)),
+            ),
+        }),
+      )
+      const fence = yield* inbox.fence({ sessionID, id: user.id }).pipe(Effect.forkScoped)
+      yield* Deferred.await(selected)
+      expect(yield* SessionInbox.promote(fixture.db, fixture.bus, sessionID, "steer")).toBe(1)
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(fence)).toEqual({ sessionID, inboxID: user.id, outcome: "delivered" })
+      expect((yield* handle.fencePrompt(user.id)).outcome).toBe("delivered")
+      expect(yield* handle.message(user.id)).toMatchObject({ text: "Delivered first" })
+      const events = yield* fixture.db.select().from(EventTable).orderBy(EventTable.seq).all().pipe(Effect.orDie)
+      expect(events.filter((event) => event.data.inboxID === user.id).map((event) => event.type)).toEqual([
+        "session.inbox.enqueued.1",
+        "session.inbox.delivered.1",
+        "session.prompt.fenced.1",
+      ])
+    }),
+  )
+
   it.live("keeps preparation interruptible without admitting input or committing a staged revert", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({

@@ -505,6 +505,7 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
     case "session.inbox.delivered":
     case "session.inbox.enqueued":
     case "session.inbox.cancelled":
+    case "session.prompt.fenced":
     case "session.inbox.delivery.changed":
     case "session.execution.started":
     case "session.revert.staged":

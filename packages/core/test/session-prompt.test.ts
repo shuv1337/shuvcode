@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import type { FileSystem } from "@opencode/core/filesystem"
-import { DateTime, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Statement } from "effect/sql"
 import path from "path"
 import { pathToFileURL } from "url"
 import { eq } from "drizzle-orm"
@@ -24,7 +25,12 @@ import { SessionMessage } from "@opencode/core/session/message"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionInbox } from "@opencode/core/session/inbox"
-import { SessionInboxTable, SessionMessageTable, SessionTable } from "@opencode/core/session/sql"
+import {
+  SessionInboxTable,
+  SessionMessageTable,
+  SessionPromptFenceTable,
+  SessionTable,
+} from "@opencode/core/session/sql"
 import { SessionStore } from "@opencode/core/session/store"
 import { BlobStore } from "@opencode/core/blob-store"
 import { BlobV2Table } from "@opencode/core/blob-store/sql"
@@ -281,6 +287,200 @@ const forkInlineParent = Effect.fnUntraced(function* (id: string, directory: str
     .get()
     .pipe(Effect.orDie)
   return row!
+})
+
+describe("Session.fencePrompt", () => {
+  it.effect("does not wake when a fence cancels a retry during media hydration", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const database = yield* Database.Service
+      const session = yield* Session.Service
+      yield* database.db.update(SessionTable).set({ directory: mediaDirectory }).run().pipe(Effect.orDie)
+      const prompt = {
+        sessionID,
+        id: messageID,
+        text: "pending",
+        files: [{ uri: `data:image/png;base64,${pngBase64}` }],
+      }
+      yield* session.prompt({ ...prompt, resume: false })
+      wakeCalls.length = 0
+      const loading = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const retry = yield* session.prompt(prompt).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) =>
+          statement.compile()[0].includes("blob_v2")
+            ? Deferred.succeed(loading, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as(statement))
+            : Effect.succeed(statement),
+        ),
+        Effect.result,
+        Effect.forkScoped,
+      )
+      yield* Deferred.await(loading)
+      const result = yield* session.fencePrompt({ sessionID, inboxID: messageID })
+      yield* Deferred.succeed(release, undefined)
+      const response = yield* Fiber.join(retry)
+      expect(result.outcome).toBe("cancelled")
+      expect(wakeCalls).toEqual([])
+      expect(response).toMatchObject({ _tag: "Failure", failure: { _tag: "Session.PromptConflictError" } })
+    }),
+  )
+
+  it.effect("atomically cancels pending media, releases its refs and reconciles concurrent retries", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const session = yield* Session.Service
+      yield* database.db.update(SessionTable).set({ directory: mediaDirectory }).run().pipe(Effect.orDie)
+      const prompt = {
+        id: messageID,
+        sessionID,
+        text: "pending",
+        files: [{ uri: `data:image/png;base64,${pngBase64}` }],
+      }
+      const pending = yield* session.prompt({ ...prompt, delivery: "queue", resume: false })
+      const ref = { sessionID, inboxID: messageID }
+      const refs = yield* refRows
+      expect(refs).toHaveLength(1)
+      wakeCalls.length = 0
+
+      // Fail the second projector after the cancellation has deleted the row and released its blob.
+      const defect = new Error("fence failed")
+      const unregister = yield* bus.project(SessionEvent.PromptFenced, () => Effect.die(defect))
+      expect(yield* session.fencePrompt(ref).pipe(Effect.catchDefect(Effect.succeed))).toBe(defect)
+      yield* unregister
+      expect(yield* session.inbox(sessionID)).toEqual([pending])
+      expect(yield* refRows).toEqual(refs)
+      expect(yield* eventCount("session.inbox.cancelled.1")).toBe(0)
+
+      const other = yield* SessionInbox.make()
+      const results = yield* Effect.all(
+        [session.fencePrompt(ref), session.fencePrompt(ref), other.fence({ sessionID, id: messageID })],
+        { concurrency: 3 },
+      )
+      for (const result of results) expect(result).toEqual({ ...ref, outcome: "cancelled" })
+      expect(yield* session.fencePrompt(ref)).toEqual(results[0])
+      expect(yield* refRows).toEqual([])
+      expect(yield* session.inbox(sessionID)).toEqual([])
+      expect(yield* session.steerInbox(ref).pipe(Effect.flip)).toBeInstanceOf(Session.InboxConflictError)
+      expect(yield* session.queueInbox(ref).pipe(Effect.flip)).toBeInstanceOf(Session.InboxConflictError)
+      expect(yield* session.prompt(prompt).pipe(Effect.flip)).toBeInstanceOf(Session.PromptConflictError)
+      expect(yield* session.synthetic(prompt).pipe(Effect.flip)).toBeInstanceOf(Session.SyntheticConflictError)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+      expect(wakeCalls).toEqual([])
+      const events = yield* database.db.select().from(EventTable).orderBy(EventTable.seq).all().pipe(Effect.orDie)
+      expect(events.map((event) => event.type)).toEqual([
+        "session.inbox.enqueued.1",
+        "session.inbox.cancelled.1",
+        "session.prompt.fenced.1",
+      ])
+      expect(events[2].data).toEqual(results[0])
+    }),
+  )
+
+  it.effect("rolls back an in-flight revert and enqueue when another writer fenced the ID", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const bus = yield* Bus.Service
+      const session = yield* Session.Service
+      const inbox = yield* SessionInbox.Service
+      const boundary = yield* session.prompt({ sessionID, text: "boundary", resume: false })
+      yield* inbox.promote(sessionID, "steer")
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, { sessionID, revert: { messageID: boundary.id, files: [] } })
+      const ready = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const writer = yield* SessionInbox.make().pipe(
+        Effect.provideService(Bus.Service, {
+          ...bus,
+          publishAll: (events, validate) =>
+            Deferred.succeed(ready, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(bus.publishAll(events, validate)),
+            ),
+        }),
+      )
+      const submit = yield* writer
+        .admit({
+          sessionID,
+          id: messageID,
+          revertTo: boundary.id,
+          item: { type: "user", delivery: "steer", payload: { text: "delayed" } },
+        })
+        .pipe(Effect.flip, Effect.forkScoped)
+      yield* Deferred.await(ready)
+      expect((yield* session.fencePrompt({ sessionID, inboxID: messageID })).outcome).toBe("fenced")
+      yield* Deferred.succeed(release, undefined)
+      expect(yield* Fiber.join(submit)).toBeInstanceOf(SessionInbox.LifecycleConflict)
+      expect(yield* eventCount("session.revert.committed.1")).toBe(0)
+      expect(yield* eventCount("session.inbox.enqueued.1")).toBe(1)
+      expect((yield* session.get(sessionID)).revert?.messageID).toBe(boundary.id)
+      expect(yield* session.inbox(sessionID)).toEqual([])
+      yield* session.revert.clear(sessionID)
+      expect(yield* session.messages({ sessionID })).toMatchObject([{ id: boundary.id }])
+    }),
+  )
+
+  it.effect("keeps a delivered outcome through fork, move, revert and log pruning until session deletion", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const database = yield* Database.Service
+      const bus = yield* Bus.Service
+      const session = yield* Session.Service
+      const inbox = yield* SessionInbox.Service
+      const ref = { sessionID, inboxID: messageID }
+      const prompt = { sessionID, id: messageID, text: "original", resume: false }
+      yield* session.prompt(prompt)
+      expect(yield* inbox.promote(sessionID, "steer")).toBe(1)
+      const result = yield* session.fencePrompt(ref)
+      expect(result).toEqual({ ...ref, outcome: "delivered" })
+      const child = yield* session.fork({ sessionID })
+      const copied = yield* session.messages({ sessionID: child.id })
+      expect(copied[0].id).not.toBe(messageID)
+      const fences = database.db.select().from(SessionPromptFenceTable).all().pipe(Effect.orDie)
+      expect(yield* fences).toMatchObject([{ session_id: sessionID, inbox_id: messageID }])
+      yield* bus.publish(SessionEvent.Moved, {
+        sessionID,
+        location: { directory: AbsolutePath.make("/project/moved") },
+        projectID: Project.ID.global,
+      })
+      yield* bus.publish(SessionEvent.RevertEvent.Staged, { sessionID, revert: { messageID, files: [] } })
+      yield* session.revert.commit(sessionID)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+      yield* database.db.delete(EventTable).where(eq(EventTable.aggregate_id, sessionID)).run().pipe(Effect.orDie)
+      expect(yield* session.fencePrompt(ref)).toEqual(result)
+      expect(yield* eventCount("session.prompt.fenced.1")).toBe(0)
+      expect(yield* session.prompt(prompt).pipe(Effect.flip)).toBeInstanceOf(Session.PromptConflictError)
+      yield* session.remove(sessionID)
+      expect(yield* fences).toEqual([])
+    }),
+  )
+
+  it.effect("replays explicit fences without turning historical DELETE events into fences or wakes", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const db = (yield* Database.Service).db
+      const bus = yield* Bus.Service
+      const session = yield* Session.Service
+      wakeCalls.length = 0
+      const pending = yield* session.prompt({ sessionID, text: "pending", resume: false })
+      const legacy = yield* session.prompt({ sessionID, text: "legacy", resume: false })
+      yield* session.cancelInbox({ sessionID, inboxID: legacy.id })
+      const cancelled = yield* session.fencePrompt({ sessionID, inboxID: pending.id })
+      const absent = yield* session.fencePrompt({ sessionID, inboxID: messageID })
+      const recorded = yield* db.select().from(EventTable).orderBy(EventTable.seq).all().pipe(Effect.orDie)
+      yield* bus.remove(sessionID)
+      yield* db.delete(SessionPromptFenceTable).run().pipe(Effect.orDie)
+      yield* Effect.forEach(recorded, (event) => bus.replay({ ...event, aggregateID: event.aggregate_id }))
+      expect(yield* session.fencePrompt(cancelled)).toEqual(cancelled)
+      expect(yield* session.fencePrompt(absent)).toEqual(absent)
+      expect(yield* eventCount("session.prompt.fenced.1")).toBe(2)
+      expect(yield* session.inbox(sessionID)).toEqual([])
+      expect((yield* session.prompt({ sessionID, id: legacy.id, text: "reused", resume: false })).payload.text).toBe(
+        "reused",
+      )
+      expect(wakeCalls).toEqual([])
+    }),
+  )
 })
 
 describe("Session.prompt", () => {

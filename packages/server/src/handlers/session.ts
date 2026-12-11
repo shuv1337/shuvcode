@@ -634,6 +634,26 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         }),
       )
       .handle(
+        "session.fencePrompt",
+        Effect.fnUntraced(function* (ctx) {
+          const data = yield* session.fencePrompt(ctx.params).pipe(
+            Effect.catchTag("Session.NotFoundError", missingSession),
+            Effect.catchTag(
+              "Session.InboxConflictError",
+              (error) =>
+                new ConflictError({
+                  resource: error.inboxID,
+                  message:
+                    error.reason === "changed"
+                      ? "Inbox item changed concurrently; retry"
+                      : "ID belongs to another session or input type",
+                }),
+            ),
+          )
+          return { data }
+        }),
+      )
+      .handle(
         "session.inbox.cancel",
         Effect.fnUntraced(function* (ctx) {
           yield* session.cancelInbox({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID }).pipe(

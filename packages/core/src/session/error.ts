@@ -92,6 +92,7 @@ export class BusyError extends Schema.TaggedError<BusyError>()("Session.BusyErro
 export class InboxConflictError extends Schema.TaggedError<InboxConflictError>()("Session.InboxConflictError", {
   sessionID: SessionSchema.ID,
   inboxID: SessionMessage.ID,
+  reason: Schema.optional(Schema.Literal("changed")),
 }) {}
 
 /** A user shell command that could not start, for example because the session's workspace failed to wake. */

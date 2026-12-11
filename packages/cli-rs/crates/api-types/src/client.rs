@@ -605,6 +605,19 @@ pub fn experimental_session_context_raw(
     call
 }
 
+/// `POST /api/experimental/session/:sessionID/prompt/:inboxID/fence` (`fencePrompt`)
+pub fn experimental_session_fence_prompt(
+    input: &ExperimentalSessionFencePromptInput,
+) -> Call<ExperimentalSessionFencePromptOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 404, 409]);
+    call.path = format!(
+        "/api/experimental/session/{}/prompt/{}/fence",
+        call.param(&input.session_id),
+        call.param(&input.inbox_id)
+    );
+    call
+}
+
 /// `GET /api/experimental/session/:sessionID/instructions/entries` (`instructions.entry.list`)
 pub fn experimental_session_instructions_entry_list(
     input: &ExperimentalSessionInstructionsEntryListInput,
@@ -2880,6 +2893,13 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             Ok(experimental_session_context_raw(&ExperimentalSessionContextRawInput {
                 session_id: field(input, "sessionID")?,
                 include_prompt: field(input, "includePrompt")?,
+            })
+            .cast())
+        })()),
+        "experimental.session.fencePrompt" => Some((|| {
+            Ok(experimental_session_fence_prompt(&ExperimentalSessionFencePromptInput {
+                session_id: field(input, "sessionID")?,
+                inbox_id: field(input, "inboxID")?,
             })
             .cast())
         })()),
