@@ -301,7 +301,7 @@ it.live("redacts secrets from config reads and keeps them through an update", ()
             shell: "bash",
             commands: {
               check: {
-                template: 'curl -H "Authorization: Bearer command-template-sentinel" https://example.com',
+                template: "deploy --token command-template-sentinel --target https://example.com",
                 description: "Check the API",
                 agent: "build",
                 model: "custom/chat",

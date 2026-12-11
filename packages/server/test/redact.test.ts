@@ -434,7 +434,7 @@ describe("redactConfigEntries", () => {
     const redacted = {
       $schema: url,
       agents: { custom: { request: { headers } } },
-      commands: { custom: { template: `curl -H "Authorization: Bearer ${secret}" https://example.com` } },
+      commands: { custom: { template: `deploy --token ${secret} --target https://example.com` } },
       enterprise: { url },
       experimental: { machine_relays: [url] },
       formatter: { custom: { command: ["fmt", secret] } },
