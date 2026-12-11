@@ -7,6 +7,7 @@ import { requireConfig } from "./config-diagnostics"
 export const waitForPlugins = (client: OpenCodeClient, directory: string, fail: "never" | "any" = "never") =>
   Effect.tryPromise({ try: (signal) => requireConfig(client, directory, signal, fail), catch: (cause) => cause }).pipe(
     Effect.andThen(waitForPluginActivation(client, directory)),
+    Effect.asVoid,
   )
 
 export const waitForPluginActivation = (client: OpenCodeClient, directory?: string) =>
@@ -15,6 +16,7 @@ export const waitForPluginActivation = (client: OpenCodeClient, directory?: stri
       until: (plugins) => plugins.data.length > 0,
       schedule: Schedule.spaced("25 millis"),
     }),
-    Effect.timeout("5 seconds"),
-    Effect.ignore,
+    Effect.as("ready" as const),
+    Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed("timed-out" as const) }),
+    Effect.orElseSucceed(() => "unavailable" as const),
   )

@@ -13,8 +13,8 @@ const methods = new Set(["delete", "get", "head", "options", "patch", "post", "p
 // Other reads (including server-global and streaming endpoints) don't need the plugin inventory first.
 const pluginReads = [
   /^\/api\/(?:agent|provider|integration)(?:\/[^/]+)?\/?$/,
-  /^\/api\/(?:skill|command|model(?:\/default)?|plugin(?:\/gui)?|websearch\/provider)\/?$/,
-  /^\/api\/experimental\/(?:skill\/[^/]+\/file\/.*|voice\/models\/?)$/,
+  /^\/api\/(?:skill|command|model(?:\/default)?|plugin(?:\/gui)?|mcp(?:\/resource)?|websearch\/provider)\/?$/,
+  /^\/api\/experimental\/skill\/[^/]+\/file\/.*$/,
 ]
 
 type Operation = {
@@ -47,7 +47,13 @@ export default Runtime.handler(
     if (request.method === "GET" && pluginReads.some((route) => route.test(url.pathname))) {
       // Preserve the request's Location and auth, including the server's default when no directory is given.
       const client = OpenCode.make({ baseUrl: url.origin, headers })
-      yield* waitForPluginActivation(client, url.searchParams.get("location[directory]") ?? undefined)
+      const activation = yield* waitForPluginActivation(
+        client,
+        url.searchParams.get("location[directory]") ?? undefined,
+      )
+      if (activation === "timed-out") {
+        process.stderr.write(`Warning: Plugins were still loading; the result may be incomplete.${EOL}`)
+      }
     }
     const response = yield* Effect.tryPromise(() =>
       fetch(url, {

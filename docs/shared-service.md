@@ -81,6 +81,10 @@ before reading agent and skill catalogs. This also works with `--standalone`.
 Use `shuvcode api skill.list` and `shuvcode api plugin.list` with the same
 Location parameter to see registered skills and active or failed plugins.
 
+After replacing an entire workspace at the same path, run
+`shuvcode api location.reload` before checking its effective permissions. This
+rebuilds all loaded Locations.
+
 ## Restart and upgrade
 
 - `shuvcode service restart` is explicit: it shuts persistent terminals down,
