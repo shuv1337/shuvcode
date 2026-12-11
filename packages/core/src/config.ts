@@ -7,6 +7,7 @@ import { isRecord } from "@opencode/util/record"
 import {
   applyEdits,
   findNodeAtLocation,
+  getNodeValue,
   modify,
   type Node,
   type ParseError,
@@ -38,6 +39,23 @@ import { ChildProcess } from "effect/process"
 
 const decodeOptions = { errors: "all", onExcessProperty: "ignore" } as const
 const decodeInfo = Schema.decodeUnknownOption(Info, decodeOptions)
+const substitutedSkillSources = new WeakMap<Info, ReadonlySet<string>>()
+
+/** Diagnostic paths must not echo values expanded from environment variables or file contents. */
+export function isLiteralSkillSource(info: Info, source: string): boolean {
+  return !substitutedSkillSources.get(info)?.has(source)
+}
+
+function rememberSubstitutedSkillSources(info: Info, original: string, substituted: string) {
+  if (original === substituted || !info.skills?.length) return
+  const tree = parseTree(original, [], { allowTrailingComma: true })
+  const node = tree && findNodeAtLocation(tree, ["skills"])
+  const normalized = ConfigNormalize.normalize({ skills: node && getNodeValue(node) })
+  const skills = normalized.type === "normalized" ? normalized.encoded.skills : undefined
+  const literal = new Set<unknown>(Array.isArray(skills) ? skills : [])
+  const expanded = info.skills.filter((source) => !literal.has(source))
+  if (expanded.length) substitutedSkillSources.set(info, new Set(expanded))
+}
 
 export function latest<K extends keyof Info>(entries: readonly Entry[], key: K): Info[K] | undefined {
   return entries.findLast((entry): entry is Document => entry.type === "document" && entry.info[key] !== undefined)
@@ -47,11 +65,15 @@ export function latest<K extends keyof Info>(entries: readonly Entry[], key: K):
 /** Parses an inline JSON/JSONC config string into a Document without filesystem or Location services. */
 export function parseInline(text: string): Option.Option<Document> {
   const errors: ParseError[] = []
-  const input: unknown = parse(ConfigVariable.substituteEnv(text), errors, { allowTrailingComma: true })
+  const substituted = ConfigVariable.substituteEnv(text)
+  const input: unknown = parse(substituted, errors, { allowTrailingComma: true })
   if (errors.length) return Option.none()
   const result = ConfigNormalize.normalize(input)
   if (result.type === "rejected") return Option.none()
-  return Option.map(decodeInfo(result.encoded), (info) => new Document({ type: "document", info }))
+  return Option.map(decodeInfo(result.encoded), (info) => {
+    rememberSubstitutedSkillSources(info, text, substituted)
+    return new Document({ type: "document", info })
+  })
 }
 
 export type IntegrationResult = ConfigIntegration.IntegrationResult
@@ -249,6 +271,7 @@ export const layer = (options?: Options) =>
             action: diagnostics.at(-1)!.message,
           })
         }
+        if (info) rememberSubstitutedSkillSources(info, original, text)
         return { info: info ?? new Info({}), ...(diagnostics.length ? { experimental: { diagnostics } } : {}) }
       })
 
@@ -277,16 +300,17 @@ export const layer = (options?: Options) =>
               ),
             ),
           )
-        return yield* Effect.forEach(configs, (config) =>
-          ConfigVariable.substitute({
+        return yield* Effect.forEach(configs, (config) => {
+          const original = JSON.stringify(config)
+          return ConfigVariable.substitute({
             type: "virtual",
             source: entry.origin,
             dir: entry.origin,
-            text: JSON.stringify(config),
+            text: original,
             env: variables,
             references,
           }).pipe(
-            Effect.flatMap((text) => parseInfo(text, entry.origin)),
+            Effect.flatMap((text) => parseInfo(text, entry.origin, original)),
             Effect.map(
               (document) =>
                 new ConfigIntegration.WellKnownDocument({
@@ -295,8 +319,8 @@ export const layer = (options?: Options) =>
                   integrationID: entry.integrationID,
                 }),
             ),
-          ),
-        ).pipe(Effect.map((documents) => documents.filter((document) => document !== undefined)))
+          )
+        }).pipe(Effect.map((documents) => documents.filter((document) => document !== undefined)))
       })
 
       const loadWellknown = Effect.fn("Config.loadWellknown")(function* (references: Set<string>) {
@@ -345,14 +369,15 @@ export const layer = (options?: Options) =>
           return []
         }
         references.add(plist)
+        const original = ConfigDiscovery.stripPreferenceMetadata(result.value.stdout.toString())
         const text = yield* ConfigVariable.substitute({
           type: "virtual",
           source: plist,
           dir: path.dirname(plist),
-          text: ConfigDiscovery.stripPreferenceMetadata(result.value.stdout.toString()),
+          text: original,
           references,
         })
-        const document = yield* parseInfo(text, plist)
+        const document = yield* parseInfo(text, plist, original)
         return [new Document({ type: "document", path: plist, ...document })]
       })
 
@@ -387,7 +412,7 @@ export const layer = (options?: Options) =>
                 text: options.content,
                 references,
               }).pipe(
-                Effect.flatMap((text) => parseInfo(text, "OPENCODE_CONFIG_CONTENT")),
+                Effect.flatMap((text) => parseInfo(text, "OPENCODE_CONFIG_CONTENT", options.content)),
                 Effect.map((document) => [new Document({ type: "document", ...document })]),
                 Effect.orDie,
               )
@@ -525,7 +550,15 @@ export const layer = (options?: Options) =>
         const compatibilityChanged =
           !isDeepStrictEqual(sources.claude, next.sources.claude) ||
           !isDeepStrictEqual(sources.agents, next.sources.agents)
-        if (isDeepStrictEqual(configs, next.configs) && !compatibilityChanged) return
+        // A literal skill path can become an interpolation with the same effective value.
+        const skillSources = (entries: Entry[]) =>
+          entries.map((entry) => (entry.type === "document" ? substitutedSkillSources.get(entry.info) : undefined))
+        if (
+          !compatibilityChanged &&
+          isDeepStrictEqual(configs, next.configs) &&
+          isDeepStrictEqual(skillSources(configs), skillSources(next.configs))
+        )
+          return
         sources = next.sources
         configs = next.configs
         yield* bus.publish(Event.Updated, {})
@@ -714,7 +747,8 @@ function applyAgentModelPatch(text: string, id: string, model: string | null) {
           : withoutModel
       return pruneEmptyObjectPath(withoutVariant, [root, id])
     }, text)
-    if (id === "title" && typeof parsed.small_model === "string") return editConfigJson(cleared, ["agents", "title"], {})
+    if (id === "title" && typeof parsed.small_model === "string")
+      return editConfigJson(cleared, ["agents", "title"], {})
     return cleared
   }
 

@@ -218,11 +218,14 @@ describe("ConfigSkillPlugin.Plugin", () => {
         Effect.gen(function* () {
           const first = path.join(tmp.path, "first")
           const second = path.join(tmp.path, "second")
+          const url = "https://skills:private@example.test/skills/"
           yield* Effect.promise(async () => {
             await fs.mkdir(path.join(first, "review"), { recursive: true })
+            await fs.mkdir(path.join(first, ".hidden"))
             await fs.mkdir(path.join(second, "deploy"), { recursive: true })
             await fs.mkdir(path.join(second, "review"), { recursive: true })
             await write(first, "review", "First")
+            await write(first, ".hidden", "Hidden")
             await write(second, "deploy", "Deploy")
             await write(second, "review", "Second")
           })
@@ -237,14 +240,30 @@ describe("ConfigSkillPlugin.Plugin", () => {
             },
           })
 
-          const skill = yield* start([first, "https://example.test/skills/"], tmp.path, discovery)
+          const skill = yield* start([first, url], tmp.path, discovery)
           expect((yield* skill.list()).map((item) => item.id).toSorted()).toEqual([
             Skill.ID.make("deploy"),
             Skill.ID.make("review"),
           ])
           expect((yield* skill.list()).find((item) => item.id === "deploy")?.description).toBe("Deploy")
           expect((yield* skill.list()).find((item) => item.id === "review")?.description).toBe("Second")
-          expect(pulls).toEqual(["https://example.test/skills/"])
+          expect(pulls).toEqual([url])
+          expect(yield* skill.discovery()).toEqual({
+            sources: [
+              { type: "configured", roots: [{ path: AbsolutePath.make(first), exists: true }] },
+              {
+                type: "remote",
+                roots: [
+                  { path: AbsolutePath.make(path.join(second, "deploy")), exists: true },
+                  { path: AbsolutePath.make(path.join(second, "review")), exists: true },
+                ],
+              },
+            ],
+            rejected: [
+              { path: AbsolutePath.make(path.join(first, ".hidden")), reason: "hidden" },
+              { path: AbsolutePath.make(path.join(first, "review", "SKILL.md")), reason: "duplicate-id" },
+            ],
+          })
         }),
       ),
     ),

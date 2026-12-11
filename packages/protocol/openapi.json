@@ -10851,6 +10851,92 @@
         "summary": "List skills"
       }
     },
+    "/api/experimental/skill/discovery": {
+      "get": {
+        "tags": ["experimental"],
+        "operationId": "experimental.skill.discovery",
+        "parameters": [
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Skill.Discovery"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Report filesystem roots, skipped paths, and known skill plugin load states from the current Location snapshot. The snapshot may be partial while plugins load. Experimental: may change without compatibility guarantees.",
+        "summary": "Diagnose skill discovery"
+      }
+    },
     "/api/experimental/skill/{skillID}/file/*": {
       "get": {
         "tags": ["experimental"],
@@ -30931,6 +31017,90 @@
           }
         },
         "required": ["_tag", "id", "message"],
+        "additionalProperties": false
+      },
+      "Skill.Discovery": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": ["config-directory", "configured", "claude", "agents", "remote"]
+                },
+                "roots": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "$ref": "#/components/schemas/AbsolutePath"
+                      },
+                      "exists": {
+                        "type": "boolean",
+                        "description": "Whether this path was a directory at scan time."
+                      }
+                    },
+                    "required": ["exists"],
+                    "additionalProperties": false
+                  },
+                  "description": "Remote sources show only the downloaded cache roots, which may be empty."
+                }
+              },
+              "required": ["type", "roots"],
+              "additionalProperties": false
+            }
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "$ref": "#/components/schemas/AbsolutePath"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "hidden",
+                    "ignored-directory",
+                    "depth-limit",
+                    "unreadable-directory",
+                    "unreadable-file",
+                    "empty-file",
+                    "markdown",
+                    "frontmatter",
+                    "duplicate-id"
+                  ]
+                }
+              },
+              "required": ["reason"],
+              "additionalProperties": false
+            }
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Plugin.ID"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": ["active", "failed"]
+                }
+              },
+              "required": ["id", "status"],
+              "additionalProperties": false
+            },
+            "description": "Plugins known to have registered a skill transform."
+          }
+        },
+        "required": ["sources", "rejected", "plugins"],
         "additionalProperties": false
       },
       "Skill.ID": {

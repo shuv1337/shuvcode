@@ -14,6 +14,7 @@ const methods = new Set(["delete", "get", "head", "options", "patch", "post", "p
 const pluginReads = [
   /^\/api\/(?:agent|provider|integration)(?:\/[^/]+)?\/?$/,
   /^\/api\/(?:skill|command|model(?:\/default)?|plugin(?:\/gui)?|mcp(?:\/resource)?|websearch\/provider)\/?$/,
+  /^\/api\/experimental\/skill\/discovery\/?$/,
   /^\/api\/experimental\/skill\/[^/]+\/file\/.*$/,
 ]
 

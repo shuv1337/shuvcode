@@ -551,6 +551,27 @@ export type ConfigModelVariantSettings = { compaction?: ProviderCompaction; enco
 
 export type PermissionRule = { action: string; resource: string; effect: PermissionEffect }
 
+export type SkillDiscovery = {
+  sources: Array<{
+    type: "config-directory" | "configured" | "claude" | "agents" | "remote"
+    roots: Array<{ path?: AbsolutePath; exists: boolean }>
+  }>
+  rejected: Array<{
+    path?: AbsolutePath
+    reason:
+      | "hidden"
+      | "ignored-directory"
+      | "depth-limit"
+      | "unreadable-directory"
+      | "unreadable-file"
+      | "empty-file"
+      | "markdown"
+      | "frontmatter"
+      | "duplicate-id"
+  }>
+  plugins: Array<{ id: PluginID; status: "active" | "failed" }>
+}
+
 export type PluginInfo = { id?: PluginID; source: PluginSource; features: PluginFeatures; state: PluginState }
 
 export type AutomationTarget =
@@ -5072,6 +5093,12 @@ export type CommandListOutput = { location: LocationPublicRef; data: Array<Comma
 export type SkillListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 
 export type SkillListOutput = { location: LocationPublicRef; data: Array<SkillInfo> }
+
+export type ExperimentalSkillDiscoveryInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+
+export type ExperimentalSkillDiscoveryOutput = { location: LocationPublicRef; data: SkillDiscovery }
 
 export type ExperimentalSkillFileInput = {
   readonly skillID: string

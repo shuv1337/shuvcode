@@ -21,6 +21,22 @@ export const SkillGroup = HttpApiGroup.make("server.skill")
       ),
   )
   .add(
+    HttpApiEndpoint.get("experimental.skill.discovery", "/api/experimental/skill/discovery", {
+      query: LocationQuery,
+      success: Location.response(Skill.Discovery),
+    })
+      .annotateMerge(locationQueryOpenApi)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.skill.discovery",
+          summary: "Diagnose skill discovery",
+          description:
+            "Report filesystem roots, skipped paths, and known skill plugin load states from the current Location snapshot. The snapshot may be partial while plugins load. Experimental: may change without compatibility guarantees.",
+          transform: (operation) => ({ ...operation, tags: ["experimental"] }),
+        }),
+      ),
+  )
+  .add(
     HttpApiEndpoint.get("skill.file", "/api/experimental/skill/:skillID/file/*", {
       params: { skillID: Skill.ID },
       query: LocationQuery,

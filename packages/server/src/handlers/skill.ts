@@ -1,13 +1,31 @@
 import { Skill } from "@opencode/core/skill"
+import { Plugin } from "@opencode/core/plugin"
 import { FileNotFoundError, SkillLoadError, SkillNotFoundError } from "@opencode/protocol/errors"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "../api"
 import { response } from "../location"
+import { redactText } from "../redact"
 
 export const SkillHandler = HttpApiBuilder.group(Api, "server.skill", (handlers) =>
   handlers
     .handle("skill.list", () => response(Skill.Service.use((skill) => skill.list())))
+    .handle("experimental.skill.discovery", () =>
+      response(
+        Effect.gen(function* () {
+          const skill = yield* Skill.Service
+          const plugins = yield* Plugin.Service
+          const scan = yield* skill.discovery()
+          return {
+            ...scan,
+            plugins: (yield* plugins.skillContributors()).map((plugin) => ({
+              id: Plugin.ID.make(redactText(plugin.id)),
+              status: plugin.status,
+            })),
+          }
+        }),
+      ),
+    )
     .handle("skill.file", (ctx) =>
       Effect.gen(function* () {
         const skills = yield* Skill.Service

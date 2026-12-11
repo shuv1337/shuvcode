@@ -52,9 +52,30 @@ const decode = Schema.decodeUnknownSync(Info)
 const document = path.join(import.meta.dir, "opencode.json")
 
 describe("config plugin reloads", () => {
-  for (const input of [
-    { root: ".agents", global: false },
-  ]) {
+  it.live("refreshes skill path visibility when a literal becomes a file substitution", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir()))
+      const file = path.join(tmp.path, "opencode.json")
+      yield* Effect.promise(async () => {
+        await Bun.write(path.join(tmp.path, "ref.txt"), "./skills")
+        await Bun.write(file, JSON.stringify({ skills: ["./skills"] }))
+      })
+      yield* Effect.gen(function* () {
+        const plugins = yield* Plugin.Service
+        const skills = yield* Skill.Service
+        const host = yield* PluginHost.make(plugins, "test")
+        yield* ConfigSkillPlugin.Plugin.effect(host)
+        const roots = skills.discovery().pipe(Effect.map((scan) => scan.sources.flatMap((source) => source.roots)))
+        expect(yield* roots).toEqual([{ path: AbsolutePath.make(path.join(tmp.path, "skills")), exists: false }])
+
+        yield* Effect.promise(() => Bun.write(file, JSON.stringify({ skills: ["{file:ref.txt}"] })))
+        yield* waitUntil(roots.pipe(Effect.map((items) => items.length === 1 && items[0]?.path === undefined)))
+        expect(yield* roots).toEqual([{ exists: false }])
+      }).pipe(Effect.provide(liveConfig(tmp.path)))
+    }),
+  )
+
+  for (const input of [{ root: ".agents", global: false }]) {
     it.live(`loads skills when ${input.root} appears after startup`, () =>
       Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
         Effect.flatMap((tmp) =>

@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { optional } from "./schema.js"
 import { AbsolutePath } from "./schema.js"
 import { ephemeral, inventory } from "./event.js"
+import { Plugin } from "./plugin.js"
 
 export const ID = Schema.String.pipe(Schema.brand("Skill.ID"), Schema.annotate({ identifier: "Skill.ID" }))
 export type ID = typeof ID.Type
@@ -34,6 +35,47 @@ export const Info = Schema.Struct({
     description: "The SKILL.md body. Empty for a skill whose body loads on demand, such as an MCP skill.",
   }),
 }).annotate({ identifier: "Skill.Info" })
+
+export interface Discovery extends Schema.Schema.Type<typeof Discovery> {}
+export const Discovery = Schema.Struct({
+  sources: Schema.Array(
+    Schema.Struct({
+      type: Schema.Literals(["config-directory", "configured", "claude", "agents", "remote"]),
+      roots: Schema.Array(
+        Schema.Struct({
+          path: AbsolutePath.pipe(optional).annotate({
+            description: "Omitted for paths derived from configuration substitutions.",
+          }),
+          exists: Schema.Boolean.annotate({ description: "Whether this path was a directory at scan time." }),
+        }),
+      ).annotate({ description: "Remote sources show only the downloaded cache roots, which may be empty." }),
+    }),
+  ),
+  rejected: Schema.Array(
+    Schema.Struct({
+      path: AbsolutePath.pipe(optional).annotate({
+        description: "Omitted for paths derived from configuration substitutions.",
+      }),
+      reason: Schema.Literals([
+        "hidden",
+        "ignored-directory",
+        "depth-limit",
+        "unreadable-directory",
+        "unreadable-file",
+        "empty-file",
+        "markdown",
+        "frontmatter",
+        "duplicate-id",
+      ]),
+    }),
+  ),
+  plugins: Schema.Array(
+    Schema.Struct({
+      id: Plugin.ID,
+      status: Schema.Literals(["active", "failed"]),
+    }),
+  ).annotate({ description: "Plugins known to have registered a skill transform." }),
+}).annotate({ identifier: "Skill.Discovery" })
 
 const Updated = ephemeral({ type: "skill.updated", schema: {} })
 export const Event = { Updated, Definitions: inventory(Updated) }
