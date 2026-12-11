@@ -14,7 +14,7 @@ import { it } from "./lib/effect"
 const fixture = Effect.gen(function* () {
   const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir()))
   const state: {
-    skills: unknown[]
+    skills: unknown[] | undefined
     files: Record<string, string>
     requests: string[]
   } = { skills: [], files: {}, requests: [] }
@@ -26,20 +26,22 @@ const fixture = Effect.gen(function* () {
       const url = new URL(request.url, base)
       state.requests.push(url.href)
       const body =
-        url.pathname === "/catalog/index.json" ? JSON.stringify({ skills: state.skills }) : state.files[url.pathname]
+        url.pathname === "/catalog/index.json" && state.skills !== undefined
+          ? JSON.stringify({ skills: state.skills })
+          : state.files[url.pathname]
       return HttpServerResponse.text(body ?? "Not Found", { status: body === undefined ? 404 : 200 })
     }),
   )
   return {
     cache: tmp.path,
     base,
-    pull: (skills: unknown[], files: Record<string, string> = {}) =>
+    pull: (skills?: unknown[], files: Record<string, string> = {}) =>
       Effect.gen(function* () {
         state.skills = skills
         state.files = files
         state.requests = []
         // Rebuild per pull so repeated calls exercise the disk cache, not a shared service.
-        const directories = yield* Effect.gen(function* () {
+        const result = yield* Effect.gen(function* () {
           const discovery = yield* SkillDiscovery.Service
           return yield* discovery.pull(base)
         }).pipe(
@@ -47,12 +49,20 @@ const fixture = Effect.gen(function* () {
             AppNodeBuilder.build(SkillDiscovery.node, [Global.node.replace(Global.layerWith({ cache: tmp.path }))]),
           ),
         )
-        return { directories, requests: state.requests.slice() }
+        return { ...result, requests: state.requests.slice() }
       }),
   }
 })
 
 describe("SkillDiscovery.pull", () => {
+  it.live("distinguishes an empty index from one it could not read", () =>
+    Effect.gen(function* () {
+      const catalog = yield* fixture
+      expect(yield* catalog.pull([])).toMatchObject({ directories: [], indexStatus: "loaded" })
+      expect(yield* catalog.pull()).toMatchObject({ directories: [], indexStatus: "failed" })
+    }),
+  )
+
   for (const input of [
     {
       name: "rejects skill name traversal without fetching files",

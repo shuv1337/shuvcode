@@ -18,6 +18,11 @@ const active = {
 
 test.each([
   { route: "/api/skill", operation: "skill.list", data: [{ id: "probe" }] },
+  {
+    route: "/api/experimental/skill/discovery",
+    operation: "experimental.skill.discovery",
+    data: { sources: [], rejected: [], plugins: [] },
+  },
   { route: "/api/agent/probe", data: { id: "probe" } },
   { route: "/api/mcp", data: [{ name: "probe" }] },
   { route: "/api/mcp/resource", data: { servers: { probe: [] } } },

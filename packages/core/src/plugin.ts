@@ -11,6 +11,7 @@ import { Cause, Context, Effect, Exit, Latch, Layer, Logger, Queue, References, 
 import { Bus } from "./bus.js"
 import { PluginHost } from "./plugin/host.js"
 import { type Failure, type Generation, Service } from "./plugin/service.js"
+import { Skill } from "./skill.js"
 import { State } from "./state.js"
 
 export { awaitActivation, type Failure, type Generation, type Interface, Service } from "./plugin/service.js"
@@ -60,7 +61,7 @@ const layer = Layer.effect(
     })
     const makeHost = yield* PluginHost.makeFactory({ list })
     const load = Effect.fnUntraced(function* (plugin: Generation) {
-      const activation: Activation = { plugin, scope: yield* Scope.fork(scope) }
+      const activation: Activation = { plugin, scope: yield* Scope.fork(scope), contributesSkills: false }
       const inherit = yield* State.inherit()
       const grouped = State.group((failure, refresh) => {
         activation.failure = {
@@ -82,6 +83,9 @@ const layer = Layer.effect(
         inherit,
         Effect.updateContext((context: Context.Context<never>) =>
           Context.make(Scope.Scope, activation.scope).pipe(
+            Context.add(Skill.OnTransform, () => {
+              activation.contributesSkills = true
+            }),
             Context.add(Logger.CurrentLoggers, Context.get(context, Logger.CurrentLoggers)),
             Context.add(References.MinimumLogLevel, Context.get(context, References.MinimumLogLevel)),
             Context.add(Tracer.Tracer, Context.get(context, Tracer.Tracer)),
@@ -98,7 +102,7 @@ const layer = Layer.effect(
         "plugin.id": plugin.id,
         cause: exit.cause,
       })
-      return { error: Cause.pretty(exit.cause) } as const
+      return { error: Cause.pretty(exit.cause), contributesSkills: activation.contributesSkills } as const
     })
 
     const activate = Effect.fn("Plugin.activate")(function* (
@@ -170,7 +174,11 @@ const layer = Layer.effect(
                       })
                       continue
                     }
-                    active.set(definition.id, { plugin: definition, error: result.error })
+                    active.set(definition.id, {
+                      plugin: definition,
+                      error: result.error,
+                      contributesSkills: result.contributesSkills,
+                    })
 
                     const fallback = slot?.activation
                     if (!fallback || fallback.failure) continue
@@ -180,6 +188,7 @@ const layer = Layer.effect(
                         plugin: definition,
                         activation: restored.activation,
                         error: result.error,
+                        contributesSkills: result.contributesSkills,
                       })
                       continue
                     }
@@ -272,6 +281,13 @@ const layer = Layer.effect(
       awaitActivation: ready.await,
       hold,
       list,
+      skillContributors: Effect.fnUntraced(function* () {
+        return Array.from(active.values()).flatMap((slot) =>
+          slot.activation?.contributesSkills || slot.contributesSkills
+            ? [{ id: slot.plugin.id, status: slotInfo(slot).state.status }]
+            : [],
+        )
+      }),
       gui,
     })
   }),
@@ -283,6 +299,7 @@ type Slot = {
   readonly plugin: Generation & { readonly id: Plugin.ID }
   readonly activation?: Activation
   readonly error?: string
+  readonly contributesSkills?: boolean
 }
 
 // Share the activation across slot snapshots so teardown sees failures synchronously,
@@ -290,6 +307,7 @@ type Slot = {
 type Activation = {
   readonly plugin: Generation
   readonly scope: Scope.Closeable
+  contributesSkills: boolean
   failure?: { readonly error: string; readonly ref: string }
 }
 

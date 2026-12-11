@@ -2173,6 +2173,18 @@ export interface SkillApi<E = never> {
   readonly list: SkillListOperation<E>
 }
 
+export type ExperimentalSkillDiscoveryInput = {
+  readonly location?: { readonly directory?: string | undefined } | undefined
+}
+export type ExperimentalSkillDiscoveryOutput = { readonly location: Location.PublicRef; readonly data: Skill.Discovery }
+export type ExperimentalSkillDiscoveryOperation<E = never> = (
+  input?: ExperimentalSkillDiscoveryInput,
+) => Effect.Effect<ExperimentalSkillDiscoveryOutput, E>
+
+export interface ExperimentalSkillApi<E = never> {
+  readonly discovery: ExperimentalSkillDiscoveryOperation<E>
+}
+
 export type RpcCallInput = {
   readonly rpcID: string
   readonly method: string
@@ -3576,6 +3588,7 @@ export interface AppApi<E = never> {
     readonly integration: ExperimentalIntegrationApi<E>
     readonly mcp: ExperimentalMcpApi<E>
     readonly file: ExperimentalFileApi<E>
+    readonly skill: ExperimentalSkillApi<E>
     readonly migration: ExperimentalMigrationApi<E>
     readonly usage: ExperimentalUsageApi<E>
     readonly flag: ExperimentalFlagApi<E>

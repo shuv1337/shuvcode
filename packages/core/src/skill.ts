@@ -24,6 +24,7 @@ export type Source = Skill.Source
 
 export const Info = Skill.Info
 export type Info = Skill.Info
+export type Discovery = Skill.Discovery
 export const ID = Skill.ID
 export type ID = Skill.ID
 export const Name = Skill.Name
@@ -194,7 +195,10 @@ type Entry = {
   /** Virtual files besides SKILL.md. */
   readonly files: ReadonlyMap<FilePath, File>
   readonly origin?: Origin
+  readonly discovered?: DiscoveredPath
 }
+
+type DiscoveredPath = Pick<Discovery["rejected"][number], "path">
 
 /** The metadata and loaders for one registry entry, retained across reloads. */
 export interface Snapshot {
@@ -237,7 +241,14 @@ function snapshot(entry: Entry): Snapshot {
 export type Data = {
   entries: Map<ID, Entry>
   resolvers: Resolver[]
+  sources: Discovery["sources"][number][]
+  rejected: Discovery["rejected"][number][]
 }
+
+/** The plugin loader uses this to track skill contributors, including failed activations. */
+export const OnTransform = Context.Reference<(() => void) | undefined>("@opencode/Skill/OnTransform", {
+  defaultValue: () => undefined,
+})
 
 export type Editor = {
   list: () => readonly Types.DeepMutable<Info>[]
@@ -247,10 +258,12 @@ export type Editor = {
     skill: Omit<Info, "content"> & { readonly content: Content },
     files?: Readonly<Record<string, File>>,
     origin?: Origin,
+    discovered?: DiscoveredPath,
   ) => void
   update: (id: string, update: (skill: Types.DeepMutable<Info>) => void) => void
   remove: (id: string) => void
   resolve: (resolver: Resolver) => void
+  reportDiscovery: (scan: Pick<Discovery, "sources" | "rejected">) => void
 }
 
 export interface Interface extends State.Transformable<Editor> {
@@ -266,6 +279,7 @@ export interface Interface extends State.Transformable<Editor> {
    */
   readonly read: (id: ID, file: FilePath) => Effect.Effect<Uint8Array, NotFoundError | FileNotFoundError | LoadError>
   readonly list: () => Effect.Effect<Info[]>
+  readonly discovery: () => Effect.Effect<Pick<Discovery, "sources" | "rejected">>
   /** The skill with this ID, or the one a resolver finds for it. */
   readonly resolve: (id: string) => Effect.Effect<Snapshot | undefined, LoadError>
 }
@@ -279,12 +293,16 @@ const layer = Layer.effect(
 
     const state = State.create<Data, Editor>({
       name: "skill",
-      initial: () => ({ entries: new Map(), resolvers: [] }),
+      initial: () => ({ entries: new Map(), resolvers: [], sources: [], rejected: [] }),
       editor: (editor) => ({
         list: () => Array.from(editor.entries.values(), (entry) => entry.info),
         get: (id) => editor.entries.get(ID.make(id))?.info,
-        add: (skill, files, origin) => {
+        add: (skill, files, origin, discovered) => {
           const content = skill.content
+          const previous = editor.entries.get(skill.id)
+          if (discovered && previous?.discovered && previous.info.path !== skill.path) {
+            editor.rejected.push({ ...previous.discovered, reason: "duplicate-id" })
+          }
           editor.entries.set(skill.id, {
             info: { ...skill, content: typeof content === "string" ? content : "" },
             ...(typeof content === "string" ? {} : { load: content }),
@@ -298,6 +316,7 @@ const layer = Layer.effect(
                 .toSorted(([a], [b]) => a.localeCompare(b)),
             ),
             origin,
+            discovered,
           })
         },
         update: (id, update) => {
@@ -313,6 +332,10 @@ const layer = Layer.effect(
         resolve: (resolver) => {
           editor.resolvers.push(resolver)
         },
+        reportDiscovery: (scan) => {
+          for (const source of scan.sources) editor.sources.push(source)
+          for (const rejection of scan.rejected) editor.rejected.push(rejection)
+        },
       }),
       notify: State.changes(
         (data) =>
@@ -325,7 +348,11 @@ const layer = Layer.effect(
     })
 
     return Service.of({
-      transform: state.transform,
+      transform: Effect.fnUntraced(function* (transform) {
+        const onTransform = yield* OnTransform
+        onTransform?.()
+        return yield* state.transform(transform)
+      }),
       reload: state.reload,
       get: Effect.fn("Skill.get")(function* (id) {
         return state.get().entries.get(id)?.info
@@ -349,6 +376,10 @@ const layer = Layer.effect(
       }),
       list: Effect.fn("Skill.list")(function* () {
         return Array.from(state.get().entries.values(), (entry) => entry.info)
+      }),
+      discovery: Effect.fnUntraced(function* () {
+        const data = state.get()
+        return { sources: data.sources, rejected: data.rejected }
       }),
       resolve: Effect.fn("Skill.resolve")(function* (id) {
         const known = state.get().entries.get(ID.make(id))
