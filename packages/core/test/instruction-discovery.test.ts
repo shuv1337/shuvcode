@@ -25,6 +25,7 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { drain } from "./lib/clock"
 import { readInitial, readUpdate, state } from "./lib/instructions"
 import { testEffect } from "./lib/effect"
+import { eventually } from "./lib/eventually"
 import { host } from "./plugin/host"
 
 const it = testEffect(Layer.empty)
@@ -478,57 +479,65 @@ describe("ConfigInstructionPlugin.Plugin", () => {
     ),
   )
 
-  it.effect("rescans local instructions while a configured URL refetch is still pending", () =>
+  it.live("rescans local instructions while a configured URL refetch is still pending", () =>
     Effect.gen(function* () {
-      const directory = AbsolutePath.make(path.resolve("instruction-refetch"))
+      const directory = AbsolutePath.make((yield* tmpdirScoped()).path)
       const target = path.join(directory, "AGENTS.md")
       const remote = "https://example.test/instructions.md"
       const started = yield* Deferred.make<void>()
       const respondToRefetch = yield* Deferred.make<void>()
-      let local = "first"
+      const fetchSettled = yield* Deferred.make<void>()
       let fetched = false
       const http = HttpClient.make((request) =>
         Effect.gen(function* () {
           if (fetched) {
-            yield* Deferred.succeed(started, undefined)
-            yield* Deferred.await(respondToRefetch)
-            return HttpClientResponse.fromWeb(request, new Response("updated remote"))
+            return yield* Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(respondToRefetch)),
+              Effect.as(HttpClientResponse.fromWeb(request, new Response("updated remote"))),
+              Effect.ensuring(Deferred.succeed(fetchSettled, undefined)),
+            )
           }
           fetched = true
           return HttpClientResponse.fromWeb(request, new Response("original remote"))
         }),
       )
-      const environmentLayer = memoryLocalEnvironment((file) =>
-        file === target
-          ? Effect.sync(() => ({
-              info: { type: "file" as const, size: local.length, mtimeMs: 0 },
-              bytes: bytes(local),
-            }))
-          : Effect.fail(new Environment.NotFound({ path: file })),
-      )
+      yield* Effect.promise(() => fs.writeFile(target, "first"))
       yield* Effect.gen(function* () {
         const events = yield* PubSub.unbounded<ReturnType<typeof configUpdated>>()
         const discovery = yield* start(host({ event: { subscribe: () => Stream.fromPubSub(events) } }))
         const watcher = yield* Watcher.Test
+        const waitForFile = (path: string, content: string) =>
+          eventually(
+            discovery.list(),
+            (files) => Array.isArray(files) && files.some((entry) => entry.path === path && entry.content === content),
+          )
         expect(yield* discovery.list()).toEqual([file(target, "first"), file(remote, "original remote")])
 
         yield* PubSub.publish(events, configUpdated())
-        yield* Deferred.await(started)
-        local = "second"
+        yield* Deferred.await(started).pipe(Effect.timeout("2 seconds"))
+        yield* Effect.promise(() => fs.writeFile(target, "second"))
         yield* watcher.emit({ type: "update", path: target })
-        // Advance the filesystem debounce without reaching the five-second HTTP timeout.
-        yield* drain
-        expect(yield* discovery.list()).toEqual([file(target, "second"), file(remote, "original remote")])
+        // A timed-out refetch would also unblock a rescan that incorrectly shares its lock.
+        const rescanned = yield* Effect.raceFirst(
+          waitForFile(target, "second"),
+          Deferred.await(fetchSettled).pipe(
+            Effect.andThen(Effect.fail(new Error("Remote refetch settled before the local instruction rescan"))),
+          ),
+        )
+        expect(yield* Deferred.isDone(fetchSettled)).toBe(false)
+        expect(rescanned).toEqual([file(target, "second"), file(remote, "original remote")])
 
-        yield* triggerAndWait(Deferred.succeed(respondToRefetch, undefined).pipe(Effect.asVoid))
-        expect(yield* discovery.list()).toEqual([file(target, "second"), file(remote, "updated remote")])
+        yield* Deferred.succeed(respondToRefetch, undefined)
+        expect(yield* waitForFile(remote, "updated remote")).toEqual([
+          file(target, "second"),
+          file(remote, "updated remote"),
+        ])
       }).pipe(
         Effect.provide(
           instructionLayer({
             global: false,
             instructions: [remote],
             http,
-            environmentLayer,
             locationServiceLayer: Layer.succeed(Location.Service, Location.Service.of(location({ directory }))),
           }),
         ),
