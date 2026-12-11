@@ -16,7 +16,7 @@ export const ConfigGroup = HttpApiGroup.make("server.config")
           identifier: "config.get",
           summary: "Get configuration",
           description:
-            'Return configuration documents and discovery sources for the requested location, from lowest to highest priority. Credentials such as headers, environment values, command arguments, API keys, client secrets and URL credentials read as "[redacted]".',
+            'Return configuration documents and discovery sources for the requested location, from lowest to highest priority. Credentials such as headers, environment values, command arguments, API keys, client secrets and URL credentials read as "[redacted]". Slash command templates are always returned as "[redacted]".',
         }),
       ),
   )

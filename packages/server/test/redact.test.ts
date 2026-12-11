@@ -426,29 +426,32 @@ describe("redactConfigEntries", () => {
   const document = (info: unknown) =>
     Schema.decodeUnknownSync(Config.Document)({ type: "document", path: "/tmp/opencode.json", info })
 
-  test("classifies every top-level Config.Info field for redaction", () => {
-    // Fields with credential-bearing values handled by redactConfigInfo.
-    const redacted = [
-      "agents",
-      "enterprise",
-      "experimental",
-      "formatter",
-      "identities",
-      "instructions",
-      "lsp",
-      "mcp",
-      "permissions",
-      "plugins",
-      "policies",
-      "providers",
-      "references",
-      "skills",
-    ]
-    // Fields without credential settings. Free text (e.g. command templates and warming prompts) is passed through.
+  test("classifies every top-level Config.Info field and redacts each credential fixture", () => {
+    const secret = "config-redaction-sentinel"
+    const url = `https://example.com/resource?token=${secret}`
+    const headers = { Authorization: secret }
+    // This guard covers top-level fields only; each fixture exercises one credential path.
+    const redacted = {
+      $schema: url,
+      agents: { custom: { request: { headers } } },
+      commands: { custom: { template: `curl -H "Authorization: Bearer ${secret}" https://example.com` } },
+      enterprise: { url },
+      experimental: { machine_relays: [url] },
+      formatter: { custom: { command: ["fmt", secret] } },
+      identities: { custom: { type: "command", name: "Token", command: ["get-token", secret] } },
+      instructions: [url],
+      lsp: { custom: { command: ["lsp", secret] } },
+      mcp: { servers: { custom: { type: "remote", url } } },
+      permissions: [{ action: "shell", resource: `curl ${url}`, effect: "allow" }],
+      plugins: [url],
+      policies: [{ action: "plugin.use", resource: url, effect: "allow" }],
+      providers: { custom: { headers } },
+      references: { custom: { repository: url } },
+      skills: [url],
+    } satisfies typeof Config.Info.Encoded
+    // Fields without credential settings. Free text such as warming prompts is passed through.
     const safe = [
-      "$schema",
       "automations",
-      "commands",
       "compaction",
       "default_agent",
       "media",
@@ -465,9 +468,18 @@ describe("redactConfigEntries", () => {
       "websearch",
       "worktree",
     ]
-    expect([...redacted, ...safe].sort(), "Classify each Config.Info field as redacted or safe").toEqual(
+    expect([...Object.keys(redacted), ...safe].sort(), "Classify each Config.Info field as redacted or safe").toEqual(
       Object.keys(Config.Info.fields).sort(),
     )
+
+    const encode = Schema.encodeSync(Schema.Array(Config.Entry))
+    for (const [field, value] of Object.entries(redacted)) {
+      const entries = [document({ [field]: value })]
+      expect(JSON.stringify(encode(entries)), `${field} fixture must contain the sentinel`).toContain(secret)
+      expect(JSON.stringify(encode(redactConfigEntries(entries))), `${field} must redact the sentinel`).not.toContain(
+        secret,
+      )
+    }
   })
 
   test("redacts every secret-bearing config field and keeps what clients read", () => {
