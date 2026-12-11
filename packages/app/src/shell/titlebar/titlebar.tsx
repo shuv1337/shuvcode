@@ -67,6 +67,8 @@ import {
   VerticalTabGroupsControls,
 } from "./tab-groups-ui"
 
+import { createSidebarMultiSelectEnabled, SidebarSelectionBar, SidebarSelectionProvider } from "./sidebar-selection"
+
 export const newTabCommand = { id: "tab.new", keybind: "mod+t,mod+n" }
 
 /** Search projects: a draft searches in place; everywhere else it opens a new draft with the project picker open. */
@@ -95,6 +97,7 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
+  const sidebarMultiSelect = createSidebarMultiSelectEnabled()
 
   const openSettings = useSettingsDialog()
   const dialog = useDialog()
@@ -1075,7 +1078,10 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                         <VerticalTabGroupsControls />
                                       </Show>
                                     </Show>
-                                    <div class="flex min-h-0 flex-1 flex-col gap-1">
+                                    <SidebarSelectionProvider
+                                      enabled={sidebarMultiSelect()}
+                                      mode={`${settings.appearance.tabLayout()}:${settings.general.sidebarOrganize()}:${settings.general.newNavigation()}:${settings.appearance.navigation()}`}
+                                    >
                                       <Switch fallback={defaultVerticalTabStrip()}>
                                         <Match when={navigationSessions() && navigationWindow()}>
                                           {(navigation) => (
@@ -1123,7 +1129,8 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                                           <RecentSessions />
                                         </Match>
                                       </Switch>
-                                    </div>
+                                      <SidebarSelectionBar />
+                                    </SidebarSelectionProvider>
                                     <Show when={titlebarItems.ids().length > 0}>
                                       <div data-slot="vertical-tabs-footer" class="mt-2 flex w-full shrink-0 flex-col">
                                         <TitlebarItems items={titlebarItems} vertical />

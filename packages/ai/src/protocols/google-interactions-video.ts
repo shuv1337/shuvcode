@@ -213,20 +213,11 @@ const decodeStart = Effect.fn("GoogleInteractionsVideo.decodeStart")(function* (
   return { token: output.value.id, status: yield* jobStatus(output) }
 })
 
-const decodeStatus = Effect.fn("GoogleInteractionsVideo.decodeStatus")(function* (
-  response: HttpClientResponse.HttpClientResponse,
-) {
-  return yield* jobStatus(yield* decodeInteraction(response))
-})
-
 const decodeResult = Effect.fn("GoogleInteractionsVideo.decodeResult")(function* (
-  response: HttpClientResponse.HttpClientResponse,
+  output: Output,
   context: MediaProtocol.PollContext<Token>,
 ) {
-  const output = yield* decodeInteraction(response)
   const decoded = output.value
-  const status = yield* jobStatus(output)
-  if (status.status !== "completed") return yield* output.unfinished(status, context.token)
   const { codes, messages } = reported(output)
   const contents = (decoded.steps ?? []).flatMap((step) => (step.type === "model_output" ? (step.content ?? []) : []))
   const videos = yield* Effect.forEach(
@@ -235,8 +226,13 @@ const decodeResult = Effect.fn("GoogleInteractionsVideo.decodeResult")(function*
       const mediaType = content.mime_type ?? undefined
       if (content.data)
         return MediaInput.decodedAsset(output.invalid, `${route.name} video ${index}`, content.data, mediaType)
-      // `GET /interactions/{id}` documents inline data even for `delivery: "uri"`; a Files API URI needs the API key
-      // to download, so it stays a Google reference that can be passed back as input.
+      // `GET /interactions/{id}` documents inline data even for `delivery: "uri"`. A URI that does come back is the
+      // Files API's `files/{id}:download?alt=media`, which downloads only with the route's own credentials; a video
+      // URL asset still goes back to Google as a `uri` input. Anything else stays a Google reference.
+      if (content.uri && /^https?:\/\//i.test(content.uri)) {
+        const uri = content.uri
+        return context.credentials(uri).pipe(Effect.map((credentials) => Media.url(uri, { mediaType, ...credentials })))
+      }
       if (content.uri) return Effect.succeed(Media.ref(route.provider, content.uri, mediaType))
       return Effect.fail(output.invalid(`${route.name} returned a video without data or a URI`))
     },
@@ -293,8 +289,7 @@ const interactionPath = (token: Token) => `${PATH}/${encodeURIComponent(token)}`
 export const protocol = MediaProtocol.queued<Request, VideoResponse, Token>(route, {
   token: Token,
   start: { body: { from: fromRequest }, decode: decodeStart },
-  status: { path: interactionPath, decode: decodeStatus },
-  result: { path: interactionPath, decode: decodeResult },
+  job: route.job({ path: interactionPath, decode: decodeInteraction, status: jobStatus, result: decodeResult }),
   cancel: { method: "POST", path: (token) => `${interactionPath(token)}/cancel` },
 })
 

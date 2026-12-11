@@ -195,7 +195,7 @@ const read = Effect.fnUntraced(function* (file?: string) {
   return yield* decode(text.value).pipe(Effect.option, Effect.map(Option.getOrUndefined))
 })
 
-// 50ms cadence bounded at ~5s for each stop escalation stage.
+// 50ms cadence bounded by the service's shutdown deadline, for stop escalation.
 const poll = (timing: EnsureTiming) =>
   Schedule.max([Schedule.spaced(timing.stopPollInterval), Schedule.recurs(timing.stopPollAttempts)])
 
