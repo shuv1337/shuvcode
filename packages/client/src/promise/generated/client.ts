@@ -219,6 +219,8 @@ import type {
   CommandListOutput,
   SkillListInput,
   SkillListOutput,
+  ExperimentalSkillDiscoveryInput,
+  ExperimentalSkillDiscoveryOutput,
   ExperimentalSkillFileInput,
   ExperimentalSkillFileOutput,
   RpcCallInput,
@@ -1540,6 +1542,18 @@ export function make(options: ClientOptions) {
           ),
       },
       skill: {
+        discovery: (input?: ExperimentalSkillDiscoveryInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalSkillDiscoveryOutput>(
+            {
+              method: "GET",
+              path: `/api/experimental/skill/discovery`,
+              query: { location: input?.["location"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
         file: (input: ExperimentalSkillFileInput, requestOptions?: RequestOptions) =>
           request<ExperimentalSkillFileOutput>(
             {

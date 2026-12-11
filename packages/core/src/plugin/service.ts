@@ -3,12 +3,14 @@ export * as Plugin from "./service.js"
 // The service tag lives apart from the layer so Session entry points can wait on activation without
 // importing the plugin host, which itself depends on Session.
 import { Plugin } from "@opencode/schema/plugin"
+import type { Skill } from "@opencode/schema/skill"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { Context, type Effect, type Exit } from "effect"
 
 export interface Interface {
   readonly activate: (plugins: readonly Generation[], failures?: readonly Failure[]) => Effect.Effect<void>
   readonly list: () => Effect.Effect<Plugin.Info[]>
+  readonly skillContributors: () => Effect.Effect<Skill.Discovery["plugins"]>
   /** An active plugin's prebuilt `./gui-experimental` bundle, or undefined when it exports none. */
   readonly gui: (id: Plugin.ID) => Effect.Effect<Plugin.GuiBundle | undefined>
   readonly close: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>
