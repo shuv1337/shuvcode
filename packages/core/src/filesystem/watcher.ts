@@ -6,13 +6,15 @@ import type ParcelWatcher from "@parcel/watcher"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { isRecord } from "@opencode/util/record"
-import { Cause, Context, Effect, FiberSet, Layer, PubSub, RcMap, Stream } from "effect"
+import { Context, Effect, FiberHandle, FiberSet, Latch, Layer, PubSub, RcMap, Result, Stream } from "effect"
 import { lazy } from "../util/lazy.js"
 import { watch } from "node:fs"
+import { realpath, stat } from "node:fs/promises"
 import path from "path"
 import loadBinding from "./watcher-binding.js"
 
 const SUBSCRIBE_TIMEOUT_MS = 10_000
+const ROOT_CHECK_INTERVAL_MS = 1_000
 
 const watcher = lazy((): typeof ParcelWatcher | undefined => {
   try {
@@ -30,6 +32,10 @@ function getBackend() {
 
 export const hasNativeBinding = () => !!watcher()
 export type Update = ParcelWatcher.Event
+
+const rootChanges = new WeakSet<Update>()
+/** Synthetic root changes use the same event shape as native updates. */
+export const isRootChange = (update: Update) => rootChanges.has(update)
 
 export type WatchInput =
   | { readonly path: string; readonly type: "file" }
@@ -51,9 +57,11 @@ type Target = {
 )
 
 export interface NativeInterface {
+  /** Directory identity; omitted by in-memory backends without filesystem roots. */
+  readonly statRoot?: (root: string) => Effect.Effect<string | undefined, unknown>
   readonly subscribe: (
     input: Target & { readonly publish: (update: Update) => void },
-  ) => Effect.Effect<Subscription | undefined>
+  ) => Effect.Effect<Subscription | undefined, unknown>
 }
 
 /** Uses fs.watch for immediate entries and Parcel for recursive directories. */
@@ -87,42 +95,173 @@ export const layer = (options?: Options) =>
         return Service.of({ subscribe: () => Effect.succeed(Stream.empty) })
       }
       const native = yield* Native
+      const active = yield* Latch.make()
+      const roots = new Map<
+        string,
+        { entries: Set<(identity: string | undefined) => Effect.Effect<void>>; failed: boolean }
+      >()
+      const statRoot = native.statRoot ?? (() => Effect.succeed("in-memory"))
 
       // Keys compare structurally (effect Equal), so equivalent watches share one entry.
       const watchers = yield* RcMap.make({
         lookup: (key: Target) =>
           Effect.gen(function* () {
             const pubsub = yield* Effect.acquireRelease(PubSub.unbounded<Update>(), (pubsub) => PubSub.shutdown(pubsub))
-            const subscription = yield* Effect.acquireRelease(
-              native.subscribe({
-                ...key,
-                publish: (update) => PubSub.publishUnsafe(pubsub, update),
-              }),
-              (subscription) =>
-                subscription
-                  ? Effect.promise(() => subscription.unsubscribe()).pipe(
-                      Effect.ignoreCause,
-                      Effect.andThen(Effect.logInfo("watcher stopped", { path: key.target, type: key.type })),
-                    )
-                  : Effect.void,
-              // Native subscription may stay pending up to SUBSCRIBE_TIMEOUT_MS;
-              // scope shutdown must not wait behind an uninterruptible acquisition.
-              { interruptible: true },
-            )
-            if (!subscription) {
-              // Unsupported backend: end subscriber streams instead of hanging them.
+            const root = key.type === "file" ? path.dirname(key.target) : key.target
+            const initial = yield* Effect.result(statRoot(root))
+            if (Result.isFailure(initial) || initial.success === undefined) {
+              if (Result.isFailure(initial))
+                yield* Effect.logError("failed to stat watch root", { root, error: initial.failure })
               yield* PubSub.shutdown(pubsub)
               return pubsub
             }
-            yield* Effect.logInfo("watcher started", {
-              path: key.target,
-              type: key.type,
-              backend: subscription.backend,
-              ignores: key.ignore.length,
+            const state: { subscription?: Subscription; generation: number; ready: boolean; failed: boolean } = {
+              generation: 0,
+              ready: false,
+              failed: false,
+            }
+            const close = (subscription: Subscription | undefined) =>
+              subscription
+                ? Effect.tryPromise(() => subscription.unsubscribe()).pipe(
+                    Effect.catch((error) => Effect.logDebug("failed to stop watcher", { root, error })),
+                    Effect.andThen(Effect.logInfo("watcher stopped", { path: key.target, type: key.type })),
+                  )
+                : Effect.void
+            const detach = Effect.suspend(() => {
+              state.generation++
+              state.ready = false
+              const previous = state.subscription
+              state.subscription = undefined
+              return close(previous)
+            }).pipe(Effect.uninterruptible)
+            yield* Effect.addFinalizer(() => detach)
+            const rebinding = yield* FiberHandle.make<void, never>()
+            const attach = Effect.uninterruptibleMask((restore) => {
+              const generation = state.generation
+              return restore(
+                native.subscribe({
+                  ...key,
+                  publish: (update) => {
+                    if (state.generation === generation && state.ready) PubSub.publishUnsafe(pubsub, update)
+                  },
+                }),
+              ).pipe(
+                Effect.flatMap((subscription) => {
+                  if (state.generation !== generation) return close(subscription).pipe(Effect.as(undefined))
+                  state.subscription = subscription
+                  return subscription
+                    ? Effect.logInfo("watcher started", {
+                        path: key.target,
+                        type: key.type,
+                        backend: subscription.backend,
+                        ignores: key.ignore.length,
+                      }).pipe(Effect.as(subscription))
+                    : Effect.undefined
+                }),
+              )
             })
+            const publish = (type: "update" | "delete") =>
+              Effect.sync(() => {
+                const paths = key.type === "entries" ? key.names.map((name) => path.join(root, name)) : [key.target]
+                for (const path of paths) {
+                  const update = { type, path }
+                  rootChanges.add(update)
+                  PubSub.publishUnsafe(pubsub, update)
+                }
+              })
+            const attached = yield* Effect.result(attach)
+            if (Result.isFailure(attached) || !attached.success) {
+              if (Result.isFailure(attached) && !missing(attached.failure)) {
+                yield* Effect.logError("failed to watch directory", { root, error: attached.failure })
+              }
+              yield* PubSub.shutdown(pubsub)
+              return pubsub
+            }
+            state.ready = true
+            let current: string | undefined = initial.success
+            let absent = false
+            const refresh = (identity: string | undefined) =>
+              Effect.suspend(() => {
+                if ((state.subscription && identity === current) || (absent && identity === undefined))
+                  return Effect.void
+                return FiberHandle.run(
+                  rebinding,
+                  Effect.gen(function* () {
+                    yield* detach
+                    current = undefined
+                    if (identity === undefined) {
+                      if (!absent) yield* publish("delete")
+                      absent = true
+                      state.failed = false
+                      return
+                    }
+                    const subscription = yield* attach
+                    if (!subscription) return
+                    // Do not announce a handle if the path changed again during acquisition.
+                    if ((yield* statRoot(root)) !== identity) {
+                      yield* detach
+                      return
+                    }
+                    current = identity
+                    absent = false
+                    state.failed = false
+                    state.ready = true
+                    yield* publish("update")
+                  }).pipe(
+                    Effect.catch((error) =>
+                      Effect.gen(function* () {
+                        yield* detach
+                        if (state.failed || missing(error)) return
+                        state.failed = true
+                        yield* Effect.logWarning("failed to rebind watcher", { root, error })
+                      }),
+                    ),
+                  ),
+                  { onlyIfMissing: true, startImmediately: true },
+                ).pipe(Effect.asVoid)
+              })
+            const group = roots.get(root) ?? { entries: new Set<typeof refresh>(), failed: false }
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                group.entries.add(refresh)
+                roots.set(root, group)
+                active.openUnsafe()
+              }),
+              () =>
+                Effect.sync(() => {
+                  group.entries.delete(refresh)
+                  if (group.entries.size === 0) roots.delete(root)
+                  if (roots.size === 0) active.closeUnsafe()
+                }),
+            )
             return pubsub
           }),
       })
+      if (native.statRoot) {
+        yield* Effect.gen(function* () {
+          while (true) {
+            yield* active.await
+            yield* Effect.sleep(ROOT_CHECK_INTERVAL_MS)
+            yield* Effect.forEach(
+              Array.from(roots),
+              ([root, group]) =>
+                Effect.gen(function* () {
+                  if (group.entries.size === 0) return
+                  const identity = yield* Effect.result(statRoot(root))
+                  if (Result.isFailure(identity)) {
+                    if (!group.failed)
+                      yield* Effect.logWarning("failed to stat watch root", { root, error: identity.failure })
+                    group.failed = true
+                    return
+                  }
+                  group.failed = false
+                  yield* Effect.forEach(group.entries, (refresh) => refresh(identity.success), { discard: true })
+                }),
+              { concurrency: 4, discard: true },
+            )
+          }
+        }).pipe(Effect.forkScoped({ startImmediately: true }))
+      }
 
       const subscribe = Effect.fnUntraced(function* (input: WatchInput, onReady: Effect.Effect<void> = Effect.void) {
         const target = path.resolve(input.path)
@@ -204,7 +343,12 @@ export const nativeLayer = Layer.effect(
   Effect.gen(function* () {
     // Native callbacks log through the layer's context, and their fibers end with it.
     const runFork = yield* FiberSet.makeRuntime()
+    const subscribeDirectory = parcelSubscriptions(runFork)
     return Native.of({
+      statRoot: (root) =>
+        Effect.tryPromise({ try: () => directoryIdentity(root), catch: (error) => error }).pipe(
+          Effect.catchIf(missing, () => Effect.undefined),
+        ),
       subscribe: (input) => {
         if (input.type === "file" || input.type === "entries") {
           const directory = input.type === "file" ? path.dirname(input.target) : input.target
@@ -225,15 +369,20 @@ export const nativeLayer = Layer.effect(
               )
               return { unsubscribe: () => Promise.resolve(subscription.close()), backend: "node" }
             }),
-            // A missing directory (ENOENT) ends subscriber streams instead of crashing the watch.
-            Effect.catch((error) =>
-              isRecord(error) && error.code === "ENOENT"
-                ? Effect.undefined
-                : Effect.logError("failed to watch directory", { path: directory, error }).pipe(Effect.as(undefined)),
-            ),
+            Effect.catchIf(missing, () => Effect.undefined),
           )
         }
-        return subscribeDirectory(watcher(), getBackend(), input.target, input.ignore, input.publish, runFork)
+        return Effect.tryPromise({ try: () => realpath(input.target), catch: (error) => error }).pipe(
+          Effect.flatMap((directory) =>
+            subscribeDirectory(directory, input.ignore, (update) => {
+              input.publish(
+                directory === input.target
+                  ? update
+                  : { ...update, path: path.join(input.target, path.relative(directory, update.path)) },
+              )
+            }),
+          ),
+        )
       },
     })
   }),
@@ -247,41 +396,89 @@ export function configured(options?: Options) {
 
 export const node = configured()
 
-function subscribeDirectory(
-  native: typeof ParcelWatcher | undefined,
-  backend: ParcelWatcher.BackendType | undefined,
-  directory: string,
-  ignore: readonly string[],
-  publish: (update: Update) => void,
-  runFork: (effect: Effect.Effect<void>) => unknown,
-): Effect.Effect<Subscription | undefined> {
-  if (!native || !backend) {
-    return Effect.logError("watcher backend not supported", { directory, platform: process.platform }).pipe(
-      Effect.as(undefined),
-    )
+function missing(error: unknown) {
+  return isRecord(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")
+}
+
+async function directoryIdentity(root: string) {
+  const info = await stat(root, { bigint: true })
+  if (!info.isDirectory()) return
+  // Linux reports stable creation time when available and can reuse inodes immediately.
+  return `${info.dev}:${info.ino}${process.platform === "linux" ? `:${info.birthtimeNs}` : ""}`
+}
+
+function parcelSubscriptions(runFork: (effect: Effect.Effect<void>) => unknown) {
+  type Group = {
+    pending: Promise<unknown>
+    identity?: string
+    leases: number
+    handles: Set<() => Promise<void>>
   }
-  const callback: ParcelWatcher.SubscribeCallback = (error, updates) => {
-    if (error) runFork(Effect.logError("watcher callback failed", { error }))
-    for (const update of updates) publish(update)
-  }
-  // Copy `ignore`: it aliases the RcMap key, whose structural hash is cached,
-  // so the array handed to native code must never be the mutable original.
-  const pending = native.subscribe(directory, callback, { ignore: [...ignore], backend })
-  return Effect.promise(() => pending).pipe(
-    Effect.map((subscription) => ({ unsubscribe: () => subscription.unsubscribe(), backend })),
-    // Interruption (including the timeout below) abandons the pending native
-    // subscription, so close it once it eventually resolves.
-    Effect.onInterrupt(() =>
-      Effect.sync(() => {
-        pending.then((subscription) => subscription.unsubscribe()).catch(() => {})
-      }),
-    ),
-    Effect.timeout(SUBSCRIBE_TIMEOUT_MS),
-    Effect.catchCause((cause) =>
-      Effect.logError("failed to subscribe", {
-        directory,
-        cause: Cause.pretty(cause),
-      }).pipe(Effect.as(undefined)),
-    ),
-  )
+  const groups = new Map<string, Group>()
+
+  return (directory: string, ignore: readonly string[], publish: (update: Update) => void) =>
+    Effect.suspend(() => {
+      const native = watcher()
+      const backend = getBackend()
+      if (!native || !backend) {
+        return Effect.logError("watcher backend not supported", { directory, platform: process.platform }).pipe(
+          Effect.as(undefined),
+        )
+      }
+      const group = groups.get(directory) ?? {
+        pending: Promise.resolve(),
+        leases: 0,
+        handles: new Set<() => Promise<void>>(),
+      }
+      groups.set(directory, group)
+      group.leases++
+      const release = () => {
+        if (--group.leases === 0) groups.delete(directory)
+      }
+      const pending = group.pending
+        .catch(() => {})
+        .then(async () => {
+          const identity = await directoryIdentity(directory)
+          if (!identity) {
+            release()
+            return
+          }
+          // Multiple logical spellings (such as symlinks) or equivalent ignore options
+          // can share Parcel's cache. Retire every callback before reusing its path.
+          if (identity !== group.identity) {
+            await Promise.allSettled(Array.from(group.handles, (close) => close()))
+            group.identity = identity
+          }
+          let closing: Promise<void> | undefined
+          const handle = await native.subscribe(
+            directory,
+            (error, updates) => {
+              if (error) runFork(Effect.logError("watcher callback failed", { error }))
+              if (!closing) for (const update of updates) publish(update)
+            },
+            { ignore: [...ignore], backend },
+          )
+          const close = () =>
+            (closing ??= handle.unsubscribe().finally(() => {
+              group.handles.delete(close)
+              release()
+            }))
+          group.handles.add(close)
+          return { unsubscribe: close, backend }
+        })
+        .catch((error: unknown) => {
+          release()
+          throw error
+        })
+      group.pending = pending
+      return Effect.tryPromise({ try: () => pending, catch: (error) => error }).pipe(
+        // Interruption (including timeout) abandons the promise, not the native acquisition.
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            pending.then((subscription) => subscription?.unsubscribe()).catch(() => {})
+          }),
+        ),
+        Effect.timeout(SUBSCRIBE_TIMEOUT_MS),
+      )
+    })
 }

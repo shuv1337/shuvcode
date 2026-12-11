@@ -1,0 +1,312 @@
+import { expect } from "bun:test"
+import fs from "node:fs/promises"
+import path from "node:path"
+import { Duration, Effect, Fiber, Layer, Stream } from "effect"
+import { Agent } from "@opencode/core/agent"
+import { Command } from "@opencode/core/command"
+import { Config } from "@opencode/core/config"
+import { Credential } from "@opencode/core/credential"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
+import { Watcher } from "@opencode/core/filesystem/watcher"
+import { Instance } from "@opencode/core/instance"
+import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
+import { Location } from "@opencode/core/location"
+import { LocationServiceMap } from "@opencode/core/location-services"
+import { Permission } from "@opencode/core/permission"
+import { Plugin } from "@opencode/core/plugin"
+import { AbsolutePath } from "@opencode/core/schema"
+import { Skill } from "@opencode/core/skill"
+import { WellKnown } from "@opencode/core/wellknown"
+import { Global } from "@opencode/util/global"
+import { FSUtil } from "@opencode/util/fs-util"
+import type { LayerNode } from "@opencode/util/effect/layer-node"
+import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
+import { makeLocationServiceMap } from "../fixture/location-service-map"
+import { offlineModels } from "../fixture/models"
+import { tmpdirScoped } from "../fixture/tmpdir"
+import { waitUntil } from "../lib/eventually"
+import { testEffect } from "../lib/effect"
+
+const it = testEffect(AppNodeBuilder.build(Watcher.node))
+
+const plugin = (id: string, revision: number) => `export default {
+  id: "${id}",
+  async setup(ctx) {
+    await ctx.command.transform((editor) => editor.add({ name: "${id}-${revision}", execute: async () => {} }))
+  },
+}`
+
+const writeTree = async (root: string, config: string, id: string, revision: number) => {
+  const name = `${id}-${revision}`
+  const effect = revision === 2 ? "deny" : "allow"
+  await Bun.write(path.join(config, "opencode.json"), JSON.stringify({ instructions: ["notes/*.md"] }))
+  await Bun.write(
+    path.join(config, "agents", `${id}.md`),
+    `---\ndescription: ${name}\nmode: subagent\npermissions: [{ action: edit, resource: "*", effect: ${effect} }]\n---\n${name}\n`,
+  )
+  await Bun.write(path.join(config, "skills", id, "SKILL.md"), `---\nname: ${id}\ndescription: ${name}\n---\n${name}\n`)
+  await Bun.write(path.join(config, "plugins", id, "index.ts"), plugin(id, revision))
+  await Bun.write(path.join(root, "AGENTS.md"), name)
+  await Bun.write(path.join(root, "notes", "current.md"), name)
+}
+
+const locations = Effect.fnUntraced(function* (home: string, config: string, observeRead?: (file: string) => void) {
+  const watcher = yield* Watcher.Service
+  const map = yield* makeLocationServiceMap((ref) => Instance.layer(ref, { replacements }), {
+    idleTimeToLive: Duration.infinity,
+  })
+  const replacements: LayerNode.Replacements = [
+    offlineModels,
+    Credential.node.replace(emptyCredentialNode),
+    WellKnown.node.replace(emptyWellknownNode),
+    Watcher.node.replace(Layer.succeed(Watcher.Service, watcher)),
+    Global.node.replace(
+      Global.layerWith({
+        home,
+        config,
+        data: path.join(home, "data"),
+        cache: path.join(home, "cache"),
+        state: path.join(home, "state"),
+      }),
+    ),
+    Config.node.replace(Config.configured({ system: false })),
+    LocationServiceMap.node.replace(Layer.succeed(LocationServiceMap.Service, map)),
+    Instance.node.replace(
+      Layer.succeed(Instance.Service, { provide: (session) => Effect.provide(map.get(session.location)) }),
+    ),
+    ...(observeRead
+      ? [
+          FSUtil.node.replace(
+            Layer.effect(
+              FSUtil.Service,
+              Effect.gen(function* () {
+                const fs = yield* FSUtil.Service
+                return {
+                  ...fs,
+                  readFileStringSafe: (file) =>
+                    Effect.sync(() => observeRead(file)).pipe(Effect.andThen(fs.readFileStringSafe(file))),
+                }
+              }),
+            ).pipe(Layer.provide(AppNodeBuilder.build(FSUtil.node))),
+          ),
+        ]
+      : []),
+  ]
+  return map
+})
+
+const instance = Effect.fnUntraced(function* (map: LocationServiceMap.Interface, directory: string) {
+  const context = yield* map.contextEffect(Location.Ref.make({ directory: AbsolutePath.make(directory) }))
+  yield* Effect.provideContext(
+    Plugin.Service.use((plugins) => plugins.awaitActivation),
+    context,
+  )
+  return context
+})
+
+const checkTree = (id: string, revision: number, root: string, notes = true) =>
+  Effect.gen(function* () {
+    const agents = yield* Agent.Service
+    const skills = yield* Skill.Service
+    const instructions = yield* InstructionDiscovery.Service
+    const commands = yield* Command.Service
+    const name = `${id}-${revision}`
+    const agent = yield* agents.get(Agent.ID.make(id))
+    const files = yield* instructions.list()
+    return (
+      agent?.description === name &&
+      Permission.evaluate("edit", "file.txt", agent.permissions).effect === (revision === 2 ? "deny" : "allow") &&
+      (yield* skills.list()).some((item) => item.id === id && item.description === name) &&
+      Array.isArray(files) &&
+      files.some((file) => file.path === path.join(root, "AGENTS.md") && file.content === name) &&
+      (!notes || files.some((file) => file.path === path.join(root, "notes", "current.md") && file.content === name)) &&
+      (yield* commands.get(name)) !== undefined &&
+      !(yield* commands.get(`${id}-${revision - 1}`))
+    )
+  })
+
+for (const scenario of ["renamed replacement", "deletion with a gap"] as const) {
+  it.live(`recovers workspace sources after ${scenario} and sees later edits`, () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const workspace = path.join(tmp.path, "workspace")
+      const staged = path.join(tmp.path, "staged")
+      const global = path.join(tmp.path, "global")
+      const home = path.join(tmp.path, "home")
+      const write = (root: string, revision: number) =>
+        Effect.promise(() => writeTree(root, path.join(root, ".opencode"), "workspace-probe", revision))
+      yield* write(workspace, 1)
+      const addPlugin = Effect.promise(() =>
+        Bun.write(path.join(workspace, "external", "index.ts"), plugin("external-probe", 3)),
+      )
+      // The target does not exist at boot. The replacement brings back an empty
+      // directory, so the next nested write needs the upgraded directory watch.
+      const configured = path.join(workspace, "opencode.json")
+      yield* Effect.promise(() => Bun.write(configured, JSON.stringify({ plugins: ["./external"] })))
+      const map = yield* locations(home, global)
+      const ctx = yield* instance(map, workspace)
+      const check = (revision: number) =>
+        checkTree("workspace-probe", revision, workspace).pipe(Effect.provideContext(ctx))
+      expect(yield* check(1)).toBe(true)
+      yield* write(staged, 2)
+      yield* Effect.promise(async () => {
+        await fs.copyFile(configured, path.join(staged, "opencode.json"))
+        await fs.mkdir(path.join(staged, "external"))
+      })
+
+      if (scenario === "deletion with a gap") {
+        const removed = yield* Config.Service.use((config) =>
+          config.changes().pipe(
+            Stream.filter((update) => update.path === configured && update.type === "delete"),
+            Stream.runHead,
+          ),
+        ).pipe(Effect.provideContext(ctx), Effect.forkScoped({ startImmediately: true }))
+        yield* Effect.promise(() => fs.rm(workspace, { recursive: true }))
+        yield* Fiber.join(removed).pipe(Effect.timeout("10 seconds"))
+        yield* waitUntil(
+          Config.Service.use((config) => config.entries()).pipe(
+            Effect.provideContext(ctx),
+            Effect.map(
+              (items) =>
+                !items.some((item) => item.type === "directory" && item.path === path.join(workspace, ".opencode")),
+            ),
+          ),
+        )
+      } else {
+        // Keep the old directory alive, so an inode-bound watch can still appear healthy.
+        yield* Effect.promise(() => fs.rename(workspace, path.join(tmp.path, "retired")))
+      }
+      yield* Effect.promise(() => fs.rename(staged, workspace))
+      yield* waitUntil(check(2))
+      yield* write(workspace, 3)
+      yield* waitUntil(check(3))
+      yield* addPlugin
+      yield* waitUntil(
+        Command.Service.use((commands) => commands.get("external-probe-3")).pipe(
+          Effect.provideContext(ctx),
+          Effect.map(Boolean),
+        ),
+      )
+    }),
+  )
+}
+
+it.live("recovers a shared global config watch for two nested Locations and sees the next edit", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const workspace = path.join(tmp.path, "workspace")
+    const nested = path.join(workspace, "nested")
+    const global = path.join(tmp.path, "global")
+    const staged = path.join(tmp.path, "staged")
+    const home = path.join(tmp.path, "home")
+    yield* Effect.promise(() => fs.mkdir(nested, { recursive: true }))
+    const write = (root: string, revision: number) =>
+      Effect.promise(() => writeTree(root, root, "global-probe", revision))
+    yield* write(global, 1)
+    const map = yield* locations(home, global)
+    const outer = yield* instance(map, workspace)
+    const inner = yield* instance(map, nested)
+    const check = (revision: number) =>
+      Effect.gen(function* () {
+        const recovered = checkTree("global-probe", revision, global, false)
+        const first = yield* recovered.pipe(Effect.provideContext(outer))
+        return first && (yield* recovered.pipe(Effect.provideContext(inner)))
+      })
+    expect(yield* check(1)).toBe(true)
+    yield* write(staged, 2)
+    yield* Effect.promise(async () => {
+      await fs.rename(global, path.join(tmp.path, "retired"))
+      await fs.rename(staged, global)
+    })
+    yield* waitUntil(check(2))
+    yield* write(global, 3)
+    yield* waitUntil(check(3))
+  }),
+)
+
+const nativeIt = testEffect(Watcher.nativeLayer)
+
+nativeIt.live("keeps unrelated child creates and deletes out of config reloads across a shared root replacement", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const workspace = path.join(tmp.path, "workspace")
+    const nested = path.join(workspace, "nested")
+    const home = path.join(tmp.path, "home")
+    const config = path.join(tmp.path, "global")
+    const file = path.join(workspace, "opencode.json")
+    const native = yield* Watcher.Native
+    let scans = 0
+    let checks = 0
+    const recording = Watcher.layer().pipe(
+      Layer.provide(
+        Layer.succeed(Watcher.Native, {
+          ...native,
+          statRoot: (root) =>
+            (native.statRoot?.(root) ?? Effect.die("expected a filesystem backend")).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (root === workspace) checks++
+                }),
+              ),
+            ),
+        }),
+      ),
+    )
+    yield* Effect.promise(async () => {
+      await fs.mkdir(nested, { recursive: true })
+      await Bun.write(file, JSON.stringify({ shell: "first" }))
+    })
+    yield* Effect.gen(function* () {
+      const map = yield* locations(home, config, (read) => {
+        if (read === file) scans++
+      })
+      const outer = yield* instance(map, workspace)
+      const inner = yield* instance(map, nested)
+      const expectShell = (shell: string | undefined) =>
+        Effect.gen(function* () {
+          const check = Config.Service.use((service) => service.entries()).pipe(
+            Effect.map((entries) => Config.latest(entries, "shell") === shell),
+          )
+          const first = yield* check.pipe(Effect.provideContext(outer))
+          return first && (yield* check.pipe(Effect.provideContext(inner)))
+        })
+      expect(yield* expectShell("first")).toBe(true)
+      yield* Effect.promise(async () => {
+        const staged = path.join(tmp.path, "staged")
+        await fs.mkdir(path.join(staged, "nested"), { recursive: true })
+        await Bun.write(path.join(staged, "opencode.json"), JSON.stringify({ shell: "second" }))
+        await fs.rename(workspace, path.join(tmp.path, "retired"))
+        await fs.rename(staged, workspace)
+      })
+      yield* waitUntil(expectShell("second"))
+      yield* Effect.promise(() => Bun.write(file, JSON.stringify({ shell: "third" })))
+      yield* waitUntil(expectShell("third"))
+      const ready = checks
+      yield* waitUntil(Effect.sync(() => checks >= ready + 2))
+      const before = scans
+      yield* Effect.promise(async () => {
+        for (const root of [workspace, tmp.path]) {
+          const child = path.join(root, "unrelated")
+          await fs.mkdir(child)
+          await fs.rmdir(child)
+        }
+      })
+      const done = checks
+      // Two observed poll ticks give native notifications and config's debounce time to drain.
+      yield* waitUntil(Effect.sync(() => checks >= done + 2))
+      expect(scans).toBe(before)
+
+      yield* Effect.promise(async () => {
+        await fs.rename(workspace, path.join(tmp.path, "parked"))
+        await fs.writeFile(workspace, "temporarily not a directory")
+      })
+      yield* waitUntil(expectShell(undefined))
+      yield* Effect.promise(async () => {
+        await fs.unlink(workspace)
+        await fs.rename(path.join(tmp.path, "parked"), workspace)
+        await Bun.write(file, JSON.stringify({ shell: "restored" }))
+      })
+      yield* waitUntil(expectShell("restored"))
+    }).pipe(Effect.provide(recording))
+  }),
+)

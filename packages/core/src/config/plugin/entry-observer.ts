@@ -78,6 +78,8 @@ export const observeSources = Effect.fnUntraced(function* <A>(input: {
 // check: directory-level events such as renames carry no per-file paths.
 export function isDirectorySource(entries: readonly Entry[], file: string, names: readonly string[]) {
   return entries.some(
-    (entry) => entry.type === "directory" && names.some((name) => FSUtil.contains(path.join(entry.path, name), file)),
+    (entry) =>
+      entry.type === "directory" &&
+      (entry.path === file || names.some((name) => FSUtil.contains(path.join(entry.path, name), file))),
   )
 }
