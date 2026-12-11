@@ -1,6 +1,7 @@
 export type EnsureTiming = {
   readonly pollInterval: number
   readonly requestTimeout: number
+  readonly unresponsiveRetryTimeouts: ReadonlyArray<number>
   readonly spawnDelay: number
   readonly maxSpawnDelay: number
   readonly promiseTimeout: number
@@ -16,6 +17,7 @@ const timings = new WeakMap<object, EnsureTiming>()
 export const defaultEnsureTiming: EnsureTiming = {
   pollInterval: 25,
   requestTimeout: 2_000,
+  unresponsiveRetryTimeouts: [4_000, 8_000, 10_000, 10_000],
   spawnDelay: 5_000,
   maxSpawnDelay: 30_000,
   promiseTimeout: 120_000,
@@ -24,7 +26,18 @@ export const defaultEnsureTiming: EnsureTiming = {
 }
 
 export function ensureTiming(options: object) {
-  return timings.get(options) ?? defaultEnsureTiming
+  const override = timings.get(options)
+  if (override !== undefined) return override
+  if (!process.env.OPENCODE_TEST_HOME) return defaultEnsureTiming
+  const requestTimeout = Number(process.env.OPENCODE_SERVICE_PROBE_TIMEOUT_MS)
+  if (!Number.isSafeInteger(requestTimeout) || requestTimeout < 1) return defaultEnsureTiming
+  return {
+    ...defaultEnsureTiming,
+    requestTimeout,
+    unresponsiveRetryTimeouts: defaultEnsureTiming.unresponsiveRetryTimeouts.map((timeout) =>
+      Math.round((timeout / defaultEnsureTiming.requestTimeout) * requestTimeout),
+    ),
+  }
 }
 
 // Keep test timing out of the public lifecycle option types.

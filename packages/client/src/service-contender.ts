@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
+import { serviceLaunch, systemdPreflight, type ServiceLaunch } from "./service-launch.js"
 import type { EnsureTiming } from "./service-timing.js"
 
 export type ServiceContender = {
@@ -6,6 +7,7 @@ export type ServiceContender = {
   readonly error: () => Error | undefined
   readonly exited: () => boolean
   readonly stderr: () => string
+  readonly scopeSpawnFailed: () => boolean
   readonly release: () => void
 }
 
@@ -19,7 +21,8 @@ const appImageEnv = Object.fromEntries(["APPIMAGE", "APPDIR", "ARGV0", "OWD"].ma
 export function spawnServiceContender(
   command: string,
   args: ReadonlyArray<string>,
-  env?: Readonly<Record<string, string | undefined>>,
+  env?: NodeJS.ProcessEnv,
+  scoped = false,
 ): ServiceContender {
   const child = spawn(command, args, {
     detached: true,
@@ -28,6 +31,7 @@ export function spawnServiceContender(
     env: { ...process.env, ...appImageEnv, ...env },
   })
   let error: Error | undefined
+  let scopeSpawnFailed = false
   let exited = false
   let stderr = Buffer.alloc(0)
   const onStderr = (chunk: Buffer) => {
@@ -40,6 +44,7 @@ export function spawnServiceContender(
   child.stderr?.on("data", onStderr)
   if (child.stderr !== null && "unref" in child.stderr && typeof child.stderr.unref === "function") child.stderr.unref()
   child.once("error", (cause) => {
+    scopeSpawnFailed = "code" in cause && (cause.code === "ENOENT" || cause.code === "EACCES")
     error = new Error("Failed to start server", { cause })
   })
   child.once("exit", () => {
@@ -56,6 +61,7 @@ export function spawnServiceContender(
     error: () => error,
     exited: () => exited,
     stderr: () => stderr.toString("utf8").trim(),
+    scopeSpawnFailed: () => scoped && scopeSpawnFailed,
     release: () => {
       child.stderr?.off("data", onStderr)
       child.stderr?.resume()
@@ -68,11 +74,19 @@ export function spawnServiceContender(
  * The startup attempts of one `ensure()` call. It keeps at most two attempts alive, remembers
  * the first startup failure, and backs off when attempts exit cleanly because another one won.
  */
-export function contenderPool(timing: EnsureTiming) {
-  const contenders = new Set<ServiceContender>()
+export function contenderPool(timing: EnsureTiming, preflight = systemdPreflight) {
+  const contenders = new Map<ServiceContender, boolean>()
   let failure: Error | undefined
   let spawnDelay = timing.spawnDelay
-  let lastSpawn = 0
+  let lastSpawn: number | undefined
+  let direct = false
+  let systemd: ReturnType<typeof preflight> | null = null
+  let recruitedStale = false
+  const add = (contender: ServiceContender, now: number, stale = false) => {
+    contenders.set(contender, stale)
+    lastSpawn = now
+    if (stale) recruitedStale = true
+  }
   return {
     /** The first startup failure seen since the last eviction. */
     failure: () => failure,
@@ -80,49 +94,68 @@ export function contenderPool(timing: EnsureTiming) {
     serviceAnswered() {
       spawnDelay = timing.spawnDelay
     },
+    owns(pid: number) {
+      for (const contender of contenders.keys()) {
+        if (contender.child.pid !== pid) continue
+        return contender.child.exitCode === null && contender.child.signalCode === null && !contenderFinished(contender)
+      }
+      return false
+    },
     /**
      * The owner `pid` was replaced. Drop its attempt and any finished ones, forget their
      * failure, and restart the spawn clock.
      */
     evict(pid: number) {
-      for (const item of contenders) {
+      for (const item of contenders.keys()) {
         if (item.child.pid === pid || contenderFinished(item)) {
           item.release()
           contenders.delete(item)
         }
       }
       failure = undefined
-      lastSpawn = 0
-    },
-    /** Let the next attempt start without waiting a spawn delay. */
-    recruitNow() {
-      lastSpawn = Date.now() - spawnDelay
+      lastSpawn = undefined
     },
     /** Collect finished attempts. Returns the startup failure once no attempt is left alive. */
     reap() {
-      const finished = [...contenders].filter(contenderFinished)
-      failure ??= finished.map(contenderFailure).find((error) => error !== undefined)
-      if (finished.some((item) => item.child.exitCode === 0))
-        spawnDelay = Math.min(spawnDelay * 2, timing.maxSpawnDelay)
-      finished.forEach((item) => contenders.delete(item))
+      for (const [contender, stale] of contenders) {
+        if (!contenderFinished(contender)) continue
+        contenders.delete(contender)
+        if (contender.scopeSpawnFailed()) {
+          if (!direct) lastSpawn = undefined
+          direct = true
+          if (stale) recruitedStale = false
+          contender.release()
+          continue
+        }
+        failure ??= contenderFailure(contender)
+        if (contender.child.exitCode === 0) spawnDelay = Math.min(spawnDelay * 2, timing.maxSpawnDelay)
+        contender.release()
+      }
       return contenders.size === 0 ? failure : undefined
     },
-    /**
-     * Whether to start another attempt now. A registration that has not answered yet gets one
-     * spawn delay before an attempt competes with it.
-     */
-    shouldRecruit(registered: boolean) {
-      if (lastSpawn === 0 && registered) lastSpawn = Date.now()
+    /** A stale live registration gets at most one contender after repeated refusals. */
+    shouldRecruit(now: number, stale = false) {
       // Keep one candidate plus one lock probe for pre-lock stalls. After a failure, let the
       // survivors finish without recruiting replacements that could hide the error indefinitely.
-      return failure === undefined && contenders.size < 2 && Date.now() - lastSpawn >= spawnDelay
+      return (
+        (!stale || !recruitedStale) &&
+        failure === undefined &&
+        contenders.size < 2 &&
+        (lastSpawn === undefined || now - lastSpawn >= spawnDelay)
+      )
     },
-    add(contender: ServiceContender) {
-      contenders.add(contender)
-      lastSpawn = Date.now()
+    launch(command: string, args: ReadonlyArray<string>, scope: boolean, env: NodeJS.ProcessEnv) {
+      if (scope && !direct && systemd === null) systemd = preflight({ ...process.env, ...appImageEnv, ...env })
+      return serviceLaunch(command, args, scope && !direct ? (systemd ?? undefined) : undefined)
+    },
+    add,
+    spawn(launch: ServiceLaunch, env: NodeJS.ProcessEnv, now: number, stale = false) {
+      const contender = spawnServiceContender(launch.command, launch.args, env, launch.scoped)
+      add(contender, now, stale)
+      return contender
     },
     releaseAll() {
-      contenders.forEach((contender) => contender.release())
+      contenders.forEach((_, contender) => contender.release())
     },
   }
 }

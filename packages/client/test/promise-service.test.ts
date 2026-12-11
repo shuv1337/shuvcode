@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test"
 import { Service, type EnsureReason } from "../src/promise/service"
-import {
-  expectNotListening,
-  serviceFixture,
-  stopSignal,
-} from "./fixture/service-fixture"
+import { expectNotListening, serviceFixture, stopSignal } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
+import {
+  verifyBusyService,
+  verifyRecruitmentRechecksRegistration,
+  verifyRefusedRegistration,
+  verifyReplacementKeepsSuccessor,
+  verifyStopClearsDeniedPid,
+} from "./fixture/service-busy"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -103,6 +106,24 @@ test("reports a failed registered service", async () => {
     "Background service failed to start",
   )
 })
+
+test.each(["hanging", "slow", "mismatch"] as const)(
+  "keeps the original registration and terminals with native promises in the %s scenario",
+  (mode) => verifyBusyService(mode, ensure),
+)
+
+test("rechecks the registration before a version-mismatch replacement with native promises", () =>
+  verifyReplacementKeepsSuccessor(ensure))
+
+test("recovers a consistently refused port without stopping the live registered PID", () =>
+  verifyRefusedRegistration(ensure))
+
+test("recovers a refused registration when the contender answers before registering", () =>
+  verifyRefusedRegistration(ensure, true))
+
+test("rechecks the registration before recruiting", () => verifyRecruitmentRechecksRegistration(ensure))
+
+test("stop clears the registration on EPERM without escalating", () => verifyStopClearsDeniedPid(stop))
 
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()

@@ -11,6 +11,13 @@ import {
   stoppedExitCode,
 } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
+import {
+  verifyBusyService,
+  verifyRecruitmentRechecksRegistration,
+  verifyRefusedRegistration,
+  verifyReplacementKeepsSuccessor,
+  verifyStopClearsDeniedPid,
+} from "./fixture/service-busy"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -33,7 +40,7 @@ test("a concurrent same-version start cannot invalidate a resolved endpoint", as
   )
   await fixture.waitForFile(registration + ".first-request")
 
-  const resolved = await run(ensure({ file: registration, version: "test" }))
+  const resolved = await run(ensure({ file: registration, version: "test", command: [] }))
   expect(resolved.url).toBe(original.url)
 
   await writeFile(registration + ".release", "")
@@ -178,29 +185,25 @@ test("reports a failed registered service without spawning", async () => {
   expect(process.exitCode).toBe(null)
 })
 
-test("evicts an unresponsive registered service before starting its replacement", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-  const existing = fixture.spawn("hanging")
-  await fixture.waitForFile()
-  const original = await Bun.file(registration).json()
+test.each(["hanging", "slow", "mismatch"] as const)(
+  "keeps the original registration and terminals in the %s scenario",
+  (mode) => verifyBusyService(mode, (options) => run(ensure(options))),
+)
 
-  const endpoint = await run(
-    ensure({
-      file: registration,
-      version: "test",
-      command: fixture.command("delayed", "10"),
-    }),
-  )
-  const replacement = await Bun.file(registration).json()
-  fixture.track(replacement.pid)
+test("rechecks the registration before a version-mismatch replacement", () =>
+  verifyReplacementKeepsSuccessor((options) => run(ensure(options))))
 
-  expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(3)
-  expect(await existing.exited).toBe(stoppedExitCode)
-  expect(replacement.pid).not.toBe(original.pid)
-  expect(endpoint.url).toBe(replacement.url)
-  expect(await status(endpoint.url)).toMatchObject({ version: "test", pid: replacement.pid })
-})
+test("recovers a consistently refused port without stopping the live registered PID", () =>
+  verifyRefusedRegistration((options, timing) => run(ensure(options, timing))))
+
+test("recovers a refused registration when the contender answers before registering", () =>
+  verifyRefusedRegistration((options, timing) => run(ensure(options, timing)), true))
+
+test("rechecks the registration before recruiting", () =>
+  verifyRecruitmentRechecksRegistration((options) => run(ensure(options))))
+
+test("stop clears the registration on EPERM without escalating", () =>
+  verifyStopClearsDeniedPid((options) => run(stop(options))))
 
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()

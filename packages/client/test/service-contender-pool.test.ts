@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, setSystemTime, test } from "bun:test"
+import { afterEach, expect, jest, test } from "bun:test"
 import {
   contenderFinished,
   contenderPool,
@@ -11,7 +11,6 @@ const start = Date.UTC(2026, 0, 1)
 const spawned: ServiceContender[] = []
 afterEach(() => {
   jest.useRealTimers()
-  setSystemTime()
   spawned.splice(0).forEach((contender) => {
     contender.release()
     contender.child.kill("SIGKILL")
@@ -22,13 +21,13 @@ test("remembers the first startup failure and reports it once no attempt is left
   const pool = contenderPool({ ...defaultEnsureTiming, spawnDelay: 0 })
   const survivor = running()
   const failed = failing("first failure")
-  pool.add(survivor)
-  pool.add(failed)
+  pool.add(survivor, start)
+  pool.add(failed, start)
   await finished(failed)
 
   expect(pool.reap()).toBeUndefined()
   expect(pool.failure()?.message).toContain("first failure")
-  expect(pool.shouldRecruit(false)).toBe(false)
+  expect(pool.shouldRecruit(start)).toBe(false)
 
   survivor.child.kill("SIGKILL")
   await finished(survivor)
@@ -45,7 +44,7 @@ test("reports a startup failure while a descendant keeps stderr open", async () 
     console.error("storage initialization denied")
     process.exit(17)`,
   )
-  pool.add(failed)
+  pool.add(failed, start)
   await Promise.all([
     new Promise((resolve) => failed.child.once("exit", resolve)),
     new Promise<void>((resolve) => {
@@ -80,8 +79,8 @@ test("evicting a replaced owner forgets its failure and restarts the spawn clock
   const pool = contenderPool({ ...defaultEnsureTiming, spawnDelay: 60_000 })
   const owner = running()
   const failed = failing("old failure")
-  pool.add(owner)
-  pool.add(failed)
+  pool.add(owner, start)
+  pool.add(failed, start)
   await finished(failed)
   expect(pool.reap()).toBeUndefined()
   expect(pool.failure()).toBeDefined()
@@ -90,62 +89,57 @@ test("evicting a replaced owner forgets its failure and restarts the spawn clock
 
   expect(pool.failure()).toBeUndefined()
   expect(pool.reap()).toBeUndefined()
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(start)).toBe(true)
   expect(owner.child.exitCode).toBeNull()
 })
 
-test("an unanswered registration gets one spawn delay before an attempt competes", () => {
-  const timing = { ...defaultEnsureTiming, spawnDelay: 60_000 }
-  expect(contenderPool(timing).shouldRecruit(false)).toBe(true)
-
-  const registered = contenderPool(timing)
-  expect(registered.shouldRecruit(true)).toBe(false)
-  registered.recruitNow()
-  expect(registered.shouldRecruit(true)).toBe(true)
+test("a stale registration that refused connections gets only one contender", async () => {
+  const pool = contenderPool(defaultEnsureTiming)
+  expect(pool.shouldRecruit(start, true)).toBe(true)
+  const exiting = clean()
+  pool.add(exiting, start, true)
+  await finished(exiting)
+  expect(pool.reap()).toBeUndefined()
+  expect(pool.shouldRecruit(start + 60_000, true)).toBe(false)
+  expect(pool.shouldRecruit(start + 60_000)).toBe(true)
 })
 
 test("keeps at most two attempts alive", async () => {
   const pool = contenderPool({ ...defaultEnsureTiming, spawnDelay: 0 })
   const exiting = clean()
-  pool.add(running())
-  pool.add(exiting)
-  expect(pool.shouldRecruit(false)).toBe(false)
+  pool.add(running(), start)
+  pool.add(exiting, start)
+  expect(pool.shouldRecruit(start)).toBe(false)
 
   await finished(exiting)
   expect(pool.reap()).toBeUndefined()
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(start)).toBe(true)
 })
 
 test("clean exits back off up to the maximum spawn delay", async () => {
   const pool = contenderPool({ ...defaultEnsureTiming, spawnDelay: 200, maxSpawnDelay: 300 })
   const exiting = clean()
-  setSystemTime(start)
-  pool.add(exiting)
+  pool.add(exiting, start)
   await finished(exiting)
   expect(pool.reap()).toBeUndefined()
 
   // The base delay (200 ms) has passed, but the backed-off delay (300 ms) has not.
-  setSystemTime(start + 299)
-  expect(pool.shouldRecruit(false)).toBe(false)
+  expect(pool.shouldRecruit(start + 299)).toBe(false)
   // Doubling would give 400 ms; the cap allows an attempt at 300 ms.
-  setSystemTime(start + 300)
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(start + 300)).toBe(true)
 })
 
 test("an answering service resets the backoff to the base spawn delay", async () => {
   const pool = contenderPool({ ...defaultEnsureTiming, spawnDelay: 200, maxSpawnDelay: 1_000 })
   const exiting = clean()
-  setSystemTime(start)
-  pool.add(exiting)
+  pool.add(exiting, start)
   await finished(exiting)
   expect(pool.reap()).toBeUndefined()
 
   pool.serviceAnswered()
   // Backed off, the next attempt would wait 400 ms; after the reset it waits the base 200 ms.
-  setSystemTime(start + 199)
-  expect(pool.shouldRecruit(false)).toBe(false)
-  setSystemTime(start + 200)
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(start + 199)).toBe(false)
+  expect(pool.shouldRecruit(start + 200)).toBe(true)
 })
 
 function spawn(code: string) {

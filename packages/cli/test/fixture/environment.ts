@@ -20,6 +20,7 @@ export function isolatedEnv(root: string, overrides: Record<string, string | und
     XDG_CACHE_HOME: path.join(root, "cache"),
     XDG_CONFIG_HOME: path.join(root, "xdg-config"),
     XDG_DATA_HOME: path.join(root, "data"),
+    XDG_RUNTIME_DIR: path.join(root, "runtime"),
     XDG_STATE_HOME: path.join(root, "state"),
     ...overrides,
   }

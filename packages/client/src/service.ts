@@ -26,8 +26,12 @@ export type EnsureReason = "missing" | "version-mismatch"
 
 /** Options used to ensure the local OpenCode service is running. */
 export type EnsureOptions = DiscoverOptions & {
-  /** Service command and arguments. Defaults to `opencode serve --service`. */
+  /** Service command and arguments. Defaults to `shuvcode serve --service`. */
   readonly command?: ReadonlyArray<string>
+  /** @internal Use a transient scope on Linux for a CLI-managed `serve --service` command. Defaults to true for the default command. */
+  readonly systemdScope?: boolean
+  /** How to handle a responding service that fails the version requirement. Defaults to replacement. */
+  readonly mismatch?: "replace" | "error" | "ignore"
   /** Environment variables added to the inherited service process environment. */
   readonly env?: Readonly<Record<string, string>>
   /** Called once before spawning a new service process. */
