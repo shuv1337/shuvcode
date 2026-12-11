@@ -538,7 +538,12 @@ describe("redactConfigEntries", () => {
       },
       lsp: { custom: { command: ["lsp"], env: { LSP_TOKEN: "lsp-env-token" }, initialization: { token: "lsp-init" } } },
       formatter: { custom: { command: ["fmt"], environment: { FMT_SECRET: "formatter-env-secret" } } },
-      skills: ["https://skills.example.com/index.json?token=skills-token", "./skills"],
+      skills: [
+        "https://skills.example.com/index.json?token=skills-token",
+        "  https://user:skills-password@skills.example.com/catalog/",
+        "Basic dXNlcjpwYXNz",
+        "./skills",
+      ],
       instructions: ["https://user:instructions-pass@example.com/AGENTS.md"],
       references: {
         repo: { repository: "https://user:reference-pass@github.com/acme/repo.git" },
@@ -575,6 +580,8 @@ describe("redactConfigEntries", () => {
       "lsp-init",
       "formatter-env-secret",
       "skills-token",
+      "skills-password",
+      "dXNlcjpwYXNz",
       "instructions-pass",
       "reference-pass",
       "reference-url-pass",
@@ -611,7 +618,7 @@ describe("redactConfigEntries", () => {
       env: ["CUSTOM_API_KEY"],
       settings: { apiKey: REDACTED, baseURL: "https://api.example.com/v1", timeout: 1000 },
     })
-    expect(result.info.skills).toEqual([REDACTED, "./skills"])
+    expect(result.info.skills).toEqual([REDACTED, REDACTED, REDACTED, "./skills"])
     expect(result.info.references?.["local"]).toEqual({ path: "../local" })
     expect(result.info.plugins?.[1]).toEqual({ package: "acme", options: { apiKey: REDACTED } })
   })

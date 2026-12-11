@@ -195,7 +195,10 @@ type Entry = {
   /** Virtual files besides SKILL.md. */
   readonly files: ReadonlyMap<FilePath, File>
   readonly origin?: Origin
+  readonly discovered?: DiscoveredPath
 }
+
+type DiscoveredPath = Pick<Discovery["rejected"][number], "path">
 
 /** The metadata and loaders for one registry entry, retained across reloads. */
 export interface Snapshot {
@@ -255,6 +258,7 @@ export type Editor = {
     skill: Omit<Info, "content"> & { readonly content: Content },
     files?: Readonly<Record<string, File>>,
     origin?: Origin,
+    discovered?: DiscoveredPath,
   ) => void
   update: (id: string, update: (skill: Types.DeepMutable<Info>) => void) => void
   remove: (id: string) => void
@@ -293,8 +297,12 @@ const layer = Layer.effect(
       editor: (editor) => ({
         list: () => Array.from(editor.entries.values(), (entry) => entry.info),
         get: (id) => editor.entries.get(ID.make(id))?.info,
-        add: (skill, files, origin) => {
+        add: (skill, files, origin, discovered) => {
           const content = skill.content
+          const previous = editor.entries.get(skill.id)
+          if (discovered && previous?.discovered && previous.info.path !== skill.path) {
+            editor.rejected.push({ ...previous.discovered, reason: "duplicate-id" })
+          }
           editor.entries.set(skill.id, {
             info: { ...skill, content: typeof content === "string" ? content : "" },
             ...(typeof content === "string" ? {} : { load: content }),
@@ -308,6 +316,7 @@ const layer = Layer.effect(
                 .toSorted(([a], [b]) => a.localeCompare(b)),
             ),
             origin,
+            discovered,
           })
         },
         update: (id, update) => {

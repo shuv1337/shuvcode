@@ -4,53 +4,24 @@ import type { Agent } from "@opencode/schema/agent"
 import { Config } from "@opencode/schema/config"
 import type { Plugin } from "@opencode/schema/plugin"
 import type { Reference } from "@opencode/schema/reference"
+import {
+  REDACTED,
+  isSecretKey,
+  isSecretQueryKey,
+  normalizeKey,
+  redactSkillSource,
+  redactString,
+  redactText,
+  redactUrl,
+} from "@opencode/util/redact"
 import { Option, Result, Schema } from "effect"
 import { Base64Url } from "effect/encoding"
 
-export const REDACTED = "[redacted]"
+export { REDACTED, redactText } from "@opencode/util/redact"
 
-const secretKeys = new Set([
-  "apikey",
-  "servicekey",
-  "accesskey",
-  "accesskeyid",
-  "privatekey",
-  "signingkey",
-  "secret",
-  "password",
-  "passphrase",
-  "credential",
-  "credentials",
-  "bearer",
-  "basicauth",
-  "authkey",
-])
-const secretSuffixes = [
-  "token",
-  "authorization",
-  "cookie",
-  "apikey",
-  "apikeys",
-  "accesskey",
-  "accesskeyid",
-  "secretkey",
-  "privatekey",
-  "signingkey",
-  "servicekey",
-  "secret",
-  "password",
-  "passphrase",
-  "credential",
-  "credentials",
-  "bearer",
-  "basicauth",
-  "authkey",
-]
 // Secret-named keys that hold limits, such as `maxToken`, keep their numbers.
 const limitKey =
   /^max(?:input|output|completion|context|prompt|total|new|thinking)?tokens?$|^minp$|(?:limit|count|budget|timeout|ttl)$/
-const secretQueryKeys = new Set(["key", "sig", "signature", "auth", "code"])
-const pemPrivateKey = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/
 
 const providerPassthrough = new Set([
   "timeout",
@@ -181,41 +152,6 @@ export function resolvePluginTarget(targets: readonly string[], input: string) {
   return { type: "found" as const, target }
 }
 
-/** Redacts credentials quoted in free text, such as an error message: URLs, private keys and auth values. */
-export function redactText(value: string) {
-  return value
-    .replace(
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
-      REDACTED,
-    )
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi, redactUrl)
-    .replace(/\b(Bearer|Basic)\s+(?!\[redacted\])[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`)
-    .replace(assignment, redactAssignment)
-}
-
-// Quoted values may escape their own quote, such as `detail="password=\\"a b\\""`.
-const assignment = /\b([A-Za-z][\w.-]*)=(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"'&,;]+)/g
-// Inside a quoted value, a nested value is quoted with escaped quotes.
-const nestedAssignment =
-  /\b([A-Za-z][\w.-]*)=(?:\\(["'])(?:(?!\\\2)[\s\S])*\\\2|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:[^\s"'&,;\\]|\\(?!["']))+)/g
-
-// A quoted value under a non-secret key can itself quote an assignment, such as `detail="password=..."`.
-function redactAssignment(match: string, key: string): string {
-  const quote = match[key.length + 1]
-  const quoted = quote === '"' || quote === "'"
-  if (isSecretKey(key)) return quoted ? `${key}=${quote}${REDACTED}${quote}` : `${key}=${REDACTED}`
-  if (!quoted) return match
-  const inner = match.slice(key.length + 2, -1).replace(nestedAssignment, (nested, name: string, escaped?: string) => {
-    if (!isSecretKey(name)) return escaped ? nested : redactAssignment(nested, name)
-    if (escaped) return `${name}=\\${escaped}${REDACTED}\\${escaped}`
-    const nestedQuote = nested[name.length + 1]
-    return nestedQuote === '"' || nestedQuote === "'"
-      ? `${name}=${nestedQuote}${REDACTED}${nestedQuote}`
-      : `${name}=${REDACTED}`
-  })
-  return `${key}=${quote}${inner}${quote}`
-}
-
 type ConfigInfo = (typeof Config.Document.Encoded)["info"]
 type ConfigProvider = NonNullable<ConfigInfo["providers"]>[string]
 type ConfigMcpServer = NonNullable<NonNullable<ConfigInfo["mcp"]>["servers"]>[string]
@@ -263,7 +199,7 @@ function redactConfigInfo(info: ConfigInfo): ConfigInfo {
     ...(info.mcp?.servers === undefined
       ? {}
       : { mcp: { ...info.mcp, servers: mapValues(info.mcp.servers, redactMcpServer) } }),
-    ...(info.skills === undefined ? {} : { skills: info.skills.map(redactString) }),
+    ...(info.skills === undefined ? {} : { skills: info.skills.map(redactSkillSource) }),
     // Templates can contain expanded secrets in arbitrary text; the command list does not need them.
     ...(info.commands === undefined
       ? {}
@@ -443,10 +379,6 @@ function redactArray(value: readonly unknown[]) {
   return next.every((item, index) => item === value[index]) ? value : next
 }
 
-function redactString(value: string) {
-  return hasSensitiveUrl(value) || hasPemPrivateKey(value) ? REDACTED : value
-}
-
 function redactTls(value: Readonly<Record<string, unknown>>) {
   const entries = Object.entries(value)
   if (entries.length === 0) return value
@@ -500,19 +432,6 @@ function redactGatewayAuthorization(value: string) {
 
 const decodeGatewayClaims = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ w: Schema.String })))
 
-/** Keeps a URL valid: credentials and secret query values become placeholders instead of the whole URL. */
-function redactUrl(value: string) {
-  if (!hasSensitiveUrl(value)) return value
-  if (!URL.canParse(value)) return REDACTED
-  const url = new URL(value)
-  if (url.username !== "") url.username = REDACTED
-  if (url.password !== "") url.password = REDACTED
-  Array.from(url.searchParams.keys())
-    .filter(isSecretQueryKey)
-    .forEach((key) => url.searchParams.set(key, REDACTED))
-  return url.toString()
-}
-
 function maskValues(value: unknown): unknown {
   if (typeof value === "string" || typeof value === "number") return REDACTED
   if (Array.isArray(value)) {
@@ -542,43 +461,4 @@ function preserved(value: unknown) {
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function normalizeKey(key: string) {
-  return key.toLowerCase().replace(/[^a-z0-9]/g, "")
-}
-
-function isSecretKey(key: string) {
-  const normalized = normalizeKey(key)
-  return (
-    secretKeys.has(normalized) ||
-    normalized.startsWith("secret") ||
-    secretSuffixes.some((suffix) => normalized.endsWith(suffix))
-  )
-}
-
-function isSecretQueryKey(rawKey: string) {
-  const decoded = rawKey.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-  return secretQueryKeys.has(normalizeKey(decoded)) || isSecretKey(decoded)
-}
-
-function hasSensitiveUrl(value: string) {
-  const trimmed = value.trim()
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return false
-  if (URL.canParse(trimmed)) {
-    const url = new URL(trimmed)
-    return url.username !== "" || url.password !== "" || Array.from(url.searchParams.keys()).some(isSecretQueryKey)
-  }
-  const rest = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
-  const authority = rest.split(/[/?#]/)[0] ?? ""
-  if (authority.includes("@")) return true
-  const queryIndex = rest.indexOf("?")
-  if (queryIndex === -1) return false
-  const hashIndex = rest.indexOf("#", queryIndex)
-  const query = rest.slice(queryIndex + 1, hashIndex === -1 ? undefined : hashIndex)
-  return query.split("&").some((pair) => isSecretQueryKey(pair.split("=")[0] ?? ""))
-}
-
-function hasPemPrivateKey(value: string) {
-  return pemPrivateKey.test(value)
 }

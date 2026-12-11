@@ -56,7 +56,9 @@ class Index extends Schema.Class<Index>("SkillDiscovery.Index")({
 }) {}
 
 export interface Interface {
-  readonly pull: (url: string) => Effect.Effect<AbsolutePath[]>
+  readonly pull: (
+    url: string,
+  ) => Effect.Effect<{ readonly directories: readonly AbsolutePath[]; readonly indexStatus: "loaded" | "failed" }>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SkillDiscovery") {}
@@ -101,10 +103,10 @@ const layer = Layer.effect(
             Effect.logError("failed to fetch skill index", { url: index, error }).pipe(Effect.as(undefined)),
           ),
         )
-        if (!data) return []
+        if (!data) return { directories: [], indexStatus: "failed" as const }
 
         const sourceRoot = path.resolve(global.cache, "skills", Hash.fast(base))
-        return yield* Effect.forEach(
+        const directories = yield* Effect.forEach(
           data.skills.flatMap((skill) => {
             if (!isSafeSegment(skill.name)) {
               return []
@@ -197,6 +199,7 @@ const layer = Layer.effect(
             }),
           { concurrency: skillConcurrency },
         ).pipe(Effect.map((directories) => directories.flat()))
+        return { directories, indexStatus: "loaded" as const }
       }),
     })
   }),

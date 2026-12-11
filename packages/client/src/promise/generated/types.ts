@@ -554,10 +554,11 @@ export type PermissionRule = { action: string; resource: string; effect: Permiss
 export type SkillDiscovery = {
   sources: Array<{
     type: "config-directory" | "configured" | "claude" | "agents" | "remote"
-    roots: Array<{ path?: AbsolutePath; exists: boolean }>
+    roots: Array<{ path: string; exists: boolean }>
+    indexStatus?: "loaded" | "failed"
   }>
   rejected: Array<{
-    path?: AbsolutePath
+    path?: string
     reason:
       | "hidden"
       | "ignored-directory"

@@ -4,6 +4,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { Entry } from "@opencode/schema/config"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { REDACTED, redactSkillSource } from "@opencode/util/redact"
 import path from "path"
 import { isDeepStrictEqual } from "node:util"
 import { Effect, FiberMap, PubSub, Semaphore, Stream } from "effect"
@@ -16,9 +17,10 @@ import { SkillDiscovery } from "../../skill/discovery.js"
 import { SkillFile } from "./skill-file.js"
 import { SkillScan } from "./skill-scan.js"
 
-type Source =
-  | (Skill.DirectorySource & { kind: "config-directory" | "configured"; exposePath: boolean })
+type Source = (
+  | (Skill.DirectorySource & { kind: "config-directory" | "configured" })
   | (Skill.UrlSource & { kind: "remote" })
+) & { redacted?: boolean }
 
 /**
  * Watches skill sources and coalesces bursts of file events into one serialized rescan.
@@ -129,15 +131,15 @@ export const Plugin = define({
             type: "directory",
             path: AbsolutePath.make(path.join(directory, name)),
             kind: "config-directory",
-            exposePath: true,
           })
         }
       }
       for (const entry of entries) {
         if (entry.type !== "document") continue
         for (const item of entry.info.skills ?? []) {
+          const redacted = redactSkillSource(item) === REDACTED
           if (URL.canParse(item) && /^(https?:)$/.test(new URL(item).protocol)) {
-            add({ type: "url", url: item, kind: "remote" })
+            add({ type: "url", url: item, kind: "remote", redacted })
             continue
           }
           const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
@@ -145,7 +147,7 @@ export const Plugin = define({
             type: "directory",
             path: AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)),
             kind: "configured",
-            exposePath: Config.isLiteralSkillSource(entry.info, item) && !/^[a-z][a-z0-9+.-]+:\/\//i.test(item),
+            redacted,
           })
         }
       }
@@ -153,32 +155,42 @@ export const Plugin = define({
     }
 
     const load = Effect.fn("ConfigSkillPlugin.load")(function* (source: Source, scan: ReturnType<typeof newScan>) {
-      const directories =
-        source.type === "directory"
-          ? [source.path]
-          : yield* discovery.pull(source.url).pipe(
+      const pulled =
+        source.type === "url"
+          ? yield* discovery.pull(source.url).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("failed to load skill source", {
                   source: Skill.Source.key(source),
                   cause,
-                }).pipe(Effect.as([] as AbsolutePath[])),
+                }).pipe(Effect.as({ directories: [], indexStatus: "failed" as const })),
               ),
             )
-      // A failed pull yields no directories, the same as an empty index.
-      if (source.type === "url" && directories.length === 0) loaded.complete = false
+          : undefined
+      const directories = source.type === "directory" ? [source.path] : (pulled?.directories ?? [])
+      if (pulled && directories.length === 0) loaded.complete = false
       const roots = (yield* Effect.forEach(directories, watchDirectory)).flat()
       const scanned = yield* Effect.forEach(directories, (directory) =>
         scanDirectory(
           scan,
           directory,
-          source.type === "url" || source.exposePath,
           Effect.fnUntraced(function* (filepath) {
             const resolved = yield* fs.realPath(filepath).pipe(Effect.orElseSucceed(() => filepath))
             if (!roots.some((root) => FSUtil.contains(root, resolved))) yield* sources.watch(resolved, "file")
           }),
+          source.redacted
+            ? () => undefined
+            : source.type === "url"
+              ? (file) => path.relative(path.dirname(directory), file)
+              : path.resolve,
         ),
       )
-      scan.sources.push({ type: source.kind, roots: scanned.map((entry) => entry.root) })
+      scan.sources.push({
+        type: source.kind,
+        roots: source.redacted
+          ? [{ path: REDACTED, exists: scanned.some((entry) => entry.root.exists) }]
+          : scanned.map((entry) => entry.root),
+        ...(pulled ? { indexStatus: pulled.indexStatus } : {}),
+      })
       yield* Effect.logDebug("skill source loaded", {
         source: Skill.Source.key(source),
         type: source.type,
@@ -252,7 +264,7 @@ export const CompatibilityPlugin = define({
             const status = yield* Effect.gen(function* () {
               if (!resolved) return { path: AbsolutePath.make(directory), exists: false }
               yield* sources.watch(resolved, "directory")
-              return (yield* scanDirectory(next, resolved, true)).root
+              return (yield* scanDirectory(next, resolved)).root
             })
             next.sources.push({ type, roots: [status] })
           }
@@ -279,19 +291,23 @@ function newScan() {
   return {
     sources: [] as Skill.Discovery["sources"][number][],
     rejected: [] as Skill.Discovery["rejected"][number][],
-    skills: new Map<Skill.ID, { info: Skill.Info; path?: AbsolutePath }>(),
+    skills: new Map<Skill.ID, { info: Skill.Info; discovered: { path?: string } }>(),
   }
 }
 
 const scanDirectory = Effect.fn("ConfigSkillPlugin.scanDirectory")(function* (
   scan: ReturnType<typeof newScan>,
   directory: string,
-  exposePath: boolean,
   watchFile?: (file: string) => Effect.Effect<void>,
+  displayPath: (file: string) => string | undefined = path.resolve,
 ) {
   const fs = yield* FSUtil.Service
+  const diagnosticPath = (file: string) => {
+    const path = displayPath(file)
+    return path === undefined ? {} : { path }
+  }
   const reject = (file: AbsolutePath, reason: Skill.Discovery["rejected"][number]["reason"]) =>
-    scan.rejected.push(exposePath ? { path: file, reason } : { reason })
+    scan.rejected.push({ ...diagnosticPath(file), reason })
   const candidates = yield* SkillScan.scan(directory, reject)
   const ids: Skill.ID[] = []
   for (const filepath of candidates.files) {
@@ -314,22 +330,16 @@ const scanDirectory = Effect.fn("ConfigSkillPlugin.scanDirectory")(function* (
     }
     const previous = scan.skills.get(parsed.skill.id)
     if (previous && previous.info.path !== file) {
-      scan.rejected.push(previous.path ? { path: previous.path, reason: "duplicate-id" } : { reason: "duplicate-id" })
+      scan.rejected.push({ ...previous.discovered, reason: "duplicate-id" })
     }
-    scan.skills.set(parsed.skill.id, { info: parsed.skill, ...(exposePath ? { path: file } : {}) })
+    scan.skills.set(parsed.skill.id, { info: parsed.skill, discovered: diagnosticPath(file) })
     ids.push(parsed.skill.id)
   }
-  return {
-    root: {
-      ...(exposePath ? { path: AbsolutePath.make(path.resolve(directory)) } : {}),
-      exists: candidates.exists,
-    },
-    ids,
-  }
+  return { root: { path: displayPath(directory) ?? REDACTED, exists: candidates.exists }, ids }
 })
 
 function publishScan(editor: Skill.Editor, scan: ReturnType<typeof newScan>) {
-  for (const skill of scan.skills.values()) editor.add(skill.info)
+  for (const skill of scan.skills.values()) editor.add(skill.info, undefined, undefined, skill.discovered)
   editor.reportDiscovery(scan)
 }
 

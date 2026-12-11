@@ -26,7 +26,9 @@ import { location } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 import { host } from "../plugin/host"
 
-const emptyDiscovery = SkillDiscovery.Service.of({ pull: () => Effect.succeed([]) })
+const emptyDiscovery = SkillDiscovery.Service.of({
+  pull: () => Effect.succeed({ directories: [], indexStatus: "loaded" }),
+})
 const watcherLayer = Watcher.testLayer
 const it = testEffect(
   Layer.merge(AppNodeBuilder.build(LayerNode.group([Skill.node, Bus.node, FSUtil.node])), watcherLayer),
@@ -218,25 +220,31 @@ describe("ConfigSkillPlugin.Plugin", () => {
         Effect.gen(function* () {
           const first = path.join(tmp.path, "first")
           const second = path.join(tmp.path, "second")
-          const url = "https://skills:private@example.test/skills/"
+          const url = "https://example.test/skills/"
           yield* Effect.promise(async () => {
             await fs.mkdir(path.join(first, "review"), { recursive: true })
             await fs.mkdir(path.join(first, ".hidden"))
             await fs.mkdir(path.join(second, "deploy"), { recursive: true })
             await fs.mkdir(path.join(second, "review"), { recursive: true })
+            await fs.mkdir(path.join(second, "invalid"))
             await write(first, "review", "First")
             await write(first, ".hidden", "Hidden")
             await write(second, "deploy", "Deploy")
             await write(second, "review", "Second")
+            await fs.writeFile(path.join(second, "invalid", "SKILL.md"), "---\nname: [invalid]\n---\n")
           })
           const pulls: string[] = []
           const discovery = SkillDiscovery.Service.of({
             pull: (url) => {
               pulls.push(url)
-              return Effect.succeed([
-                AbsolutePath.make(path.join(second, "deploy")),
-                AbsolutePath.make(path.join(second, "review")),
-              ])
+              return Effect.succeed({
+                directories: [
+                  AbsolutePath.make(path.join(second, "deploy")),
+                  AbsolutePath.make(path.join(second, "review")),
+                  AbsolutePath.make(path.join(second, "invalid")),
+                ],
+                indexStatus: "loaded",
+              })
             },
           })
 
@@ -253,15 +261,18 @@ describe("ConfigSkillPlugin.Plugin", () => {
               { type: "configured", roots: [{ path: AbsolutePath.make(first), exists: true }] },
               {
                 type: "remote",
+                indexStatus: "loaded",
                 roots: [
-                  { path: AbsolutePath.make(path.join(second, "deploy")), exists: true },
-                  { path: AbsolutePath.make(path.join(second, "review")), exists: true },
+                  { path: "deploy", exists: true },
+                  { path: "review", exists: true },
+                  { path: "invalid", exists: true },
                 ],
               },
             ],
             rejected: [
               { path: AbsolutePath.make(path.join(first, ".hidden")), reason: "hidden" },
               { path: AbsolutePath.make(path.join(first, "review", "SKILL.md")), reason: "duplicate-id" },
+              { path: path.join("invalid", "SKILL.md"), reason: "frontmatter" },
             ],
           })
         }),
@@ -316,6 +327,11 @@ describe("ConfigSkillPlugin.Plugin", () => {
 
           const skill = yield* start([tmp.path, url], tmp.path, discovery)
           expect((yield* skill.list()).find((item) => item.id === "review")?.description).toBe("Available")
+          expect((yield* skill.discovery()).sources).toContainEqual({
+            type: "remote",
+            indexStatus: "failed",
+            roots: [],
+          })
         }),
       ),
     ),
@@ -531,7 +547,9 @@ describe("ConfigSkillPlugin.Plugin", () => {
           const discovery = SkillDiscovery.Service.of({
             pull: () =>
               Effect.suspend(() =>
-                pulls++ === 0 ? Effect.die("offline") : Effect.succeed([AbsolutePath.make(review)]),
+                pulls++ === 0
+                  ? Effect.die("offline")
+                  : Effect.succeed({ directories: [AbsolutePath.make(review)], indexStatus: "loaded" }),
               ),
           })
           const config = yield* Config.Test

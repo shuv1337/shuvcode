@@ -43,18 +43,22 @@ export const Discovery = Schema.Struct({
       type: Schema.Literals(["config-directory", "configured", "claude", "agents", "remote"]),
       roots: Schema.Array(
         Schema.Struct({
-          path: AbsolutePath.pipe(optional).annotate({
-            description: "Omitted for paths derived from configuration substitutions.",
+          path: Schema.String.annotate({
+            description: "A local path, a remote cache root name, or [redacted] for a sensitive source.",
           }),
           exists: Schema.Boolean.annotate({ description: "Whether this path was a directory at scan time." }),
         }),
-      ).annotate({ description: "Remote sources show only the downloaded cache roots, which may be empty." }),
+      ),
+      indexStatus: Schema.Literals(["loaded", "failed"]).pipe(optional).annotate({
+        description: "Whether a remote catalog index was read successfully, even if no roots were downloaded.",
+      }),
     }),
   ),
   rejected: Schema.Array(
     Schema.Struct({
-      path: AbsolutePath.pipe(optional).annotate({
-        description: "Omitted for paths derived from configuration substitutions.",
+      path: Schema.String.pipe(optional).annotate({
+        description:
+          "Local path or path relative to the remote catalog cache directory. Omitted for sensitive sources.",
       }),
       reason: Schema.Literals([
         "hidden",

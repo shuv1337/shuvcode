@@ -31037,17 +31037,21 @@
                     "type": "object",
                     "properties": {
                       "path": {
-                        "$ref": "#/components/schemas/AbsolutePath"
+                        "type": "string",
+                        "description": "A local path, a remote cache root name, or [redacted] for a sensitive source."
                       },
                       "exists": {
                         "type": "boolean",
                         "description": "Whether this path was a directory at scan time."
                       }
                     },
-                    "required": ["exists"],
+                    "required": ["path", "exists"],
                     "additionalProperties": false
-                  },
-                  "description": "Remote sources show only the downloaded cache roots, which may be empty."
+                  }
+                },
+                "indexStatus": {
+                  "type": "string",
+                  "enum": ["loaded", "failed"]
                 }
               },
               "required": ["type", "roots"],
@@ -31060,7 +31064,7 @@
               "type": "object",
               "properties": {
                 "path": {
-                  "$ref": "#/components/schemas/AbsolutePath"
+                  "type": "string"
                 },
                 "reason": {
                   "type": "string",
