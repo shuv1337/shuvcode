@@ -16,6 +16,7 @@ if (mode === "environment") {
   await writeFile(registration + ".environment", process.env.OPENCODE_SERVICE_ENV_TEST ?? "")
   await writeFile(registration + ".handoff", process.env.OPENCODE_PTY_HANDOFF ?? "null")
 }
+if (mode === "answer-before-register") await appendFile(registration + ".starts", process.pid + "\n")
 if (mode === "scope-payload") {
   await appendFile(registration + ".starts", process.pid + "\n")
   if (delay === "fail") {
@@ -77,8 +78,10 @@ const handoff = {
   ticket: crypto.randomUUID(),
   expiresAt: Date.now() + 30_000,
 }
+const publish = Promise.withResolvers<void>()
 const server = Bun.serve({
-  port: 0,
+  hostname: mode === "answer-before-register" ? "127.0.0.1" : undefined,
+  port: mode === "answer-before-register" ? Number(delay) : 0,
   async fetch(request): Promise<Response> {
     const pathname = new URL(request.url).pathname
     if (mode === "protocol" && pathname === "/api/experimental/persistent-pty/handoff") {
@@ -99,6 +102,7 @@ const server = Bun.serve({
     if (mode === "protocol" && (await Bun.file(registration + ".missing-health").exists()))
       return new Response(null, { status: 404 })
     requests += 1
+    if (mode === "answer-before-register" && requests === 3) publish.resolve()
     if (mode === "coordinated" && requests === 1) await writeFile(winnerProbed, "")
     if (mode === "starting") await writeFile(registration + ".status-request", "")
     if (mode === "hanging" || (mode === "slow" && requests <= 4) || controlled === "hang") {
@@ -134,6 +138,9 @@ if (controlled !== "hang") {
   process.on("SIGTERM", () => void shutdown("SIGTERM"))
   process.on("SIGINT", () => void shutdown("SIGINT"))
 }
+
+// Give ensure two complete health replies from the new PID while the old registration still exists.
+if (mode === "answer-before-register") await publish.promise
 
 await writeFile(
   registration + ".tmp",

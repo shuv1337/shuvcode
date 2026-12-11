@@ -68,6 +68,7 @@ export type Unanswered = {
   readonly count: number
   readonly until: number
   readonly onlyRefused: boolean
+  readonly stale?: boolean
 }
 
 export function requestTimeout(info: Info, previous: Unanswered | undefined, timing: EnsureTiming, now: number) {
@@ -100,9 +101,11 @@ export function decideUnanswered(
     observed.started +
       timing.unresponsiveRetryTimeouts.reduce((total, timeout) => total + timeout, timing.requestTimeout)
   const onlyRefused = observed.failure === "refused" && (prior?.onlyRefused ?? true)
-  const attempt = { info, owned: observed.owned, count, until, onlyRefused }
+  // A contender can answer with its own PID before publishing its registration.
+  const stale = prior?.stale === true || (!observed.owned && observed.now >= until && onlyRefused)
+  const attempt = { info, owned: observed.owned, count, until, onlyRefused, stale }
   if (!observed.owned && observed.now >= until) {
-    if (onlyRefused) return { _tag: "recruit-stale", attempt } as const
+    if (stale) return { _tag: "recruit-stale", attempt } as const
     return { _tag: "fail", error: unresponsiveError(info) } as const
   }
   const delay = observed.owned || timedOut ? 0 : Math.min(timing.requestTimeout, until - observed.now)

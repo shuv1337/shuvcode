@@ -79,12 +79,14 @@ export async function verifyBusyService(
 
 export async function verifyRefusedRegistration(
   ensure: (options: EnsureOptions, overrides: Partial<EnsureTiming>) => Promise<Endpoint>,
+  answerBeforeRegistration = false,
 ) {
   await using fixture = await serviceFixture()
   const foreign = fixture.spawn("graceful")
   await fixture.waitForFile()
   const listener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
   const url = listener.url.toString()
+  const port = listener.port
   await listener.stop(true)
   const registration = fixture.registration
   const stale = JSON.stringify({ url, pid: foreign.pid, version: "test" })
@@ -95,7 +97,9 @@ export async function verifyRefusedRegistration(
     {
       file: registration,
       version: "test",
-      command: fixture.command("delayed", "1"),
+      command: answerBeforeRegistration
+        ? fixture.command("answer-before-register", String(port))
+        : fixture.command("delayed", "1"),
       onStart: (reason) => {
         expect(reason).toBe("missing")
         atStart.push(readFileSync(registration, "utf8"))
@@ -107,6 +111,7 @@ export async function verifyRefusedRegistration(
   expect(atStart).toEqual([stale])
   expect(await fixture.starts()).toHaveLength(1)
   expect(endpoint.url).toBe((await Bun.file(registration).json()).url)
+  if (answerBeforeRegistration) expect(endpoint.url).toBe(url)
   expect(foreign.exitCode).toBeNull()
   expect(await fixture.signal()).toBeUndefined()
 }

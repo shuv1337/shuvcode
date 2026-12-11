@@ -118,6 +118,9 @@ test("rechecks the registration before a version-mismatch replacement with nativ
 test("recovers a consistently refused port without stopping the live registered PID", () =>
   verifyRefusedRegistration(ensure))
 
+test("recovers a refused registration when the contender answers before registering", () =>
+  verifyRefusedRegistration(ensure, true))
+
 test("rechecks the registration before recruiting", () => verifyRecruitmentRechecksRegistration(ensure))
 
 test("stop clears the registration on EPERM without escalating", () => verifyStopClearsDeniedPid(stop))

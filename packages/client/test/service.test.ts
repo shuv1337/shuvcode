@@ -40,7 +40,7 @@ test("a concurrent same-version start cannot invalidate a resolved endpoint", as
   )
   await fixture.waitForFile(registration + ".first-request")
 
-  const resolved = await run(ensure({ file: registration, version: "test" }))
+  const resolved = await run(ensure({ file: registration, version: "test", command: [] }))
   expect(resolved.url).toBe(original.url)
 
   await writeFile(registration + ".release", "")
@@ -195,6 +195,9 @@ test("rechecks the registration before a version-mismatch replacement", () =>
 
 test("recovers a consistently refused port without stopping the live registered PID", () =>
   verifyRefusedRegistration((options, timing) => run(ensure(options, timing))))
+
+test("recovers a refused registration when the contender answers before registering", () =>
+  verifyRefusedRegistration((options, timing) => run(ensure(options, timing)), true))
 
 test("rechecks the registration before recruiting", () =>
   verifyRecruitmentRechecksRegistration((options) => run(ensure(options))))
