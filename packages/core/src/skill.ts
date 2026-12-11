@@ -269,9 +269,15 @@ export type Editor = {
 export interface Interface extends State.Transformable<Editor> {
   readonly get: (id: ID) => Effect.Effect<Info | undefined>
   readonly snapshot: (id: ID) => Effect.Effect<Snapshot | undefined>
-  /** The skill's SKILL.md body, loaded when the skill doesn't have it inline. */
+  /**
+   * The current SKILL.md body. This lookup is not tied to an approval and may see a reload.
+   * @deprecated Use `snapshot(id).instructions` from the snapshot used for approval. Removed in the next minor.
+   */
   readonly content: (id: ID) => Effect.Effect<string, LoadError>
-  /** Paths of the skill's virtual files besides SKILL.md. */
+  /**
+   * The current virtual file paths besides SKILL.md. This lookup is not tied to an approval and may see a reload.
+   * @deprecated Use the approved snapshot's `files`. Removed in the next minor.
+   */
   readonly files: (id: ID) => Effect.Effect<ReadonlyArray<FilePath> | undefined>
   /**
    * One file of a skill by its path relative to the skill's folder, loaded when it isn't inline. `SKILL.md` is the

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { pathToFileURL } from "url"
-import { Effect, Exit, Layer, Result } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Result } from "effect"
 import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -131,11 +131,11 @@ const locationLayer = Layer.succeed(
 const unavailableImage = Layer.mock(Image.Service, {
   normalize: () => Effect.fail(new Image.ResizerUnavailableError()),
 })
-const readLayer = (imageLayer: Layer.Layer<Image.Service>) =>
+const readLayer = (imageLayer: Layer.Layer<Image.Service>, permissionOverride = permission) =>
   Layer.mergeAll(
     AppNodeBuilder.build(LayerNode.group([Tool.node, readToolNode, Skill.node]), [
       Environment.node.replace(environment),
-      Permission.node.replace(permission),
+      Permission.node.replace(permissionOverride),
       Config.node.replace(config),
       Image.node.replace(imageLayer),
       Location.node.replace(locationLayer),
@@ -1403,6 +1403,68 @@ describe("ReadTool", () => {
           }
         }),
       )
+    }),
+  )
+
+  live.effect("reads the approved virtual skill snapshot after the registry reloads", () =>
+    Effect.gen(function* () {
+      const requested = yield* Deferred.make<Permission.AssertInput>()
+      const approve = yield* Deferred.make<void>()
+      const approval = permissionLayer({
+        allows: () => Effect.succeed(true),
+        assert: (input) =>
+          input.action === "skill"
+            ? Deferred.succeed(requested, input).pipe(Effect.andThen(Deferred.await(approve)))
+            : Effect.void,
+      })
+      yield* Effect.gen(function* () {
+        const skills = yield* Skill.Service
+        const registry = yield* Tool.Service
+        const id = Skill.ID.make("docs:guide")
+        const filepath = Skill.uri(id, "notes.md")
+        const current = { version: "first", body: "Approved notes" }
+        yield* skills.transform((editor) =>
+          editor.add(
+            Skill.Info.make({
+              id,
+              name: Skill.Name.make("Guide"),
+              description: "Guide",
+              path: AbsolutePath.make(Skill.uri(id, Skill.manifest)),
+              content: "Guide",
+            }),
+            { "notes.md": Effect.succeed(current.body) },
+            { type: "mcp", server: "docs", version: current.version },
+          ),
+        )
+        const read = (callID: string) =>
+          executeTool(registry, {
+            sessionID,
+            ...toolIdentity,
+            call: { type: "tool-call", id: callID, name: "read", input: { path: filepath } },
+          })
+
+        const pending = yield* read("approved-read").pipe(Effect.forkChild({ startImmediately: true }))
+        const permission = yield* Effect.raceFirst(
+          Deferred.await(requested),
+          Fiber.join(pending).pipe(
+            Effect.flatMap((result) => Effect.die(new Error(`Read ended before approval: ${JSON.stringify(result)}`))),
+          ),
+        )
+        expect(permission).toMatchObject({ save: ["docs:guide@first"] })
+        current.version = "second"
+        current.body = "Replacement notes"
+        yield* skills.reload()
+        yield* Deferred.succeed(approve, undefined)
+
+        expect(yield* Fiber.join(pending)).toMatchObject({
+          status: "completed",
+          output: { type: "text", content: "Approved notes" },
+        })
+        expect(yield* read("next-read")).toMatchObject({
+          status: "completed",
+          output: { type: "text", content: "Replacement notes" },
+        })
+      }).pipe(Effect.provide(readLayer(imageLayer, approval)))
     }),
   )
 })

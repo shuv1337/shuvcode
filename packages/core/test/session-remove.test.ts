@@ -15,11 +15,15 @@ import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionProjector } from "@opencode/core/session/projector"
 import { SessionStore } from "@opencode/core/session/store"
 import { SessionEnvironment } from "@opencode/core/session/environment"
+import { SessionScratch } from "@opencode/core/session/scratch"
+import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { testEffect } from "./lib/effect"
 import { globalProjectNode } from "./lib/project"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { tempGlobalLayer } from "./fixture/global"
 
 const closed: Session.ID[] = []
 const transportScopes = new Set<Scope.Scope>()
@@ -45,11 +49,14 @@ const it = testEffect(
       SessionStore.node,
       SessionEnvironment.node,
       Session.node,
+      FSUtil.node,
+      Global.node,
       Instance.node,
       LocationServiceMap.node,
     ]),
     [
       Project.node.replace(globalProjectNode),
+      Global.node.replace(tempGlobalLayer),
       SessionExecution.node.replace(SessionExecution.noopLayer),
       SessionModelTransport.node.replace(transport),
       offlineModels,
@@ -65,6 +72,16 @@ describe("Session.remove", () => {
       const session = yield* Session.Service
       const parent = yield* session.create({ location })
       const child = yield* session.create({ parentID: parent.id })
+      const unrelated = yield* session.create({ location })
+      const database = yield* Database.Service
+      const global = yield* Global.Service
+      const fs = yield* FSUtil.Service
+      const root = SessionScratch.root(global.tmp, yield* Effect.fromNullishOr(database.storageKey))
+      const prepare = (id: Session.ID) =>
+        SessionScratch.prepare(fs, root, id).pipe(Effect.flatMap(Effect.fromNullishOr))
+      const parentScratch = yield* prepare(parent.id)
+      const childScratch = yield* prepare(child.id)
+      const unrelatedScratch = yield* prepare(unrelated.id)
       yield* session.environment({ sessionID: parent.id, variables: { SESSION_ENV: "parent" } })
       yield* session.environment({ sessionID: child.id, variables: { SESSION_ENV: "child" } })
       const locations = yield* LocationServiceMap.Service
@@ -73,7 +90,10 @@ describe("Session.remove", () => {
 
       yield* session.remove(parent.id)
 
-      expect((yield* session.list()).data).toEqual([])
+      expect((yield* session.list()).data.map((item) => item.id)).toEqual([unrelated.id])
+      expect(yield* fs.exists(parentScratch)).toBe(false)
+      expect(yield* fs.exists(childScratch)).toBe(false)
+      expect(yield* fs.isDir(unrelatedScratch)).toBe(true)
       expect(closed).toEqual([parent.id, child.id])
       const environments = yield* SessionEnvironment.Service
       expect(yield* environments.get(parent.id)).toBeUndefined()

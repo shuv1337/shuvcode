@@ -318,6 +318,59 @@ nativeIt.live("keeps a configured instruction glob watched after a rescan of an 
   }),
 )
 
+nativeIt.live("releases native watches for retired glob matches beyond the recovery window", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const workspace = path.join(tmp.path, "workspace")
+    const notes = path.join(tmp.path, "notes")
+    const retired = Array.from({ length: 24 }, (_, index) => path.join(notes, `${index}.md`))
+    const current = path.join(notes, "current.md")
+    const native = yield* Watcher.Native
+    const active = new Set<string>()
+    const watcher = Watcher.layer().pipe(
+      Layer.provide(
+        Layer.succeed(Watcher.Native, {
+          ...native,
+          subscribe: (input) =>
+            native.subscribe(input).pipe(
+              Effect.map((subscription) => {
+                if (!subscription || path.dirname(input.target) !== notes) return subscription
+                active.add(input.target)
+                return {
+                  unsubscribe: async () => {
+                    await subscription.unsubscribe()
+                    active.delete(input.target)
+                  },
+                }
+              }),
+            ),
+        }),
+      ),
+    )
+    yield* Effect.promise(async () => {
+      await Bun.write(
+        path.join(workspace, "opencode.json"),
+        JSON.stringify({ instructions: [path.join(notes, "*.md")] }),
+      )
+      await Promise.all([...retired, current].map((file) => Bun.write(file, "notes")))
+    })
+    yield* Effect.gen(function* () {
+      const map = yield* locations(path.join(tmp.path, "home"), path.join(tmp.path, "global"))
+      const context = yield* instance(map, workspace)
+      const list = InstructionDiscovery.Service.use((discovery) => discovery.list()).pipe(
+        Effect.provideContext(context),
+      )
+      expect(yield* list).toHaveLength(25)
+      yield* waitUntil(Effect.sync(() => active.size === 25))
+
+      yield* Effect.promise(() => Promise.all(retired.map((file) => fs.rm(file))))
+      yield* waitUntil(list.pipe(Effect.map((files) => Array.isArray(files) && files.length === 1)))
+      expect(active.size).toBeLessThanOrEqual(17)
+      expect(active.has(current)).toBe(true)
+    }).pipe(Effect.provide(watcher))
+  }),
+)
+
 nativeIt.live("keeps unrelated child creates and deletes out of config reloads across a shared root replacement", () =>
   Effect.gen(function* () {
     const tmp = yield* tmpdirScoped()

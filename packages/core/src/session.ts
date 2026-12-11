@@ -66,6 +66,9 @@ import { Session } from "./session/session.js"
 import { SessionDiff, TurnRangeError } from "./session/diff.js"
 import { LocationServiceMap } from "./location-service-map.js"
 import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
+import { EnvironmentHost } from "./environment/host.js"
+import { SessionScratch } from "./session/scratch.js"
 import type { EventLog } from "@opencode/schema/event-log"
 import type { FileDiff } from "@opencode/schema/file-diff"
 import { Job } from "./job.js"
@@ -298,6 +301,13 @@ const layer = Layer.effect(
     const app = yield* App.Service
     const database = yield* Database.Service
     const db = database.db
+    const fs = yield* FSUtil.Service
+    const global = yield* Global.Service
+    const host = yield* EnvironmentHost.Service
+    const scratch =
+      host.available && database.storageKey !== undefined
+        ? SessionScratch.root(global.tmp, database.storageKey)
+        : undefined
     const bus = yield* Bus.Service
     const projects = yield* Project.Service
     const execution = yield* SessionExecution.Service
@@ -460,6 +470,7 @@ const layer = Layer.effect(
         // lifecycle write then fails on the deleted row.
         yield* environments.clear(sessionID)
         yield* bus.publish(SessionEvent.Deleted, { sessionID })
+        if (scratch) yield* SessionScratch.remove(fs, scratch, sessionID)
         yield* bus.remove(sessionID)
         yield* Effect.forEach(children, (child) => result.remove(child.id), { concurrency: 1, discard: true })
       }),
@@ -665,6 +676,8 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     SessionProjector.node,
     LocationServiceMap.node,
     FSUtil.node,
+    Global.node,
+    EnvironmentHost.node,
     App.node,
   ],
 })

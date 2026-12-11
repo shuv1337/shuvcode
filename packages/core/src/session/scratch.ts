@@ -1,34 +1,35 @@
 export * as SessionScratch from "./scratch.js"
 
-import { SessionEvent } from "@opencode/schema/session-event"
 import type { SessionID } from "@opencode/schema/session-id"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Hash } from "@opencode/util/hash"
-import { DateTime, Duration, Effect, Layer, Option, Stream } from "effect"
+import { DateTime, Duration, Effect, Layer, Option, Scope } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import type { File } from "effect/FileSystem"
 import path from "path"
-import { Bus } from "../bus.js"
+import { Database } from "../database/database.js"
 import { EnvironmentHost } from "../environment/host.js"
 import { FileRetention } from "../file-retention.js"
 import { Job } from "../job.js"
 import { SessionStore } from "./store.js"
 
 const RETENTION = Duration.hours(24)
-const scratchRoot = (tmp: string) => path.join(tmp, "sessions")
+// The keep-list belongs to one database, including when servers override their channel's default path.
+export const root = (tmp: string, storageKey: string) => path.join(tmp, "sessions", `db-${Hash.sha256(storageKey)}`)
 const directoryName = (sessionID: SessionID) => Hash.sha256(sessionID)
 
 export const prepare = Effect.fn("SessionScratch.prepare")(function* (
   fs: FSUtil.Interface,
-  tmp: string,
+  root: string,
   sessionID: SessionID,
 ) {
-  const root = scratchRoot(tmp)
   const directory = path.join(root, directoryName(sessionID))
   // The OS temp cleaner can remove the shared temp root while a server keeps running.
-  yield* fs.ensureDir(tmp)
+  const sessions = path.dirname(root)
+  yield* fs.ensureDir(path.dirname(sessions))
+  if (!(yield* ensurePrivateDirectory(fs, sessions))) return
   if (!(yield* ensurePrivateDirectory(fs, root))) return
   if (!(yield* ensurePrivateDirectory(fs, directory))) return
   const now = yield* DateTime.nowAsDate
@@ -74,12 +75,13 @@ const logCleanup = (directory: string, error: PlatformError) =>
 
 export const sweep = Effect.fn("SessionScratch.sweep")(function* (
   fs: FSUtil.Interface,
-  tmp: string,
+  root: string,
   active: Effect.Effect<Iterable<SessionID>>,
 ) {
-  const root = scratchRoot(tmp)
   yield* Effect.gen(function* () {
+    if ((yield* fs.lstat(path.dirname(root))).type !== "Directory") return
     if ((yield* fs.lstat(root)).type !== "Directory") return
+    // Non-hex entries inside the database's sessions directory are never swept.
     const entries = (yield* fs.readDirectoryEntries(root)).filter(
       (entry) => entry.type === "Directory" && /^[0-9a-f]{64}$/.test(entry.name),
     )
@@ -107,12 +109,12 @@ export const sweep = Effect.fn("SessionScratch.sweep")(function* (
 
 export const remove = Effect.fn("SessionScratch.remove")(function* (
   fs: FSUtil.Interface,
-  tmp: string,
+  root: string,
   sessionID: SessionID,
 ) {
-  const root = scratchRoot(tmp)
   const directory = path.join(root, directoryName(sessionID))
   yield* Effect.gen(function* () {
+    if ((yield* fs.lstat(path.dirname(root))).type !== "Directory") return
     if ((yield* fs.lstat(root)).type !== "Directory") return
     if ((yield* fs.lstat(directory)).type !== "Directory") return
     yield* fs.remove(directory, { recursive: true, force: true })
@@ -127,7 +129,20 @@ export const node = makeGlobalNode({
       if (!host.available) return
       const fs = yield* FSUtil.Service
       const global = yield* Global.Service
-      const bus = yield* Bus.Service
+      const database = yield* Database.Service
+      if (database.storageKey === undefined) return
+      const directory = root(global.tmp, database.storageKey)
+      if (database.ephemeralScope) {
+        // Jobs and the sweep depend on the database and stop before its scope closes.
+        yield* Scope.addFinalizer(
+          database.ephemeralScope,
+          Effect.gen(function* () {
+            if ((yield* fs.lstat(path.dirname(directory))).type !== "Directory") return
+            if ((yield* fs.lstat(directory)).type !== "Directory") return
+            yield* fs.remove(directory, { recursive: true, force: true })
+          }).pipe(Effect.catch((error) => logCleanup(directory, error))),
+        )
+      }
       const store = yield* SessionStore.Service
       const jobs = yield* Job.Service
       const active = Effect.gen(function* () {
@@ -141,16 +156,12 @@ export const node = makeGlobalNode({
           }),
         ]
       })
-      yield* bus.subscribe(SessionEvent.Deleted).pipe(
-        Stream.runForEach((event) => remove(fs, global.tmp, event.data.sessionID)),
-        Effect.forkScoped({ startImmediately: true }),
-      )
       yield* FileRetention.hourly(
-        sweep(fs, global.tmp, active).pipe(
+        sweep(fs, directory, active).pipe(
           Effect.catchDefect((defect) => Effect.logWarning("failed to sweep session scratch directories", { defect })),
         ),
       )
     }),
   ),
-  deps: [EnvironmentHost.node, FSUtil.node, Global.node, Bus.node, SessionStore.node, Job.node],
+  deps: [EnvironmentHost.node, FSUtil.node, Global.node, Database.node, SessionStore.node, Job.node],
 })

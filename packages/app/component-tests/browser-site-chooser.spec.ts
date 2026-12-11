@@ -600,16 +600,19 @@ test("the offer card has a title and no paragraph, and its Import brings both", 
 })
 
 // The pane's sign-in bar says what an import brought for a few seconds, then goes by itself; Close ends it sooner.
-test("the sign-in bar's import confirmation goes by itself after 5 seconds, and Close ends it sooner", async ({ page }) => {
-  await page.clock.install()
+test("the sign-in bar's import confirmation goes by itself after 5 seconds, and Close ends it sooner", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") })
+  await page.clock.pauseAt(new Date("2026-01-01T01:00:00Z"))
   // No history in this profile: the line names the sign-ins alone.
   const { record, confirmation, importing } = await offer(page, { sites: 5, skipped: 318 })
   await expect(confirmation).toHaveCount(0)
 
   // Close ends it at once, and only once: the timer it no longer needs does not report a second close.
   await importing.click()
-  await expect(confirmation).toBeVisible()
   await expect(record).toHaveAttribute("data-imported", "1")
+  await expect(confirmation).toBeVisible()
   await confirmation.getByRole("button", { name: "Close", exact: true }).click()
   await expect(confirmation).toHaveCount(0)
   await expect(record).toHaveAttribute("data-closes", "1")
@@ -618,11 +621,12 @@ test("the sign-in bar's import confirmation goes by itself after 5 seconds, and 
 
   // Left alone, it goes after 5 seconds.
   await importing.click()
+  await expect(record).toHaveAttribute("data-imported", "2")
   await expect(confirmation).toBeVisible()
-  await page.clock.runFor(4_900)
+  await page.clock.runFor(4_999)
   await expect(confirmation).toBeVisible()
   await expect(record).toHaveAttribute("data-closes", "1")
-  await page.clock.runFor(200)
+  await page.clock.runFor(1)
   await expect(confirmation).toHaveCount(0)
   await expect(record).toHaveAttribute("data-closes", "2")
 })

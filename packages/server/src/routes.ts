@@ -74,7 +74,7 @@ import { formLocationLayer } from "./middleware/form-location"
 import { sessionLocationLayer } from "./middleware/session-location"
 import { ServerInfo } from "./server-info"
 import { REDACTED_URL_PARAMS } from "./request-tracing"
-import type { EmbeddedRoutesOptions, ServerOptions } from "./options"
+import { resolveTemporaryRoot, type EmbeddedRoutesOptions, type ServerOptions } from "./options"
 
 const applicationServiceNodes = [
   App.node,
@@ -173,6 +173,7 @@ function makeRoutes(
   overrides: LayerNode.Replacements,
 ) {
   const auth = ServerAuth.Config.configLayer({ password })
+  const tmp = resolveTemporaryRoot(options.fs?.tmp)
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
   // server's own credential, added here after the script handed the request over, so the script never sees it.
   const credential = Option.map(password, (value) => `Basic ${Base64.encode(`opencode:${value}`)}`)
@@ -205,7 +206,12 @@ function makeRoutes(
     Watcher.node.replace(Watcher.configured({ enabled: options.fs?.filewatcher })),
     FileWatch.node.replace(FileWatch.configured({ enabled: options.fs?.filewatcher })),
     FileSystemSearch.node.replace(FileSystemSearch.configured({ fff: options.fs?.fff })),
-    Global.node.replace(Global.layerWith(options.config?.directory ? { config: options.config.directory } : {})),
+    Global.node.replace(
+      Global.layerWith({
+        ...(options.config?.directory ? { config: options.config.directory } : {}),
+        ...(tmp !== undefined ? { tmp } : {}),
+      }),
+    ),
     Config.node.replace(
       Config.configured({
         project: options.config?.project,

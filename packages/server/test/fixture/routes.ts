@@ -7,6 +7,7 @@ import { Context, Effect, Layer } from "effect"
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import type { ServerOptions } from "../../src/options"
 import { createRoutes } from "../../src/routes"
+import { tmpdirScoped } from "../../../core/test/fixture/tmpdir"
 
 // The server never waits for a Location's plugins to load. A test that sets up a Location does, so it can
 // exercise plugin-provided entries without polling.
@@ -24,8 +25,11 @@ export const serveRoutes = Effect.fnUntraced(function* (
   options: ServerOptions,
   overrides: LayerNode.Replacements = [],
 ) {
+  const temporary = yield* tmpdirScoped()
   const context = yield* Layer.build(
-    createRoutes(options, () => [], overrides).pipe(Layer.provide(HttpServer.layerServices)),
+    createRoutes({ ...options, fs: { tmp: temporary.path, ...options.fs } }, () => [], overrides).pipe(
+      Layer.provide(HttpServer.layerServices),
+    ),
   )
   const handler = Context.get(context, HttpRouter.HttpRouter).asHttpEffect().pipe(HttpEffect.toWebHandlerWith(context))
   return {

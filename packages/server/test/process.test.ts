@@ -1,7 +1,9 @@
 import { expect } from "bun:test"
 import { Effect } from "effect"
 import { createConnection } from "node:net"
+import path from "node:path"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerAuth } from "../src/auth"
 import { ServerProcess } from "../src/process"
@@ -245,23 +247,35 @@ async function readUntil(reader: ReadableStreamDefaultReader<Uint8Array>, expect
 it.live("server info lists remote URLs alongside local addresses while they are available", () =>
   Effect.gen(function* () {
     const remote = { urls: ["https://example.opentunnel.xyz"] as ReadonlyArray<string> }
+    const tmp = path.join((yield* tmpdirScoped()).path, "host-tmp")
+    const info = (base: string) =>
+      Effect.promise(() =>
+        fetch(new URL("/api/info", base), { headers: { authorization: `Basic ${btoa("opencode:secret")}` } }).then(
+          (response) => response.json() as Promise<{ urls: ReadonlyArray<string>; paths: { tmp: string } }>,
+        ),
+      )
     const server = yield* ServerProcess.start<never, never>(
-      { hostname: "127.0.0.1", port: 0, password: "secret", database: { path: ":memory:" } },
-      undefined,
+      {
+        hostname: "127.0.0.1",
+        port: 0,
+        password: "secret",
+        database: { path: ":memory:" },
+        fs: { tmp: path.relative(process.cwd(), tmp) },
+      },
+      {
+        onListen: (address) =>
+          Effect.gen(function* () {
+            expect(yield* info(HttpServer.formatAddress(address))).toMatchObject({ paths: { tmp } })
+            return Effect.void
+          }),
+      },
       undefined,
       () => remote.urls,
     )
     const base = HttpServer.formatAddress(server.address)
-    const info = () =>
-      Effect.promise(() =>
-        fetch(new URL("/api/info", base), { headers: { authorization: `Basic ${btoa("opencode:secret")}` } }).then(
-          (response) => response.json() as Promise<{ urls: ReadonlyArray<string> }>,
-        ),
-      )
-
-    expect((yield* info()).urls).toEqual([base, "https://example.opentunnel.xyz"])
+    expect(yield* info(base)).toMatchObject({ urls: [base, "https://example.opentunnel.xyz"], paths: { tmp } })
     remote.urls = []
-    expect((yield* info()).urls).toEqual([base])
+    expect((yield* info(base)).urls).toEqual([base])
   }),
 )
 

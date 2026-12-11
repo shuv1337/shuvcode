@@ -5,6 +5,7 @@ import { Context, DateTime, Effect, Layer, Schema } from "effect"
 import type { SessionID } from "@opencode/schema/session-id"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { Database } from "../database/database.js"
 import { Location } from "../location.js"
 import { SessionScratch } from "../session/scratch.js"
 import { Instructions } from "./index.js"
@@ -28,8 +29,10 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const global = yield* Global.Service
+    const database = yield* Database.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
+    const scratch = database.storageKey === undefined ? undefined : SessionScratch.root(global.tmp, database.storageKey)
     return Service.of({
       load: (input) =>
         Effect.succeed(
@@ -48,8 +51,8 @@ const layer = Layer.effect(
               codec: Schema.toCodecJson(Schema.String),
               read: Effect.gen(function* () {
                 const temporary =
-                  input?.sessionID && !input.cwd?.machine
-                    ? yield* SessionScratch.prepare(fs, global.tmp, input.sessionID).pipe(
+                  scratch && input?.sessionID && !input.cwd?.machine
+                    ? yield* SessionScratch.prepare(fs, scratch, input.sessionID).pipe(
                         Effect.orElseSucceed(() => undefined),
                       )
                     : undefined
@@ -114,4 +117,8 @@ const preferTemporary = (directory: string | undefined) =>
       ]
     : []
 
-export const node = makeLocationNode({ service: Service, layer, deps: [FSUtil.node, Global.node, Location.node] })
+export const node = makeLocationNode({
+  service: Service,
+  layer,
+  deps: [Database.node, FSUtil.node, Global.node, Location.node],
+})
