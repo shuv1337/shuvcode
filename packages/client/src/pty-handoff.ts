@@ -3,7 +3,7 @@ export * as PtyHandoff from "./pty-handoff.js"
 import type { PersistentPty } from "@opencode/schema/persistent-pty"
 import { readFile, rename, rm, writeFile } from "node:fs/promises"
 import type { Info } from "./service.js"
-import { headers } from "./service-probe.js"
+import { headers, same } from "./service-probe.js"
 
 type Sidecar = {
   readonly source: Pick<Info, "id" | "pid" | "url">
@@ -20,7 +20,7 @@ const HANDOFF_TIMEOUT = 3_000
  */
 export async function prepare(file: string, info: Info, timeout: number) {
   const existing = await read(file)
-  if (existing !== undefined && existing.expiresAt > Date.now() && same(existing.source, info)) return
+  if (existing !== undefined && existing.expiresAt > Date.now() && sameSource(existing.source, info)) return
   const { OpenCode } = await import("./promise/index.js")
   const client = OpenCode.make({
     baseUrl: info.url,
@@ -35,7 +35,9 @@ export async function prepare(file: string, info: Info, timeout: number) {
     .catch(async (cause: unknown) => {
       // Another caller may already have prepared and stopped this server.
       const concurrent = await read(file)
-      if (concurrent !== undefined && concurrent.expiresAt > Date.now() && same(concurrent.source, info)) return
+      if (concurrent !== undefined && concurrent.expiresAt > Date.now() && sameSource(concurrent.source, info)) return
+      // A successor can already be serving the same URL by the time handoff fails.
+      if (!same(await registration(file), info)) return
       console.warn(
         "Background service cannot hand off persistent terminals; shutting them down before replacement",
         cause,
@@ -69,16 +71,26 @@ async function publish(file: string, info: Info, handoff: PersistentPty.Handoff 
     } satisfies Sidecar),
     { mode: 0o600, flag: "wx" },
   )
-  await rename(temporary, file + ".pty-handoff").finally(() => rm(temporary, { force: true }))
+  try {
+    if (same(await registration(file), info)) await rename(temporary, file + ".pty-handoff")
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
+
+function registration(file: string): Promise<Info | undefined> {
+  return readFile(file, "utf8")
+    .then((text) => JSON.parse(text) ?? undefined)
+    .catch(() => undefined)
 }
 
 export async function environment(file: string, env?: Readonly<Record<string, string>>) {
   const record = await read(file)
-  const current: Info | undefined = await readFile(file, "utf8")
-    .then((text) => JSON.parse(text))
-    .catch(() => undefined)
+  const current = await registration(file)
   const handoff =
-    record !== undefined && record.expiresAt > Date.now() && (current === undefined || same(record.source, current))
+    record !== undefined &&
+    record.expiresAt > Date.now() &&
+    (current === undefined || sameSource(record.source, current))
       ? record.handoff
       : undefined
   return { ...env, OPENCODE_PTY_HANDOFF: handoff == null ? undefined : JSON.stringify(handoff) }
@@ -86,7 +98,7 @@ export async function environment(file: string, env?: Readonly<Record<string, st
 
 export async function complete(file: string, info: Info) {
   const record = await read(file)
-  if (record !== undefined && !same(record.source, info)) await clear(file)
+  if (record !== undefined && !sameSource(record.source, info)) await clear(file)
 }
 
 export async function clear(file: string) {
@@ -115,7 +127,7 @@ async function read(file: string): Promise<Sidecar | undefined> {
   }
 }
 
-function same(left: Sidecar["source"], right: Info) {
+function sameSource(left: Sidecar["source"], right: Info) {
   return left.id === right.id && left.pid === right.pid && left.url === right.url
 }
 
