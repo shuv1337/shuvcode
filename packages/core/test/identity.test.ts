@@ -414,11 +414,12 @@ describe("Identity", () => {
       const hour = 60 * 60 * 1000
 
       idp.state.expiresIn = undefined
-      idp.state.accessJwt = 600
+      const jwtExpiry = seconds(600)
+      idp.state.accessExpiresAt = jwtExpiry
       yield* signIn()
-      expect((yield* saved()).value.expires).toBe(seconds(600) * 1000)
+      expect((yield* saved()).value.expires).toBe(jwtExpiry * 1000)
 
-      idp.state.accessJwt = undefined
+      idp.state.accessExpiresAt = undefined
       const before = Date.now()
       yield* signIn()
       const opaque = (yield* saved()).value.expires

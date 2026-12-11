@@ -16,8 +16,8 @@ export const identityProvider = () => {
     idExpiresIn: 3600,
     /** Whether a refresh returns a new ID token. */
     idOnRefresh: true,
-    /** Issues a JWT access token that expires after this many seconds instead of an opaque one. */
-    accessJwt: undefined as number | undefined,
+    /** Issues a JWT access token with this Unix-second expiry instead of an opaque one. */
+    accessExpiresAt: undefined as number | undefined,
     refreshToken: true,
     issued: 0,
   }
@@ -52,9 +52,9 @@ export const identityProvider = () => {
         state.issued++
         return Response.json({
           access_token:
-            state.accessJwt === undefined
+            state.accessExpiresAt === undefined
               ? `access-${state.issued}`
-              : jwt({ n: state.issued, exp: seconds(state.accessJwt) }),
+              : jwt({ n: state.issued, exp: state.accessExpiresAt }),
           ...(refreshing && !state.idOnRefresh
             ? {}
             : {

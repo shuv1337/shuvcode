@@ -426,6 +426,50 @@ describe("redactConfigEntries", () => {
   const document = (info: unknown) =>
     Schema.decodeUnknownSync(Config.Document)({ type: "document", path: "/tmp/opencode.json", info })
 
+  test("classifies every top-level Config.Info field for redaction", () => {
+    // Fields with credential-bearing values handled by redactConfigInfo.
+    const redacted = [
+      "agents",
+      "enterprise",
+      "experimental",
+      "formatter",
+      "identities",
+      "instructions",
+      "lsp",
+      "mcp",
+      "permissions",
+      "plugins",
+      "policies",
+      "providers",
+      "references",
+      "skills",
+    ]
+    // Fields without credential settings. Free text (e.g. command templates and warming prompts) is passed through.
+    const safe = [
+      "$schema",
+      "automations",
+      "commands",
+      "compaction",
+      "default_agent",
+      "media",
+      "model",
+      "share",
+      "shell",
+      "snapshots",
+      "timezone",
+      "tool_output",
+      "update",
+      "username",
+      "warming",
+      "watcher",
+      "websearch",
+      "worktree",
+    ]
+    expect([...redacted, ...safe].sort(), "Classify each Config.Info field as redacted or safe").toEqual(
+      Object.keys(Config.Info.fields).sort(),
+    )
+  })
+
   test("redacts every secret-bearing config field and keeps what clients read", () => {
     const input = document({
       shell: "/bin/zsh",
