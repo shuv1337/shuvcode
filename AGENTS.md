@@ -1,4 +1,5 @@
-- After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client` to regenerate the Protocol OpenAPI document and API skill before the clients. Do not edit generated files directly.
+- After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client` to regenerate the Protocol OpenAPI document and API skill before the TypeScript and Rust clients (Rust generation requires `rustfmt`). Do not edit generated files directly.
+- Keep `@opencode/ai` (`packages/ai`) and `opencode-ai` (`packages/ai-rs`) in sync at all times; see `packages/ai/AGENTS.md` and `packages/ai-rs/AGENTS.md`.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server; `sdk` composes Client, Core, and Server.
 - Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, and related generated client surfaces when required.
 - This repository does not use Changesets. Do not add `.changeset` files; follow the existing release workflow instead.

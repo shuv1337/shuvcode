@@ -1,4 +1,5 @@
 export { EvaluationClient, Service } from "./experimental/evaluation-client.js"
+export { typesafeEvaluationModel } from "./experimental/typesafe-evaluation.js"
 export {
   BooleanAnswer,
   BooleanQuestion,
@@ -35,7 +36,6 @@ export type {
   ExtractionField,
   ExtractionFields,
   ExtractionModel,
-  ExtractionModelOptions,
   ExtractionOptions,
   ExtractionRequest,
   ExtractionRequestInput,

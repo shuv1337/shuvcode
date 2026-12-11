@@ -4,6 +4,12 @@ import { Usage, type Cost } from "../src/schema/index.js"
 
 const cases: ReadonlyArray<readonly [name: string, cost: Cost, usage: Usage, usd: number]> = [
   [
+    "an override with unset combinators",
+    { text: { input: { price: 2, overrides: [{ when: { all: undefined, context: { gt: 1000 } }, price: 4 }] } } },
+    new Usage({ inputTokens: 2000 }),
+    (2000 * 4) / 1_000_000,
+  ],
+  [
     "per-token prices with cache reads, the first cache write lifetime and reasoning at the output price",
     { text: { input: { price: 2, cache: { read: 0.2, write: { "5m": 2.5, "1h": 4 } } }, output: { price: 10 } } },
     new Usage({
@@ -45,6 +51,33 @@ const cases: ReadonlyArray<readonly [name: string, cost: Cost, usage: Usage, usd
     { image: { output: { price: 0.04, unit: "image" } }, audio: { input: { price: 0.001, unit: "second" } } },
     new Usage({ image: { output: { images: 2 } }, audio: { input: { seconds: 30 } } }),
     2 * 0.04 + 30 * 0.001,
+  ],
+  [
+    "clamps negative fresh input, visible output, and media-subtracted tokens to zero",
+    {
+      text: { input: { price: 10, cache: { read: 1 } }, output: { price: 30, reasoning: 5 } },
+      image: { input: { price: 2 } },
+    },
+    new Usage({
+      inputTokens: 100,
+      cacheReadInputTokens: 200,
+      outputTokens: 10,
+      reasoningTokens: 50,
+      image: { input: { tokens: 20 } },
+    }),
+    (200 * 1 + 50 * 5 + 20 * 2) / 1_000_000,
+  ],
+  [
+    "clamps fresh input to zero when media input tokens exceed text input tokens",
+    {
+      text: { input: { price: 10 } },
+      image: { input: { price: 2 } },
+    },
+    new Usage({
+      inputTokens: 100,
+      image: { input: { tokens: 200 } },
+    }),
+    (200 * 2) / 1_000_000,
   ],
 ]
 

@@ -1,16 +1,16 @@
 export * as JevTool from "./jev.js"
 
-import { type AIError, ToolFailure } from "@opencode/ai"
+import { type AIError, Secret, ToolFailure } from "@opencode/ai/effect"
 import {
   Evaluation,
   EvaluationAnswer,
   EvaluationClient,
   EvaluationInput,
   EvaluationQuestion,
+  typesafeEvaluationModel,
 } from "@opencode/ai/experimental"
-import { TypeSafeAI } from "@opencode/ai/providers/typesafe-ai"
 import type { Context } from "@opencode/plugin/effect/plugin"
-import { Effect, Redacted, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Permission } from "../../permission.js"
@@ -104,7 +104,7 @@ export const Plugin = {
                 source: { type: "tool", messageID: context.messageID, id: context.id },
               })
               const response = yield* Evaluation.run({
-                model: TypeSafeAI.evaluation(model, { apiKey: Redacted.make(credential.key) }),
+                model: typesafeEvaluationModel(model, { apiKey: Secret.make(credential.key) }),
                 state: input.state,
                 questions: input.questions,
               }).pipe(

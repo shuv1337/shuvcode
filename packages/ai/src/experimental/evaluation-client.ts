@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from "effect"
 import { RequestExecutor } from "../route/executor.js"
-import { AIError, InvalidProviderOutputError, mergeTransport } from "../schema/index.js"
+import { AIError, InvalidOutput, mergeTransport } from "../schema/index.js"
 import { sanitizeSurrogates } from "../utils/sanitize.js"
 import {
   type EvaluationOptions,
@@ -74,7 +74,7 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Http> = Layer.ef
                 return Effect.succeed(response as EvaluationResponseFor<typeof request.questions>)
               return Effect.fail(
                 new AIError({
-                  reason: new InvalidProviderOutputError({
+                  reason: new InvalidOutput({
                     route: request.model.route.id,
                     message: "Evaluation answers do not match the requested questions",
                     cause: response.answers,

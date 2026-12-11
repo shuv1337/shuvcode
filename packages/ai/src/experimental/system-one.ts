@@ -16,8 +16,8 @@ import { JsonObject, ProviderShared } from "../protocols/shared.js"
 import {
   AIError,
   type HttpOptions,
-  InvalidProviderOutputError,
-  InvalidRequestError,
+  InvalidOutput,
+  InvalidRequest,
   ModelID,
   NativeMetadata,
   Usage,
@@ -117,9 +117,7 @@ export const model = <Options extends EvaluationOptions = EvaluationOptions>(cfg
               Object.entries(req.questions).map(([id, x]) => [id, x.type === "boolean" ? { ...x, type: "noul" } : x]),
             ),
           }).pipe(
-            Effect.mapError(
-              (cause) => new AIError({ reason: new InvalidRequestError({ message: cause.message, cause }) }),
-            ),
+            Effect.mapError((cause) => new AIError({ reason: new InvalidRequest({ message: cause.message, cause }) })),
           )
           const headers = yield* Auth.toEffect(cfg.auth)({
             request: req,
@@ -136,7 +134,7 @@ export const model = <Options extends EvaluationOptions = EvaluationOptions>(cfg
           )
           const http = RequestExecutor.responseHttp(res)
           const fail = (message: string, cause: unknown, body?: string) =>
-            new AIError({ reason: new InvalidProviderOutputError({ route: "system-one", message, body, http, cause }) })
+            new AIError({ reason: new InvalidOutput({ route: "system-one", message, body, http, cause }) })
           const text = yield* res.text.pipe(
             Effect.mapError((cause) => fail("Failed to read the System One response", cause)),
           )
@@ -184,11 +182,7 @@ export const model = <Options extends EvaluationOptions = EvaluationOptions>(cfg
               ? new Usage({
                   inputTokens: data.usage.input_tokens,
                   outputTokens: data.usage.output_tokens,
-                  totalTokens: ProviderShared.totalTokens(
-                    data.usage.input_tokens,
-                    data.usage.output_tokens,
-                    undefined,
-                  ),
+                  totalTokens: ProviderShared.totalTokens(data.usage.input_tokens, data.usage.output_tokens, undefined),
                   native: { [cfg.providerMetadataKey]: data.usage },
                 })
               : undefined,

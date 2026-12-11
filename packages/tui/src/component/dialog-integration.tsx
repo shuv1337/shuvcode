@@ -1,5 +1,4 @@
 import { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
 import type {
   ConnectionInfo,
   IntegrationCommandConnectOutput,
@@ -31,6 +30,7 @@ import {
   DialogHeader,
   DialogLayout,
   useDialog,
+  dialogWidth,
 } from "../ui/dialog"
 import { DialogPrompt } from "../ui/dialog-prompt"
 import { DialogSelect } from "../ui/dialog-select"
@@ -46,6 +46,9 @@ import {
   formValidateValue,
   type FormAnswerField,
 } from "../util/form"
+
+import { useTerminalDimensions } from "../util/terminal-dimensions"
+import { Locale } from "../util/locale"
 
 const INTEGRATION_PRIORITY: Record<string, number> = {
   opencode: 0,
@@ -194,7 +197,9 @@ function manageConnections(
     const newDesigns = useNewDesigns()
     const [deleting, setDeleting] = createSignal<string>()
     const current = createMemo(() =>
-      data.location.integration.list(location)?.find((item) => item.id === integration.id),
+      data.location.integration
+        .list(location)
+        ?.find((item) => !isHiddenProvider(item.id) && item.id === integration.id),
     )
     // An identity has one sign-in: once it is signed in, another account would only sign in again, and its label
     // belongs to everything that uses the identity.
@@ -677,6 +682,32 @@ function OAuthStarting(props: {
   return <OAuthView title={props.method.label} message="Starting authorization…" />
 }
 
+// The authorize link gets at most two rows, broken where a URL would wrap, with the second truncated when the URL is
+// longer. The copy, open and hyperlink actions keep the full URL.
+function LinkRows(props: { url: string }) {
+  const theme = useTheme().surface("dialog")
+  const dimensions = useTerminalDimensions()
+  const rows = createMemo(() => {
+    const width = Math.min(dialogWidth("medium"), dimensions().width - 2) - DIALOG_INSET * 2
+    if (Locale.takeWidth(props.url, width) === props.url) return [props.url]
+    const head = props.url.slice(0, width)
+    const cut = Math.max(head.lastIndexOf("/"), head.lastIndexOf("?"), head.lastIndexOf("&"))
+    const at = cut > 0 && cut < width ? cut + 1 : width
+    return [props.url.slice(0, at), Locale.truncateWidth(props.url.slice(at), width)]
+  })
+  return (
+    <box>
+      <For each={rows()}>
+        {(row) => (
+          <Link href={props.url} fg={theme.markdown.link} wrapMode="none">
+            {row}
+          </Link>
+        )}
+      </For>
+    </box>
+  )
+}
+
 function OAuthAuto(props: {
   integration: IntegrationInfo
   title: string
@@ -763,7 +794,10 @@ function OAuthAuto(props: {
       })
   }
 
-  onMount(poll)
+  onMount(() => {
+    dialog.setFit(true)
+    poll()
+  })
   onCleanup(() => {
     if (timer) clearTimeout(timer)
     if (settled) return
@@ -782,6 +816,7 @@ function OAuthAuto(props: {
           title={props.title}
           url={props.attempt.url}
           instructions={props.attempt.instructions}
+          notice={props.attempt.notice}
           message="Waiting for authorization…"
           onCopy={copy}
           onOpen={open}
@@ -803,7 +838,8 @@ function OAuthAuto(props: {
         description={() => (
           <box gap={1}>
             <text fg={theme.text.muted}>{props.attempt.instructions}</text>
-            <Link href={props.attempt.url} fg={theme.markdown.link} />
+            <Show when={props.attempt.notice}>{(notice) => <text fg={theme.text.muted}>{notice()}</text>}</Show>
+            <LinkRows url={props.attempt.url} />
             <text fg={theme.text.muted}>
               Waiting for authorization… Press enter to open the link. If the browser can't reach this machine, paste
               the URL it was redirected to.
@@ -830,6 +866,8 @@ function OAuthCode(props: {
   const theme = useTheme().surface("dialog")
   const [error, setError] = createSignal<string>()
   let settled = false
+
+  onMount(() => dialog.setFit(true))
 
   onCleanup(() => {
     if (settled) return
@@ -862,7 +900,8 @@ function OAuthCode(props: {
       description={() => (
         <box gap={1}>
           <text fg={theme.text.muted}>{props.attempt.instructions}</text>
-          <Link href={props.attempt.url} fg={theme.markdown.link} />
+          <Show when={props.attempt.notice}>{(notice) => <text fg={theme.text.muted}>{notice()}</text>}</Show>
+          <LinkRows url={props.attempt.url} />
           <Show when={error()}>{(value) => <text fg={theme.text.feedback.error.base}>{value()}</text>}</Show>
         </box>
       )}
@@ -874,6 +913,7 @@ function OAuthView(props: {
   title: string
   url?: string
   instructions?: string
+  notice?: string
   message: string
   onCopy?: () => void
   onOpen?: () => void
@@ -913,10 +953,11 @@ function OAuthView(props: {
         <Show when={props.url}>
           {(url) => (
             <box gap={1}>
-              <Link href={url()} fg={theme.markdown.link} />
+              <LinkRows url={url()} />
               <Show when={props.instructions}>
                 {(instructions) => <text fg={theme.text.muted}>{instructions()}</text>}
               </Show>
+              <Show when={props.notice}>{(notice) => <text fg={theme.text.muted}>{notice()}</text>}</Show>
             </box>
           )}
         </Show>
@@ -1332,7 +1373,14 @@ async function connected(
     data.location.model.sync(location),
     data.location.provider.sync(location),
   ])
-  toast.show({ variant: "success", message: `Connected ${integration.name}` })
+  // Says who signed in. A connection nothing named is labeled after the integration, which the message already says.
+  const before = new Set(credentialConnections(integration).map((connection) => connection.id))
+  const updated = data.location.integration
+    .list(location)
+    ?.find((item) => !isHiddenProvider(item.id) && item.id === integration.id)
+  const added = updated && credentialConnections(updated).find((connection) => !before.has(connection.id))
+  const who = added && !added.label.startsWith(integration.name) ? ` as ${added.label}` : ""
+  toast.show({ variant: "success", message: `Connected ${integration.name}${who}` })
   if (onConnected) {
     // One integration can serve several providers, such as OpenCode's workspace models and OpenCode Go, so the
     // model picker that follows lists all of them rather than the first.

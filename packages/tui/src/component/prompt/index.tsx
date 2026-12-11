@@ -55,7 +55,9 @@ import { expandPastedTextPlaceholders, expandTrackedPastedText } from "../../pro
 import { usePromptStash } from "../../prompt/stash"
 import { DialogStash } from "../dialog-stash"
 import { type AutocompleteOption, type AutocompleteRef, Autocomplete } from "./autocomplete"
-import { useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
+import { isHiddenProvider } from "@opencode/util/hidden-provider"
+import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { Locale } from "../../util/locale"
 import { errorMessage } from "../../util/error"
 import { createColors, createFrames } from "../../ui/spinner"
@@ -1355,7 +1357,11 @@ export function Prompt(props: PromptProps) {
       return false
     }
     const usesModel = !props.sessionID || store.mode !== "shell"
-    if (usesModel && !local.model.available(selection)) {
+    // A provider that uses an identity has no models while signed out; the server's answer asks for the sign-in.
+    const identity = (data.location.provider.list(currentLocation.ref) ?? []).find(
+      (provider) => !isHiddenProvider(provider.id) && provider.id === selection.providerID,
+    )?.experimental?.identity
+    if (usesModel && !identity && !local.model.available(selection)) {
       toast.show({
         title: "Model unavailable",
         message: `${selection.providerID}/${selection.modelID} is not available in this session's location`,
