@@ -19,6 +19,7 @@ process.env.XDG_DATA_HOME = path.join(home, ".local", "share")
 process.env.XDG_CONFIG_HOME = path.join(home, ".config")
 process.env.XDG_STATE_HOME = path.join(home, ".local", "state")
 process.env.XDG_CACHE_HOME = path.join(home, ".cache")
+process.env.XDG_RUNTIME_DIR = path.join(home, "runtime")
 process.env.OPENCODE_TEST_HOME = home
 process.env.OPENCODE_CONFIG_DIR = path.join(home, ".config", "shuvcode")
 process.env.OPENCODE_DB = ":memory:"

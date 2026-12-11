@@ -1,6 +1,7 @@
-import { expect } from "bun:test"
-import { renameSync } from "node:fs"
-import type { Endpoint, EnsureOptions, EnsureReason } from "../../src/service"
+import { expect, spyOn } from "bun:test"
+import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import type { Endpoint, EnsureOptions, EnsureReason, StopOptions } from "../../src/service"
+import type { EnsureTiming } from "../../src/service-timing"
 import { serviceFixture } from "./service-fixture"
 
 export async function verifyReplacementKeepsSuccessor(ensure: (options: EnsureOptions) => Promise<Endpoint>) {
@@ -58,8 +59,8 @@ export async function verifyBusyService(
     expect((await endpoint).url).toBe(info.url)
   } else if (mode === "hanging") {
     await expect(endpoint).rejects.toThrow(
-      `Background service at ${info.url} (pid ${existing.pid}) is not responding; it was left running. ` +
-        "Run `shuvcode service restart` to replace it, or pass --server.",
+      `The background service at ${info.url} (registered pid ${existing.pid}) is not responding. ` +
+        "Run `shuvcode service restart` to recover, or pass --server.",
     )
   } else {
     await expect(endpoint).rejects.toThrow("Background server version does not match this client")
@@ -74,4 +75,91 @@ export async function verifyBusyService(
   expect(await fixture.signal()).toBeUndefined()
   expect(await Bun.file(registration).text()).toBe(original)
   expect(await Bun.file(registration + ".pty-handoff").text()).toBe(sidecar)
+}
+
+export async function verifyRefusedRegistration(
+  ensure: (options: EnsureOptions, overrides: Partial<EnsureTiming>) => Promise<Endpoint>,
+) {
+  await using fixture = await serviceFixture()
+  const foreign = fixture.spawn("graceful")
+  await fixture.waitForFile()
+  const listener = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+  const url = listener.url.toString()
+  await listener.stop(true)
+  const registration = fixture.registration
+  const stale = JSON.stringify({ url, pid: foreign.pid, version: "test" })
+  await Bun.write(registration, stale)
+  const atStart: string[] = []
+
+  const endpoint = await ensure(
+    {
+      file: registration,
+      version: "test",
+      command: fixture.command("delayed", "1"),
+      onStart: (reason) => {
+        expect(reason).toBe("missing")
+        atStart.push(readFileSync(registration, "utf8"))
+      },
+    },
+    { requestTimeout: 30, unresponsiveRetryTimeouts: [40, 60, 80, 80], promiseTimeout: 3_000 },
+  )
+
+  expect(atStart).toEqual([stale])
+  expect(await fixture.starts()).toHaveLength(1)
+  expect(endpoint.url).toBe((await Bun.file(registration).json()).url)
+  expect(foreign.exitCode).toBeNull()
+  expect(await fixture.signal()).toBeUndefined()
+}
+
+export async function verifyStopClearsDeniedPid(stop: (options: StopOptions) => Promise<unknown>) {
+  await using fixture = await serviceFixture()
+  const foreign = fixture.spawn("graceful")
+  const registration = fixture.registration
+  await fixture.waitForFile()
+  // A stop uses the registered PID even if the URL cannot be probed.
+  await Bun.write(registration, JSON.stringify({ pid: foreign.pid, url: "unusable URL" }))
+  const kill = process.kill
+  const signal = spyOn(process, "kill").mockImplementation((pid, name) => {
+    if (pid === foreign.pid) throw Object.assign(new Error("permission denied"), { code: "EPERM" })
+    return kill(pid, name)
+  })
+  try {
+    await stop({ file: registration })
+    expect(signal.mock.calls.filter(([pid]) => pid === foreign.pid)).toEqual([[foreign.pid, "SIGTERM"]])
+    expect(await Bun.file(registration).exists()).toBe(false)
+    expect(foreign.exitCode).toBeNull()
+  } finally {
+    signal.mockRestore()
+  }
+}
+
+export async function verifyRecruitmentRechecksRegistration(ensure: (options: EnsureOptions) => Promise<Endpoint>) {
+  await using fixture = await serviceFixture()
+  const successor = fixture.spawn("graceful")
+  await fixture.waitForFile()
+  const registration = fixture.registration
+  const ready = await Bun.file(registration).text()
+  // The old endpoint can't be probed. Publish the successor as the old liveness check completes.
+  await Bun.write(registration, JSON.stringify({ pid: successor.pid, url: "unusable URL" }))
+  const kill = process.kill
+  const signal = spyOn(process, "kill").mockImplementation((pid, name) => {
+    if (pid === successor.pid && name === 0) {
+      writeFileSync(registration, ready)
+      throw Object.assign(new Error("not found"), { code: "ESRCH" })
+    }
+    return kill(pid, name)
+  })
+  try {
+    const endpoint = await ensure({
+      file: registration,
+      command: fixture.command("record-start"),
+      onStart: () => {
+        throw new Error("recruitment used the previous registration")
+      },
+    })
+    expect(endpoint.url).toBe(JSON.parse(ready).url)
+    expect(successor.exitCode).toBeNull()
+  } finally {
+    signal.mockRestore()
+  }
 }

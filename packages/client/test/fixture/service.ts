@@ -19,7 +19,7 @@ if (mode === "environment") {
 if (mode === "scope-payload") {
   await appendFile(registration + ".starts", process.pid + "\n")
   if (delay === "fail") {
-    process.stderr.write("Failed to initialize service storage\n")
+    process.stderr.write("Failed to start transient scope unit: synthetic payload failure\n")
     process.exit(23)
   }
 }

@@ -11,7 +11,13 @@ import {
   stoppedExitCode,
 } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
-import { verifyBusyService, verifyReplacementKeepsSuccessor } from "./fixture/service-busy"
+import {
+  verifyBusyService,
+  verifyRecruitmentRechecksRegistration,
+  verifyRefusedRegistration,
+  verifyReplacementKeepsSuccessor,
+  verifyStopClearsDeniedPid,
+} from "./fixture/service-busy"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -186,6 +192,15 @@ test.each(["hanging", "slow", "mismatch"] as const)(
 
 test("rechecks the registration before a version-mismatch replacement", () =>
   verifyReplacementKeepsSuccessor((options) => run(ensure(options))))
+
+test("recovers a consistently refused port without stopping the live registered PID", () =>
+  verifyRefusedRegistration((options, timing) => run(ensure(options, timing))))
+
+test("rechecks the registration before recruiting", () =>
+  verifyRecruitmentRechecksRegistration((options) => run(ensure(options))))
+
+test("stop clears the registration on EPERM without escalating", () =>
+  verifyStopClearsDeniedPid((options) => run(stop(options))))
 
 test("signals an unresponsive registered service process", async () => {
   await using fixture = await serviceFixture()

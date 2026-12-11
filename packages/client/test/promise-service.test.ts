@@ -2,7 +2,13 @@ import { expect, test } from "bun:test"
 import { Service, type EnsureReason } from "../src/promise/service"
 import { expectNotListening, serviceFixture, stopSignal } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
-import { verifyBusyService, verifyReplacementKeepsSuccessor } from "./fixture/service-busy"
+import {
+  verifyBusyService,
+  verifyRecruitmentRechecksRegistration,
+  verifyRefusedRegistration,
+  verifyReplacementKeepsSuccessor,
+  verifyStopClearsDeniedPid,
+} from "./fixture/service-busy"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
@@ -108,6 +114,13 @@ test.each(["hanging", "slow", "mismatch"] as const)(
 
 test("rechecks the registration before a version-mismatch replacement with native promises", () =>
   verifyReplacementKeepsSuccessor(ensure))
+
+test("recovers a consistently refused port without stopping the live registered PID", () =>
+  verifyRefusedRegistration(ensure))
+
+test("rechecks the registration before recruiting", () => verifyRecruitmentRechecksRegistration(ensure))
+
+test("stop clears the registration on EPERM without escalating", () => verifyStopClearsDeniedPid(stop))
 
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()

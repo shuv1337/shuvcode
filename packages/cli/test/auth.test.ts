@@ -440,28 +440,34 @@ describe.concurrent("auth command", () => {
 test("auth list waits for a busy managed service and leaves its registration intact", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "shuvcode-569-auth-"))
   const channel = "test-569-auth"
-  const config = path.join(root, "config")
   const state = path.join(root, "state", "shuvcode")
   const registration = path.join(state, `service-${channel}.json`)
-  const env = isolatedEnv(root, { OPENCODE_CHANNEL: channel, XDG_RUNTIME_DIR: path.join(root, "runtime") })
-  const ready = Promise.withResolvers<{ url: string; port: number }>()
+  const env = isolatedEnv(root, { OPENCODE_CHANNEL: channel, OPENCODE_SERVICE_PROBE_TIMEOUT_MS: "100" })
+  const ready = Promise.withResolvers<string>()
   const owner = Bun.spawn(
     [process.execPath, path.join(import.meta.dir, "fixture/busy-auth-service.ts"), OPENCODE_VERSION],
     { env, ipc: ready.resolve },
   )
   void owner.exited.then((code) => ready.reject(new Error(`Busy auth fixture exited with code ${code}`)))
   try {
-    const server = await ready.promise
-    await Promise.all([fs.mkdir(config, { recursive: true }), fs.mkdir(state, { recursive: true })])
-    await fs.writeFile(path.join(config, `service-${channel}.json`), JSON.stringify({ port: server.port }))
+    const url = await ready.promise
+    const entry = path.join(root, "auth-entry.ts")
+    // selfCommand remembers this entrypoint, so an unexpected launch can never bind a real service.
+    await fs.writeFile(
+      entry,
+      `if (process.argv.includes("--service")) throw new Error("auth list tried to spawn a service")
+await import(${JSON.stringify(path.join(import.meta.dir, "../src/index.ts"))})
+`,
+    )
+    await fs.mkdir(state, { recursive: true })
     const info = JSON.stringify({
       id: channel,
       version: OPENCODE_VERSION,
-      url: server.url,
+      url,
       pid: owner.pid,
     })
     await fs.writeFile(registration, info, { mode: 0o600 })
-    const result = await cli(["auth", "list", "--format", "json"], { env, channel })
+    const result = await cli(["auth", "list", "--format", "json"], { env, channel, entry })
     expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
     expect(JSON.parse(result.stdout)).toEqual([])
     expect(owner.exitCode).toBeNull()
@@ -501,9 +507,12 @@ function located<T>(data: T) {
   }
 }
 
-async function cli(args: string[], options?: { readonly env: NodeJS.ProcessEnv; readonly channel: string }) {
+async function cli(
+  args: string[],
+  options?: { readonly env: NodeJS.ProcessEnv; readonly channel: string; readonly entry: string },
+) {
   const define = options ? ["--define", `OPENCODE_CHANNEL:${JSON.stringify(options.channel)}`] : []
-  const child = Bun.spawn([process.execPath, "run", ...define, "src/index.ts", ...args], {
+  const child = Bun.spawn([process.execPath, "run", ...define, options?.entry ?? "src/index.ts", ...args], {
     cwd: path.join(import.meta.dir, ".."),
     env: options?.env,
     stdout: "pipe",

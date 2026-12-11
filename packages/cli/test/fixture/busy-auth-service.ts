@@ -19,4 +19,4 @@ const server = Bun.serve({
     return new Response(null, { status: 404 })
   },
 })
-process.send?.({ url: server.url.toString(), port: server.port })
+process.send?.(server.url.toString())

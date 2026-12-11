@@ -14,6 +14,7 @@ import {
   probeResult,
   requestTimeout,
   same,
+  signalDenied,
   type Unanswered,
 } from "../service-probe.js"
 
@@ -70,26 +71,37 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
     })
   const attempt = Effect.gen(function* () {
     const info = yield* read(options.file)
-    const remaining = deadline - (yield* Clock.currentTimeMillis)
+    const started = yield* Clock.currentTimeMillis
+    const remaining = deadline - started
     if (remaining <= 0) return
-    const owned = info !== undefined && pool.observeRegistration(info.pid)
     const response =
       info === undefined
         ? undefined
         : yield* Effect.promise((signal) =>
-            probeResult(info, Math.min(requestTimeout(info, unanswered, timing), remaining), signal),
+            probeResult(info, Math.min(requestTimeout(info, unanswered, timing, started), remaining), signal),
           )
     const service = response?.service
     if (service === undefined) {
+      const now = yield* Clock.currentTimeMillis
       const decision = decideUnanswered(
         info,
         unanswered,
-        { alive: info !== undefined && isProcessAlive(info.pid), owned, timedOut: response?.timedOut === true },
+        {
+          alive: info !== undefined && isProcessAlive(info.pid),
+          owned: info !== undefined && pool.owns(info.pid),
+          failure: response?.failure ?? "other",
+          started,
+          now,
+        },
         timing,
       )
-      unanswered = decision._tag === "wait" ? decision.attempt : undefined
+      unanswered = "attempt" in decision ? decision.attempt : undefined
       if (decision._tag === "fail") return yield* Effect.fail(decision.error)
-      if (decision._tag === "wait") return
+      if (decision._tag === "wait") {
+        const pause = Math.min(decision.delay, deadline - now)
+        if (pause > 0) yield* Effect.sleep(pause)
+        return
+      }
       if (decision._tag === "evict") {
         const current = yield* read(options.file)
         if (current === undefined || !same(current, decision.info)) return
@@ -102,14 +114,19 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
       }
       const failed = pool.reap()
       if (failed !== undefined) return yield* Effect.fail(failed)
-      if (!pool.shouldRecruit(yield* Clock.currentTimeMillis)) return
+      const stale = decision._tag === "recruit-stale"
+      if (!pool.shouldRecruit(now, stale)) return
       const [command, ...args] = options.command ?? ["shuvcode", "serve", "--service"]
       if (command === undefined) return yield* Effect.fail(new Error("Missing service command"))
       const env = yield* Effect.tryPromise(() => PtyHandoff.environment(options.file ?? fallback(), options.env))
+      const launch = yield* Effect.sync(() =>
+        pool.launch(command, args, options.systemdScope ?? options.command === undefined, env),
+      )
+      if (!same(yield* read(options.file), info)) return
       yield* announce("missing")
-      const now = yield* Clock.currentTimeMillis
+      const spawning = yield* Clock.currentTimeMillis
       yield* Effect.try({
-        try: () => pool.spawn(command, args, options.systemdScope ?? options.command === undefined, env, now),
+        try: () => pool.spawn(launch, env, spawning, stale),
         catch: (cause) => new Error("Failed to start server", { cause }),
       })
       return
@@ -175,16 +192,12 @@ const read = Effect.fnUntraced(function* (file?: string) {
   const fs = yield* FileSystem.FileSystem
   const text = yield* fs.readFileString(file ?? fallback()).pipe(Effect.option)
   if (Option.isNone(text)) return undefined
-  const info = yield* decode(text.value).pipe(Effect.option, Effect.map(Option.getOrUndefined))
-  return info !== undefined && URL.canParse("/api/info", info.url) ? info : undefined
+  return yield* decode(text.value).pipe(Effect.option, Effect.map(Option.getOrUndefined))
 })
 
 // 50ms cadence bounded at ~5s for each stop escalation stage.
 const poll = (timing: EnsureTiming) =>
   Schedule.max([Schedule.spaced(timing.stopPollInterval), Schedule.recurs(timing.stopPollAttempts)])
-
-const signal = (pid: number, name: NodeJS.Signals) =>
-  Effect.try({ try: () => process.kill(pid, name), catch: (cause) => cause }).pipe(Effect.ignore)
 
 const stopped = Effect.fnUntraced(function* (pid: number) {
   if (!isProcessAlive(pid)) return true
@@ -194,13 +207,13 @@ const stopped = Effect.fnUntraced(function* (pid: number) {
 const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
   const current = yield* read(options.file)
   if (current === undefined || !same(current, info)) return
-  yield* signal(info.pid, "SIGTERM")
-  const done = yield* stopped(info.pid).pipe(Effect.retry(poll(timing)), Effect.option)
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
-  if (Option.isNone(done)) {
-    yield* signal(info.pid, "SIGKILL")
-    yield* stopped(info.pid).pipe(Effect.retry(poll(timing)))
+  const denied = yield* Effect.sync(() => signalDenied(info.pid, "SIGTERM"))
+  if (!denied) {
+    const done = yield* stopped(info.pid).pipe(Effect.retry(poll(timing)), Effect.option)
+    if (Option.isNone(done) && !(yield* Effect.sync(() => signalDenied(info.pid, "SIGKILL"))))
+      yield* stopped(info.pid).pipe(Effect.retry(poll(timing)))
   }
   const latest = yield* read(options.file)
   if (latest === undefined || !same(latest, info)) return

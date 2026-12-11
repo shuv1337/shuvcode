@@ -26,7 +26,18 @@ export const defaultEnsureTiming: EnsureTiming = {
 }
 
 export function ensureTiming(options: object) {
-  return timings.get(options) ?? defaultEnsureTiming
+  const override = timings.get(options)
+  if (override !== undefined) return override
+  if (!process.env.OPENCODE_TEST_HOME) return defaultEnsureTiming
+  const requestTimeout = Number(process.env.OPENCODE_SERVICE_PROBE_TIMEOUT_MS)
+  if (!Number.isSafeInteger(requestTimeout) || requestTimeout < 1) return defaultEnsureTiming
+  return {
+    ...defaultEnsureTiming,
+    requestTimeout,
+    unresponsiveRetryTimeouts: defaultEnsureTiming.unresponsiveRetryTimeouts.map((timeout) =>
+      Math.round((timeout / defaultEnsureTiming.requestTimeout) * requestTimeout),
+    ),
+  }
 }
 
 // Keep test timing out of the public lifecycle option types.

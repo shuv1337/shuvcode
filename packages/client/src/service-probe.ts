@@ -43,41 +43,76 @@ export function isProcessAlive(pid: number, kill = process.kill) {
     return true
   } catch (cause) {
     // EPERM and unexpected errors do not prove the process is gone.
-    return !(cause instanceof Error && "code" in cause && cause.code === "ESRCH")
+    return errorCode(cause) !== "ESRCH"
   }
 }
 
-export type Unanswered = { readonly info: Info; readonly owned: boolean; readonly count: number }
+/** Whether signalling this PID was denied. A foreign process is not ours to stop. */
+export function signalDenied(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(pid, signal)
+    return false
+  } catch (cause) {
+    return errorCode(cause) === "EPERM"
+  }
+}
 
-export function requestTimeout(info: Info, previous: Unanswered | undefined, timing: EnsureTiming) {
-  if (previous !== undefined && !previous.owned && same(previous.info, info))
-    return timing.unresponsiveRetryTimeouts[previous.count - 1] ?? timing.requestTimeout
-  return timing.requestTimeout
+function errorCode(cause: unknown) {
+  return cause instanceof Error && "code" in cause ? cause.code : undefined
+}
+
+type ProbeFailure = "timeout" | "refused" | "other"
+export type Unanswered = {
+  readonly info: Info
+  readonly owned: boolean
+  readonly count: number
+  readonly until: number
+  readonly onlyRefused: boolean
+}
+
+export function requestTimeout(info: Info, previous: Unanswered | undefined, timing: EnsureTiming, now: number) {
+  if (previous === undefined || previous.owned || !same(previous.info, info) || now >= previous.until)
+    return timing.requestTimeout
+  const retries = timing.unresponsiveRetryTimeouts
+  return Math.min(retries[previous.count - 1] ?? retries.at(-1) ?? timing.requestTimeout, previous.until - now)
 }
 
 /** Decide what a missing health response authorizes. Only an owned process can be signalled. */
 export function decideUnanswered(
   info: Info | undefined,
   previous: Unanswered | undefined,
-  observed: { readonly alive: boolean; readonly owned: boolean; readonly timedOut: boolean },
+  observed: {
+    readonly alive: boolean
+    readonly owned: boolean
+    readonly failure: ProbeFailure
+    readonly started: number
+    readonly now: number
+  },
   timing: EnsureTiming,
 ) {
   if (info === undefined || !observed.alive) return { _tag: "recruit" } as const
-  const count =
-    previous !== undefined && previous.owned === observed.owned && same(previous.info, info) ? previous.count + 1 : 1
-  if (observed.owned && observed.timedOut && count >= 3) return { _tag: "evict", info } as const
-  if (!observed.owned && count > timing.unresponsiveRetryTimeouts.length)
+  const prior = previous?.owned === observed.owned && same(previous.info, info) ? previous : undefined
+  const timedOut = observed.failure === "timeout"
+  const count = observed.owned && !timedOut ? 0 : (prior?.count ?? 0) + 1
+  if (observed.owned && count >= 3) return { _tag: "evict", info } as const
+  const until =
+    prior?.until ??
+    observed.started +
+      timing.unresponsiveRetryTimeouts.reduce((total, timeout) => total + timeout, timing.requestTimeout)
+  const onlyRefused = observed.failure === "refused" && (prior?.onlyRefused ?? true)
+  const attempt = { info, owned: observed.owned, count, until, onlyRefused }
+  if (!observed.owned && observed.now >= until) {
+    if (onlyRefused) return { _tag: "recruit-stale", attempt } as const
     return { _tag: "fail", error: unresponsiveError(info) } as const
-  return {
-    _tag: "wait",
-    attempt: { info, owned: observed.owned, count: observed.owned && !observed.timedOut ? 0 : count },
-  } as const
+  }
+  const delay = observed.owned || timedOut ? 0 : Math.min(timing.requestTimeout, until - observed.now)
+  return { _tag: "wait", attempt, delay } as const
 }
 
 function unresponsiveError(info: Info) {
   return new Error(
-    `Background service at ${info.url} (pid ${info.pid}) is not responding; it was left running. ` +
-      "Run `shuvcode service restart` to replace it, or pass --server.",
+    `The background service at ${info.url} (registered pid ${info.pid}) is not responding. ` +
+      "Run `shuvcode service restart` to recover, or pass --server.",
   )
 }
 
@@ -96,7 +131,8 @@ export function fallback() {
 }
 
 /** Whether two registrations describe the same service instance. */
-export function same(left: Info, right: Info) {
+export function same(left: Info | undefined, right: Info | undefined) {
+  if (left === undefined || right === undefined) return left === right
   return (
     left.id === right.id &&
     left.version === right.version &&
@@ -108,6 +144,7 @@ export function same(left: Info, right: Info) {
 
 /** Ask a registered owner for its health and classify the answer. */
 export async function probeResult(info: Info, timeout = defaultEnsureTiming.requestTimeout, cancel?: AbortSignal) {
+  if (!URL.canParse("/api/info", info.url)) return { service: undefined, failure: "other" } as const
   const endpoint = {
     url: info.url,
     auth: info.password === undefined ? undefined : { type: "basic", username: "opencode", password: info.password },
@@ -115,12 +152,16 @@ export async function probeResult(info: Info, timeout = defaultEnsureTiming.requ
   const timer = AbortSignal.timeout(timeout)
   const signal = cancel === undefined ? timer : AbortSignal.any([timer, cancel])
   const result = await fetch(new URL("/api/info", info.url), { headers: headers(endpoint), signal })
-    .then(async (response) => ({
-      response,
-      body: response.status === 404 ? undefined : ((await response.json()) as unknown),
-    }))
-    .catch(() => undefined)
-  if (result === undefined) return { service: undefined, timedOut: timer.aborted }
+    .then(
+      async (response) => ({
+        response,
+        body: response.status === 404 ? undefined : ((await response.json()) as unknown),
+      }),
+      (cause: unknown) => ({ refused: connectionRefused(cause) }),
+    )
+    .catch(() => ({ refused: false }))
+  if ("refused" in result)
+    return { service: undefined, failure: timer.aborted ? "timeout" : result.refused ? "refused" : "other" } as const
   const response = result.response
   // A missing health endpoint identifies protocol incompatibility, not an older
   // version. Only an unmet version requirement lets ensure replace this owner.
@@ -133,12 +174,10 @@ export async function probeResult(info: Info, timeout = defaultEnsureTiming.requ
         state: "ready",
         compatible: false,
       } satisfies LocalService,
-      timedOut: false,
     }
   const serverInfo = decodeInfo(result.body)
-  if (serverInfo === undefined) return { service: undefined, timedOut: false }
-  if (serverInfo.pid !== info.pid) return { service: undefined, timedOut: false }
-  if (info.version !== undefined && serverInfo.version !== info.version) return { service: undefined, timedOut: false }
+  if (serverInfo?.pid !== info.pid || (info.version !== undefined && serverInfo.version !== info.version))
+    return { service: undefined, failure: "other" } as const
   return {
     service: {
       info,
@@ -147,8 +186,16 @@ export async function probeResult(info: Info, timeout = defaultEnsureTiming.requ
       state: response.ok ? "ready" : response.status === 500 ? "failed" : "waiting",
       compatible: true,
     } satisfies LocalService,
-    timedOut: false,
   }
+}
+
+function connectionRefused(cause: unknown) {
+  if (errorCode(cause) === "ECONNREFUSED") return true
+  if (!(cause instanceof Error)) return false
+  const nested = cause.cause
+  if (nested instanceof AggregateError)
+    return nested.errors.length > 0 && nested.errors.every((error) => errorCode(error) === "ECONNREFUSED")
+  return errorCode(nested) === "ECONNREFUSED"
 }
 
 /** Create HTTP authentication headers for a service endpoint. */

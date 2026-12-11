@@ -14,6 +14,7 @@ import {
   probeResult,
   requestTimeout,
   same,
+  signalDenied,
   type Unanswered,
 } from "../service-probe.js"
 
@@ -52,24 +53,35 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
   }
   const attempt = async () => {
     const info = await read(options.file)
-    const remaining = deadline - Date.now()
+    const started = Date.now()
+    const remaining = deadline - started
     if (remaining <= 0) return
-    const owned = info !== undefined && pool.observeRegistration(info.pid)
     const response =
       info === undefined
         ? undefined
-        : await probeResult(info, Math.min(requestTimeout(info, unanswered, timing), remaining))
+        : await probeResult(info, Math.min(requestTimeout(info, unanswered, timing, started), remaining))
     const service = response?.service
     if (service === undefined) {
+      const now = Date.now()
       const decision = decideUnanswered(
         info,
         unanswered,
-        { alive: info !== undefined && isProcessAlive(info.pid), owned, timedOut: response?.timedOut === true },
+        {
+          alive: info !== undefined && isProcessAlive(info.pid),
+          owned: info !== undefined && pool.owns(info.pid),
+          failure: response?.failure ?? "other",
+          started,
+          now,
+        },
         timing,
       )
-      unanswered = decision._tag === "wait" ? decision.attempt : undefined
+      unanswered = "attempt" in decision ? decision.attempt : undefined
       if (decision._tag === "fail") throw decision.error
-      if (decision._tag === "wait") return
+      if (decision._tag === "wait") {
+        const pause = Math.min(decision.delay, deadline - now)
+        if (pause > 0) await delay(pause)
+        return
+      }
       if (decision._tag === "evict") {
         const current = await read(options.file)
         if (current === undefined || !same(current, decision.info)) return
@@ -82,13 +94,16 @@ export async function ensure(options: EnsureOptions = {}): Promise<Endpoint> {
       }
       const failed = pool.reap()
       if (failed !== undefined) throw failed
-      if (!pool.shouldRecruit(Date.now())) return
+      const stale = decision._tag === "recruit-stale"
+      if (!pool.shouldRecruit(now, stale)) return
       const [command, ...args] = options.command ?? ["shuvcode", "serve", "--service"]
       if (command === undefined) throw new Error("Missing service command")
+      const env = await PtyHandoff.environment(options.file ?? fallback(), options.env)
+      const launch = pool.launch(command, args, options.systemdScope ?? options.command === undefined, env)
+      if (!same(await read(options.file), info)) return
+      announce("missing")
       try {
-        const env = await PtyHandoff.environment(options.file ?? fallback(), options.env)
-        announce("missing")
-        pool.spawn(command, args, options.systemdScope ?? options.command === undefined, env, Date.now())
+        pool.spawn(launch, env, Date.now(), stale)
       } catch (cause) {
         throw new Error("Failed to start server", { cause })
       }
@@ -157,16 +172,10 @@ async function read(file?: string) {
 function isRegistration(info: unknown): info is Info {
   if (typeof info !== "object" || info === null) return false
   if (!("pid" in info) || typeof info.pid !== "number" || !Number.isSafeInteger(info.pid) || info.pid <= 0) return false
-  if (!("url" in info) || typeof info.url !== "string" || !URL.canParse("/api/info", info.url)) return false
+  if (!("url" in info) || typeof info.url !== "string") return false
   if ("id" in info && typeof info.id !== "string") return false
   if ("version" in info && typeof info.version !== "string") return false
   return !("password" in info) || typeof info.password === "string"
-}
-
-function signal(pid: number, name: NodeJS.Signals) {
-  try {
-    process.kill(pid, name)
-  } catch {}
 }
 
 async function waitUntilStopped(pid: number, timing: EnsureTiming) {
@@ -180,13 +189,15 @@ async function waitUntilStopped(pid: number, timing: EnsureTiming) {
 async function terminate(info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
   const current = await read(options.file)
   if (current === undefined || !same(current, info)) return
-  signal(info.pid, "SIGTERM")
   // The registration can disappear or change hands before this process exits. Only the PID we
   // signalled can tell us whether it has stopped, so escalate based on that process.
-  if (!(await waitUntilStopped(info.pid, timing))) {
-    signal(info.pid, "SIGKILL")
-    if (!(await waitUntilStopped(info.pid, timing))) throw new Error(`Server process ${info.pid} is still running`)
-  }
+  if (
+    !signalDenied(info.pid, "SIGTERM") &&
+    !(await waitUntilStopped(info.pid, timing)) &&
+    !signalDenied(info.pid, "SIGKILL") &&
+    !(await waitUntilStopped(info.pid, timing))
+  )
+    throw new Error(`Server process ${info.pid} is still running`)
   const latest = await read(options.file)
   if (latest === undefined || !same(latest, info)) return
   await rm(options.file ?? fallback(), { force: true })

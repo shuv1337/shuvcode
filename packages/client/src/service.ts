@@ -28,7 +28,7 @@ export type EnsureReason = "missing" | "version-mismatch"
 export type EnsureOptions = DiscoverOptions & {
   /** Service command and arguments. Defaults to `shuvcode serve --service`. */
   readonly command?: ReadonlyArray<string>
-  /** Use a transient scope on Linux for a CLI-managed `serve --service` command. Defaults to true for the default command. */
+  /** @internal Use a transient scope on Linux for a CLI-managed `serve --service` command. Defaults to true for the default command. */
   readonly systemdScope?: boolean
   /** How to handle a responding service that fails the version requirement. Defaults to replacement. */
   readonly mismatch?: "replace" | "error" | "ignore"

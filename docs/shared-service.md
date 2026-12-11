@@ -58,20 +58,25 @@ Configure while the server is stopped; `service set` does not restart it.
 `service start`, the TUI, `shuvcode run`, and every other command that needs a
 server call the same `Service.ensure`: they reuse a ready registered server
 and spawn `shuvcode serve --service` when there is no live registration. If a
-live server does not respond, they retry health checks with longer timeouts
-and leave it running. Use `shuvcode service restart` to explicitly replace a
-stuck server, or pass `--server` to connect to another server. The TUI
+live server does not respond, they retry health checks with longer timeouts.
+If the port consistently refuses connections, they can start one contender
+without signalling the registered PID. Use `shuvcode service restart` to
+explicitly replace a stuck server, or pass `--server` to connect to another server. The TUI
 (`shuvcode` and `shuvcode mini`) can also replace a server that answers with a
 different version.
 `service start`, `run`, `api` and the other commands reuse a server of any
 version, and `service status` only prints the registered URL.
 
-The server keeps running after the client exits. On Linux with a systemd user
-manager, a new service starts in its own transient user scope so stopping
-the caller's systemd unit does not kill it. If a scope cannot be created, Shuvcode
-starts the process directly; it then inherits the caller's cgroup. Nothing
-starts it at boot; a remote-only host needs one `shuvcode service start` after
-a reboot.
+The server keeps running after the client exits. On Linux with a reachable
+systemd user manager, a new service starts in its own transient user scope
+when lingering is enabled for the user or the caller is already inside
+`user@<uid>.service`. The scope protects it when the caller's unit stops.
+For the scope to survive logout, the user manager must stay running, for
+example through lingering. When scope preflight fails or `systemd-run` cannot
+be executed, Shuvcode spawns directly and the process inherits the caller's
+cgroup. If `systemd-run` executes and returns an error, the client reports it.
+Nothing starts the service at boot; a remote-only host needs one
+`shuvcode service start` after a reboot.
 
 ## Check which agent a workspace loads
 
