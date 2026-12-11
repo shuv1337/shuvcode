@@ -226,6 +226,33 @@ it.live("recovers a shared global config watch for two nested Locations and sees
 
 const nativeIt = testEffect(Watcher.nativeLayer)
 
+it.live("recovers a configured instruction glob after its matched directory disappears", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const workspace = path.join(tmp.path, "workspace")
+    const notes = path.join(tmp.path, "notes")
+    const policy = path.join(notes, "policy.md")
+    yield* Effect.promise(async () => {
+      await Bun.write(
+        path.join(workspace, "opencode.json"),
+        JSON.stringify({ instructions: [path.join(notes, "*.md")] }),
+      )
+      await Bun.write(policy, "first")
+    })
+    const map = yield* locations(path.join(tmp.path, "home"), path.join(tmp.path, "global"))
+    const context = yield* instance(map, workspace)
+    const content = InstructionDiscovery.Service.use((discovery) => discovery.list()).pipe(
+      Effect.provideContext(context),
+      Effect.map((files) => (Array.isArray(files) ? files.find((file) => file.path === policy)?.content : undefined)),
+    )
+    expect(yield* content).toBe("first")
+    yield* Effect.promise(() => fs.rename(notes, path.join(tmp.path, "retired")))
+    yield* waitUntil(content.pipe(Effect.map((value) => value === undefined)))
+    yield* Effect.promise(() => Bun.write(policy, "recreated"))
+    yield* waitUntil(content.pipe(Effect.map((value) => value === "recreated")))
+  }),
+)
+
 nativeIt.live("keeps unrelated child creates and deletes out of config reloads across a shared root replacement", () =>
   Effect.gen(function* () {
     const tmp = yield* tmpdirScoped()

@@ -37,6 +37,8 @@ export const Plugin = define({
       const watcher = yield* Watcher.Service
       const changes = yield* PubSub.sliding<string>(1)
       const watches = yield* FiberMap.make<string>()
+      const matchedBySource = new Map<string, Set<string>>()
+      const parked = new Set<string>()
       const lock = Semaphore.makeUnsafe(1)
       const rules = environment.path
       const home = environment.available ? yield* fs.resolve(global.home) : undefined
@@ -66,6 +68,27 @@ export const Plugin = define({
       }
 
       const publish = (update: Watcher.Update) => PubSub.publish(changes, update.path).pipe(Effect.asVoid)
+      const watchFile = Effect.fnUntraced(function* (file: string) {
+        if (FiberMap.hasUnsafe(watches, file)) return
+        const updates = yield* watcher.subscribe(
+          { path: file, type: "file" },
+          // Catch writes between the read and native watch readiness.
+          PubSub.publish(changes, file).pipe(Effect.asVoid),
+        )
+        yield* FiberMap.run(
+          watches,
+          file,
+          updates.pipe(
+            Stream.runForEach((update) =>
+              Effect.suspend(() => {
+                if (Watcher.isRootChange(update)) parked.add(file)
+                return publish(update)
+              }),
+            ),
+          ),
+          { startImmediately: true },
+        )
+      })
       // Host-local global and configured files live on this server, never inside a remote workspace sandbox.
       const readHost = (filepath: string) =>
         environment.local ? SessionInstructions.readFile(environment, filepath) : readHostFile(fs, filepath)
@@ -80,15 +103,8 @@ export const Plugin = define({
       const projectSource = Effect.fn("ConfigInstructionPlugin.projectSource")(function* (
         paths: { start: string; stop: string } | undefined,
         excluded: ReadonlySet<string>,
-        watched: Set<string>,
       ) {
         if (!paths) return []
-        for (const directory of SessionInstructions.ancestors(paths.start, paths.stop, rules)) {
-          for (const name of names) {
-            const file = rules.join(directory, name)
-            if (!excluded.has(file)) watched.add(file)
-          }
-        }
         const discovered = yield* SessionInstructions.discoverUp({
           environment,
           ...paths,
@@ -139,11 +155,13 @@ export const Plugin = define({
             continue
           }
           if (!environment.available) continue
+          const matched = new Set<string>()
           for (const item of (yield* match(source, paths)).toSorted()) {
             const resolved = yield* fs.resolve(item)
+            matched.add(resolved)
+            parked.delete(resolved)
             if (seen.has(resolved)) continue
             seen.add(resolved)
-            watched.add(resolved)
             const found = yield* readHost(resolved)
             if (found === Instructions.unavailable) {
               unavailable = true
@@ -151,11 +169,22 @@ export const Plugin = define({
             }
             if (found instanceof InstructionDiscovery.File) files.push(found)
           }
+          if (!environment.local) continue
+          // Keep a still-configured glob's parked file watches even if their
+          // directories reappear before their matching files do.
+          for (const file of matchedBySource.get(source) ?? []) {
+            if (matched.has(file) || !FiberMap.hasUnsafe(watches, file)) continue
+            if (!parked.has(file) && (yield* fs.isDir(path.dirname(file)))) continue
+            parked.add(file)
+            matched.add(file)
+          }
+          matchedBySource.set(source, matched)
+          for (const file of matched) watched.add(file)
         }
         return unavailable ? Instructions.unavailable : files
       })
 
-      // Remote instructions are fetched only when config loads, not on every file rescan.
+      // Fetch remote instructions on initial config load and config.updated, not on filesystem rescans.
       // A failed fetch keeps the last good copy or skips the URL, so an unreachable URL
       // never makes the whole instruction set unavailable.
       const reconfigure = Effect.fn("ConfigInstructionPlugin.reconfigure")(
@@ -166,22 +195,22 @@ export const Plugin = define({
           )
           const fetched = yield* Effect.forEach(
             sources.filter(isUrl),
-            (url) => {
-              const existing = configured.remote.get(url)
-              if (existing) return Effect.succeed(existing)
-              return HttpClientRequest.get(url).pipe(
+            (url) =>
+              HttpClientRequest.get(url).pipe(
                 http.execute,
                 Effect.flatMap((response) => response.text),
                 Effect.timeout("5 seconds"),
                 Effect.map((content) => new InstructionDiscovery.File({ path: url, content })),
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("failed to fetch instruction url", { url, cause }).pipe(Effect.as(undefined)),
+                  Effect.logWarning("failed to fetch instruction url", { url, cause }).pipe(
+                    Effect.as(configured.remote.get(url)),
+                  ),
                 ),
-              )
-            },
+              ),
             { concurrency: 4 },
           )
           configured.sources = sources
+          for (const source of matchedBySource.keys()) if (!sources.includes(source)) matchedBySource.delete(source)
           configured.remote = new Map(
             fetched.filter((file) => file !== undefined).map((file) => [file.path, file] as const),
           )
@@ -207,18 +236,27 @@ export const Plugin = define({
           const watched = new Set(discovery.global ? [...globalFiles, ...resolvedGlobal] : [])
           // An upward walk from below the global config directory can reach its instructions.
           const excluded = new Set(discovery.global ? [] : resolvedGlobal)
+          if (paths) {
+            for (const directory of SessionInstructions.ancestors(paths.start, paths.stop, rules)) {
+              for (const name of names) {
+                const file = rules.join(directory, name)
+                if (!excluded.has(file)) watched.add(file)
+              }
+            }
+          }
+          if (environment.local) yield* Effect.forEach(watched, watchFile, { discard: true })
           const sources = yield* Effect.all({
             global: isolate("global", globalSource(resolvedGlobal)),
-            project: isolate("project", projectSource(paths, excluded, watched)),
+            project: isolate("project", projectSource(paths, excluded)),
             configured: isolate("configured", configuredSource(paths, watched)),
           })
           if (environment.local) {
-            for (const [file] of Array.from(watches)) if (!watched.has(file)) yield* FiberMap.remove(watches, file)
-            for (const file of watched) {
-              if (FiberMap.hasUnsafe(watches, file)) continue
-              const updates = yield* watcher.subscribe({ path: file, type: "file" })
-              yield* FiberMap.run(watches, file, updates.pipe(Stream.runForEach(publish)), { startImmediately: true })
+            for (const [file] of Array.from(watches)) {
+              if (watched.has(file)) continue
+              yield* FiberMap.remove(watches, file)
+              parked.delete(file)
             }
+            yield* Effect.forEach(watched, watchFile, { discard: true })
           }
           loaded.current =
             Array.isArray(sources.global) && Array.isArray(sources.project) && Array.isArray(sources.configured)

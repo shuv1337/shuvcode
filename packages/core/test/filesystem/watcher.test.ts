@@ -23,6 +23,7 @@ import { ConfigObservers } from "@opencode/core/config/plugin/observers"
 import { initRepo } from "../fixture/git"
 import { location } from "../fixture/location"
 import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
+import { advance } from "../lib/clock"
 import { testEffect } from "../lib/effect"
 import { waitUntil } from "../lib/eventually"
 import { host } from "../plugin/host"
@@ -456,6 +457,36 @@ describe("Watcher root recovery", () => {
             direct.events.some((event) => event.path === path.join(root, "after.txt")) &&
             linked.events.some((event) => event.path === path.join(alias, "after.txt")),
         ),
+      )
+    }).pipe(Effect.provide(AppNodeBuilder.build(Watcher.node))),
+  )
+
+  it.effect("reattaches a retired Parcel holder when the original root returns before the poll", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const root = path.join(tmp.path, "root")
+      const retired = path.join(tmp.path, "retired")
+      const replacement = path.join(tmp.path, "replacement")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(root)
+        await fs.mkdir(replacement)
+      })
+      const first = yield* recordWatch({ path: root, type: "directory" })
+      yield* Effect.promise(async () => {
+        await fs.rename(root, retired)
+        await fs.rename(replacement, root)
+      })
+      const second = yield* recordWatch({ path: root, type: "directory", ignore: ["unrelated"] })
+      yield* Effect.promise(async () => {
+        await fs.rename(root, replacement)
+        await fs.rename(retired, root)
+      })
+      // The native handles for both subscribers must be attached before the next write.
+      yield* advance(() => [first, second].every((watch) => watch.events.some(Watcher.isRootChange)))
+      const file = path.join(root, "after.txt")
+      yield* Effect.promise(() => fs.writeFile(file, "new"))
+      yield* waitUntil(
+        Effect.sync(() => [first, second].every((watch) => watch.events.some((update) => update.path === file))),
       )
     }).pipe(Effect.provide(AppNodeBuilder.build(Watcher.node))),
   )

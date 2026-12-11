@@ -22,6 +22,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { tempGlobalLayer } from "./fixture/global"
 import { location } from "./fixture/location"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { drain } from "./lib/clock"
 import { readInitial, readUpdate, state } from "./lib/instructions"
 import { testEffect } from "./lib/effect"
 import { host } from "./plugin/host"
@@ -210,6 +211,41 @@ describe("InstructionDiscovery", () => {
 })
 
 describe("ConfigInstructionPlugin.Plugin", () => {
+  it.effect("catches edits during the first ambient instruction read", () =>
+    Effect.gen(function* () {
+      const directory = AbsolutePath.make(path.resolve("instruction-activation"))
+      const target = path.join(directory, "AGENTS.md")
+      const read = yield* Deferred.make<void>()
+      const resume = yield* Deferred.make<void>()
+      let content = "old"
+      const environmentLayer = memoryLocalEnvironment((file) => {
+        if (file !== target) return Effect.fail(new Environment.NotFound({ path: file }))
+        const snapshot = { info: { type: "file" as const, size: 3, mtimeMs: 0 }, bytes: bytes(content) }
+        return Deferred.succeed(read, undefined).pipe(Effect.andThen(Deferred.await(resume)), Effect.as(snapshot))
+      })
+      yield* Effect.gen(function* () {
+        const watcher = yield* Watcher.Test
+        const setup = yield* start().pipe(Effect.forkScoped({ startImmediately: true }))
+        yield* Deferred.await(read)
+        content = "new"
+        yield* watcher.emit({ path: target, type: "update" })
+        yield* Deferred.succeed(resume, undefined)
+        const discovery = yield* Fiber.join(setup)
+        yield* drain
+        const files = yield* discovery.list()
+        expect(Array.isArray(files) && files.find((file) => file.path === target)?.content).toBe("new")
+      }).pipe(
+        Effect.provide(
+          instructionLayer({
+            global: false,
+            environmentLayer,
+            locationServiceLayer: Layer.succeed(Location.Service, Location.Service.of(location({ directory }))),
+          }),
+        ),
+      )
+    }),
+  )
+
   it.live("loads global and upward project files and rescans them on change", () =>
     tmpdirScoped().pipe(
       Effect.flatMap((tmp) => {
@@ -400,7 +436,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
         const first = path.join(tmp.path, "first.md")
         const second = path.join(tmp.path, "second.md")
         const remote = "https://example.test/instructions.md"
-        const responses = [new Response("remote"), new Response(null, { status: 500 })]
+        const responses = [new Response("remote"), new Response("refetched"), new Response(null, { status: 500 })]
         return Effect.gen(function* () {
           yield* Effect.promise(async () => {
             await fs.writeFile(first, "first")
@@ -417,7 +453,13 @@ describe("ConfigInstructionPlugin.Plugin", () => {
           yield* config.setEntries([configured([second, remote])])
           yield* triggerAndWait(PubSub.publish(events, configUpdated()).pipe(Effect.asVoid))
           expect((yield* readInitial(yield* discovery.load())).text).toBe(
-            [`Instructions from: ${second}\nsecond`, `Instructions from: ${remote}\nremote`].join("\n\n"),
+            [`Instructions from: ${second}\nsecond`, `Instructions from: ${remote}\nrefetched`].join("\n\n"),
+          )
+
+          yield* config.setEntries([configured([first, remote])])
+          yield* triggerAndWait(PubSub.publish(events, configUpdated()).pipe(Effect.asVoid))
+          expect((yield* readInitial(yield* discovery.load())).text).toBe(
+            [`Instructions from: ${first}\nfirst`, `Instructions from: ${remote}\nrefetched`].join("\n\n"),
           )
         }).pipe(
           Effect.provide(

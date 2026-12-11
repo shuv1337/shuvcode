@@ -51,7 +51,7 @@ export function plan(sources: ConfigDiscovery.Sources) {
     ...sources.agents,
     ...(sources.explicit ? [sources.explicit] : []),
   ]
-  // Keep a parent watch for each root so deletion/recreation is observable.
+  // Watch named entries that are outside recursive coverage, including config directories that may appear later.
   const parents = Map.groupBy(
     files.filter((file) => !directories.some((directory) => file !== directory && FSUtil.contains(directory, file))),
     (file) => path.dirname(file),

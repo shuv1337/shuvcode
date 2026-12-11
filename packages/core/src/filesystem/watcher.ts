@@ -44,6 +44,8 @@ export type WatchInput =
 
 type Subscription = {
   readonly unsubscribe: () => Promise<void>
+  /** Parcel may retire this handle when a different logical watch binds the same real path. */
+  readonly closed?: boolean
   /** Backend name for logging, e.g. "node" or "fs-events". */
   readonly backend?: string
 }
@@ -180,9 +182,13 @@ export const layer = (options?: Options) =>
             state.ready = true
             let current: string | undefined = initial.success
             let absent = false
-            const refresh = (identity: string | undefined) =>
+            const refresh = (identity: string | undefined): Effect.Effect<void> =>
               Effect.suspend(() => {
-                if ((state.subscription && identity === current) || (absent && identity === undefined))
+                if (!group.entries.has(refresh)) return Effect.void
+                if (
+                  (state.subscription && !state.subscription.closed && identity === current) ||
+                  (absent && identity === undefined)
+                )
                   return Effect.void
                 return FiberHandle.run(
                   rebinding,
@@ -198,7 +204,7 @@ export const layer = (options?: Options) =>
                     const subscription = yield* attach
                     if (!subscription) return
                     // Do not announce a handle if the path changed again during acquisition.
-                    if ((yield* statRoot(root)) !== identity) {
+                    if ((yield* statRoot(root)) !== identity || subscription.closed) {
                       yield* detach
                       return
                     }
@@ -256,7 +262,7 @@ export const layer = (options?: Options) =>
                   }
                   group.failed = false
                   yield* Effect.forEach(group.entries, (refresh) => refresh(identity.success), { discard: true })
-                }),
+                }).pipe(Effect.catchCause((cause) => Effect.logWarning("watch root check failed", { root, cause }))),
               { concurrency: 4, discard: true },
             )
           }
@@ -409,7 +415,7 @@ async function directoryIdentity(root: string) {
 
 function parcelSubscriptions(runFork: (effect: Effect.Effect<void>) => unknown) {
   type Group = {
-    pending: Promise<unknown>
+    pending: Promise<void>
     identity?: string
     leases: number
     handles: Set<() => Promise<void>>
@@ -432,53 +438,77 @@ function parcelSubscriptions(runFork: (effect: Effect.Effect<void>) => unknown) 
       }
       groups.set(directory, group)
       group.leases++
+      let released = false
       const release = () => {
+        if (released) return
+        released = true
         if (--group.leases === 0) groups.delete(directory)
       }
-      const pending = group.pending
-        .catch(() => {})
+      const predecessor = group.pending
+      const finished = Promise.withResolvers<void>()
+      // Serialize live attempts, but release the queue slot on timeout even if
+      // Parcel's native promise never settles.
+      group.pending = predecessor.then(() => finished.promise)
+      let cancelled = false
+      let stop: (() => Promise<void>) | undefined
+      const pending = predecessor
         .then(async () => {
+          if (cancelled) return
           const identity = await directoryIdentity(directory)
-          if (!identity) {
-            release()
-            return
-          }
+          if (cancelled || !identity) return
           // Multiple logical spellings (such as symlinks) or equivalent ignore options
           // can share Parcel's cache. Retire every callback before reusing its path.
           if (identity !== group.identity) {
             await Promise.allSettled(Array.from(group.handles, (close) => close()))
+            if (cancelled) return
             group.identity = identity
           }
           let closing: Promise<void> | undefined
-          const handle = await native.subscribe(
-            directory,
-            (error, updates) => {
-              if (error) runFork(Effect.logError("watcher callback failed", { error }))
-              if (!closing) for (const update of updates) publish(update)
-            },
-            { ignore: [...ignore], backend },
-          )
+          const options: ParcelWatcher.Options = { ignore: [...ignore], backend }
+          const callback: ParcelWatcher.SubscribeCallback = (error, updates) => {
+            if (closing) return
+            if (error) runFork(Effect.logError("watcher callback failed", { error }))
+            for (const update of updates) publish(update)
+          }
           const close = () =>
-            (closing ??= handle.unsubscribe().finally(() => {
+            (closing ??= native.unsubscribe(directory, callback, options).finally(() => {
               group.handles.delete(close)
               release()
             }))
+          stop = close
+          await native.subscribe(directory, callback, options)
+          if (cancelled) return
           group.handles.add(close)
-          return { unsubscribe: close, backend }
+          return {
+            unsubscribe: close,
+            get closed() {
+              return closing !== undefined
+            },
+            backend,
+          }
         })
-        .catch((error: unknown) => {
-          release()
-          throw error
-        })
-      group.pending = pending
+        .then(
+          (subscription) => {
+            if (!subscription) release()
+            return subscription
+          },
+          (error: unknown) => {
+            release()
+            throw error
+          },
+        )
       return Effect.tryPromise({ try: () => pending, catch: (error) => error }).pipe(
-        // Interruption (including timeout) abandons the promise, not the native acquisition.
         Effect.onInterrupt(() =>
           Effect.sync(() => {
-            pending.then((subscription) => subscription?.unsubscribe()).catch(() => {})
+            cancelled = true
+            // Parcel registers the callback before its native promise settles.
+            // Retire it before the next attempt can reuse the native cache.
+            void stop?.().catch(() => {})
+            release()
           }),
         ),
         Effect.timeout(SUBSCRIBE_TIMEOUT_MS),
+        Effect.ensuring(Effect.sync(() => finished.resolve())),
       )
     })
 }

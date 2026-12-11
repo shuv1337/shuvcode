@@ -534,7 +534,6 @@ export const layer = (options?: Options) =>
 
       const reloadUnlocked = Effect.fn("Config.reload")(function* () {
         const resets = Array.from(rootChanges.values())
-        rootChanges.clear()
         const next = yield* load(yield* ConfigDiscovery.discover(options))
         isInput = next.isInput
         integrationResults = next.integrationResults
@@ -548,7 +547,11 @@ export const layer = (options?: Options) =>
           configs = next.configs
           yield* bus.publish(Event.Updated, {})
         }
-        yield* Effect.forEach(resets, (update) => PubSub.publish(updates, update), { discard: true })
+        for (const update of resets) {
+          yield* PubSub.publish(updates, update)
+          // Leave resets queued if loading failed, and keep newer ones that arrived during the reload.
+          if (rootChanges.get(update.path) === update) rootChanges.delete(update.path)
+        }
       })
 
       const reload = () => reloadLock.withPermit(reloadUnlocked())
