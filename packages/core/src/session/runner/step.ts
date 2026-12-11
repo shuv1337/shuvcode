@@ -173,9 +173,10 @@ export const make = Effect.gen(function* () {
                 // A failed tool's message reaches the model like its output does, so it gets the same limits.
                 Effect.catchTag("Tool.Error", (error) =>
                   Effect.gen(function* () {
-                    const bounded = yield* toolOutput.truncate({ content: [{ type: "text", text: error.message }] })
+                    const canonical = toSessionError(error)
+                    const bounded = yield* toolOutput.truncate({ content: [{ type: "text", text: canonical.message }] })
                     const failure = {
-                      ...toSessionError(error),
+                      ...canonical,
                       message: bounded.content.flatMap((item) => (item.type === "text" ? [item.text] : [])).join("\n"),
                     }
                     const raw = error.content

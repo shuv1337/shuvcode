@@ -297,7 +297,8 @@ export const dict = {
   "ui.sessionTurn.goLimit.lineReset":
     "Sie haben Ihr OpenCode-Go-Nutzungslimit erreicht. Es wird um {{time}} zurückgesetzt.",
   "ui.sessionTurn.goLimit.titleWindow": "Sie haben das Nutzungslimit für {{product}} erreicht ({{window}}).",
-  "ui.sessionTurn.goLimit.lineWindowReset": "Sie haben das Nutzungslimit für {{product}} erreicht ({{window}}). Es wird um {{time}} zurückgesetzt.",
+  "ui.sessionTurn.goLimit.lineWindowReset":
+    "Sie haben das Nutzungslimit für {{product}} erreicht ({{window}}). Es wird um {{time}} zurückgesetzt.",
   "ui.sessionTurn.goLimit.window.fiveHour": "5 Stunden",
   "ui.sessionTurn.goLimit.window.weekly": "wöchentlich",
   "ui.sessionTurn.goLimit.window.monthly": "monatlich",
@@ -312,7 +313,7 @@ export const dict = {
   "ui.sessionTurn.goAccess.paused": "{{product}} ist bis {{date}} pausiert.",
   "ui.sessionTurn.goAccess.pausedUndated": "{{product}} ist pausiert.",
   "ui.sessionTurn.goAction.addBalance": "Guthaben aufladen",
-  "ui.sessionTurn.goBalance.goTitle": "OpenCode-Go-Limit aufgebraucht.",
+  "ui.sessionTurn.goBalance.goTitle": "OpenCode Go-Limit aufgebraucht.",
   "ui.sessionTurn.goBalance.empty": "Ihr Guthaben ist aufgebraucht.",
   "ui.sessionTurn.goBalance.title": "Dein Guthaben ist leer.",
   "ui.sessionTurn.goBalance.ownerOrAdmin": "Ein Inhaber oder Administrator kann Guthaben aufladen.",

@@ -84,7 +84,9 @@ import { McpInstructions } from "@opencode/core/mcp/instructions"
 import { SessionSystemPrompt } from "@opencode/core/session/system-prompt"
 import { ID, Model } from "@opencode/core/model"
 import { Credential } from "@opencode/schema/credential"
+import { Environment } from "@opencode/core/environment/index"
 import { Location } from "@opencode/core/location"
+import { Machine } from "@opencode/core/machine/index"
 import { Provider } from "@opencode/core/provider"
 import {
   Cause,
@@ -4258,7 +4260,12 @@ describe("SessionRunnerLLM", () => {
     expect(JSON.stringify(s.requests[2].messages)).toContain("recovered-window")
     expect(JSON.stringify(s.requests[2].messages)).not.toContain('"encrypted":"native-window"')
     expect(yield* s.context).toMatchObject([
-      { type: "compaction", status: "completed", credentialID: s.credentialID, native: { messages: expect.any(Array) } },
+      {
+        type: "compaction",
+        status: "completed",
+        credentialID: s.credentialID,
+        native: { messages: expect.any(Array) },
+      },
       { type: "assistant" },
     ])
   })
@@ -6479,6 +6486,56 @@ describe("SessionRunnerLLM", () => {
       Expected.user("Call blocked"),
       Expected.assistant({}, [
         Expected.failedTool({ id: "call-blocked" }, { error: { message: "Permission blocked" } }),
+      ]),
+      { type: "assistant", finish: "stop" },
+    ])
+  })
+
+  scenario("publishes bounded canonical tool failures without losing remote command status", function* (s) {
+    const registry = yield* Tool.Service
+    const machine = Environment.ID.make("gpu")
+    const failures = {
+      unknown: new Machine.Unknown({ machine }),
+      offline: new Machine.NotSent({ machine, offline: { _tag: "Disconnected" } }),
+      large: new Error("x".repeat(60 * 1024)),
+    }
+    yield* transformTools(
+      registry,
+      {
+        remote: {
+          name: "remote",
+          description: "Run a remote command",
+          input: Schema.Struct({ outcome: Schema.Literals(["unknown", "offline", "large"]) }),
+          output: Schema.Struct({}),
+          execute: (input: { outcome: keyof typeof failures }) =>
+            new ToolFailure({ message: "Unable to execute command", error: failures[input.outcome] }),
+        },
+      },
+      { codemode: false },
+    )
+    yield* s.admit("Run remote commands")
+    yield* s.llm.push(
+      TestLLM.toolCalls(
+        StreamEvent.toolCall({ id: "unknown", name: "remote", input: { outcome: "unknown" } }),
+        StreamEvent.toolCall({ id: "offline", name: "remote", input: { outcome: "offline" } }),
+        StreamEvent.toolCall({ id: "large", name: "remote", input: { outcome: "large" } }),
+      ),
+      TestLLM.stop(),
+    )
+    yield* s.resume
+
+    expect(yield* s.context).toMatchObject([
+      Expected.user("Run remote commands"),
+      Expected.assistant({}, [
+        Expected.failedTool(
+          { id: "unknown" },
+          { error: { message: "Lost connection to gpu. The command may or may not have started." } },
+        ),
+        Expected.failedTool({ id: "offline" }, { error: { message: "gpu is offline, command not sent" } }),
+        Expected.failedTool(
+          { id: "large" },
+          { error: { message: expect.stringMatching(/^x{51200}\n\[showing .+; full output saved to .+\]$/) } },
+        ),
       ]),
       { type: "assistant", finish: "stop" },
     ])
