@@ -58,6 +58,7 @@ jobs:
             cli: linux-x64-baseline
             os: ubuntu-latest
           # Use the Intel hosted pool to avoid the Arm64 acquisition failures (#564).
+          # Switch back to macos-26 once actions/runner-images#15291 is resolved.
           # Packaging still targets Arm64 and uses the macOS 26 toolchain for Icon Composer.
           - target: darwin-arm64
             cli: darwin-arm64
