@@ -428,11 +428,11 @@ describe("ConfigSkillPlugin.Plugin", () => {
           yield* emitAndWait({ type: "update", path: source })
 
           expect((yield* skill.list()).find((item) => item.id === "bro")?.description).toBe("Second")
+          // Retarget the recursive watch while keeping the watch on the symlink itself.
           expect(yield* watcher.subscriptions()).toEqual([
             { path: first, type: "directory", ignore: SkillScan.ignore.toSorted() },
             { path: source, type: "file" },
             { path: second, type: "directory", ignore: SkillScan.ignore.toSorted() },
-            { path: source, type: "file" },
           ])
         }),
       ),

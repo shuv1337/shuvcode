@@ -32,7 +32,7 @@ import { Credential } from "@opencode/core/credential"
 import { WellKnown } from "@opencode/core/wellknown"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { AppProcess } from "@opencode/util/process"
-import { Duration, Deferred, Effect, Layer, Schema } from "effect"
+import { Duration, Deferred, Effect, Fiber, Layer, Logger, Option, Schema, Stream } from "effect"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AbsolutePath } from "@opencode/core/schema"
 import { waitUntil } from "../lib/eventually"
@@ -40,7 +40,7 @@ import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
 import { location } from "../fixture/location"
-import { tmpdir } from "../fixture/tmpdir"
+import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
 
 const it = testEffect(
   Layer.merge(
@@ -52,9 +52,7 @@ const decode = Schema.decodeUnknownSync(Info)
 const document = path.join(import.meta.dir, "opencode.json")
 
 describe("config plugin reloads", () => {
-  for (const input of [
-    { root: ".agents", global: false },
-  ]) {
+  for (const input of [{ root: ".agents", global: false }]) {
     it.live(`loads skills when ${input.root} appears after startup`, () =>
       Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
         Effect.flatMap((tmp) =>
@@ -120,6 +118,48 @@ describe("config plugin reloads", () => {
         }).pipe(Effect.provide(liveConfig(tmp.path, native)))
       }),
     ),
+  )
+
+  it.live("forwards the queued root change after repairing a failed config reload", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const project = path.join(tmp.path, "project")
+      const replacement = path.join(tmp.path, "replacement")
+      const file = path.join(project, "opencode.json")
+      const failed = { reload: false }
+      const logger = Logger.make(({ message }) => {
+        if (Array.isArray(message) && message[0] === "failed to reload config") failed.reload = true
+      })
+      yield* Effect.promise(async () => {
+        await Bun.write(file, JSON.stringify({ shell: "initial" }))
+        // Reading a directory as a config file fails the reload.
+        await fs.mkdir(path.join(replacement, "opencode.json"), { recursive: true })
+      })
+      yield* Effect.gen(function* () {
+        const config = yield* Config.Service
+        yield* Effect.promise(() => Bun.write(file, JSON.stringify({ shell: "ready" })))
+        yield* waitUntil(config.entries().pipe(Effect.map((entries) => Config.latest(entries, "shell") === "ready")))
+        const rootChange = yield* config.changes().pipe(
+          Stream.filter((update) => update.path === file && Watcher.isRootChange(update)),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        )
+        yield* Effect.promise(async () => {
+          await fs.rename(project, path.join(tmp.path, "retired"))
+          await fs.rename(replacement, project)
+        })
+        yield* waitUntil(Effect.sync(() => failed.reload))
+        yield* Effect.promise(async () => {
+          await fs.rmdir(file)
+          await Bun.write(file, JSON.stringify({ shell: "repaired" }))
+        })
+        expect(Option.getOrUndefined(yield* Fiber.join(rootChange).pipe(Effect.timeout("5 seconds")))).toEqual({
+          path: file,
+          type: "update",
+        })
+        expect(Config.latest(yield* config.entries(), "shell")).toBe("repaired")
+      }).pipe(Effect.provide(liveConfig(project)), Effect.provide(Logger.layer([logger])))
+    }),
   )
 
   it.live("loads the first config written while a new directory watch is starting", () =>

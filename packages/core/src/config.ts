@@ -65,8 +65,8 @@ export interface Interface {
     readonly agents: readonly AbsolutePath[]
   }>
   /**
-   * Streams raw filesystem updates under config roots. Config owns root
-   * topology and watch reconciliation; domain owners filter this feed for the
+   * Streams filesystem updates under config roots, including root changes
+   * after config has been reloaded. Domain owners filter this feed for the
    * source files they parse and rebuild their own state.
    */
   readonly changes: () => Stream.Stream<Watcher.Update>
@@ -486,15 +486,24 @@ export const layer = (options?: Options) =>
       let { configs, isInput, sources, integrationResults } = yield* load(initial)
       const updates = yield* PubSub.unbounded<Watcher.Update>()
       const reloads = yield* PubSub.sliding<void>(1)
+      const rootChanges = new Map<string, Watcher.Update>()
       // Readiness rescans recover writes made before a watch attached.
       const requestReload = PubSub.publish(reloads, undefined).pipe(Effect.asVoid)
       const watched = yield* FiberMap.make<string>()
+      const targets = new Map<string, Watcher.WatchInput>()
       const reconcile = Effect.fn("Config.reconcileWatches")(function* (sources: ConfigDiscovery.Sources) {
         const plan = ConfigWatch.plan(sources)
-        for (const key of Array.from(watched, ([key]) => key)) {
-          if (!plan.has(key)) yield* FiberMap.remove(watched, key)
+        for (const [key, target] of targets) {
+          if (plan.has(key)) continue
+          // Discovery skips missing ancestors. Keep their eligible entries parked so
+          // the replacement can be discovered without watching the workspace's parent.
+          if (target.type === "entries" && FiberMap.hasUnsafe(watched, key) && !(yield* fs.isDir(target.path))) continue
+          yield* FiberMap.remove(watched, key)
+          targets.delete(key)
         }
         for (const [key, target] of plan) {
+          if (FiberMap.hasUnsafe(watched, key)) continue
+          targets.set(key, target)
           let real = target.path
           const ready = Effect.gen(function* () {
             real = yield* fs.resolve(target.path)
@@ -504,6 +513,12 @@ export const layer = (options?: Options) =>
             Effect.flatMap(
               Stream.runForEach((update) =>
                 Effect.gen(function* () {
+                  if (update.path === target.path) real = yield* fs.resolve(target.path)
+                  if (Watcher.isRootChange(update)) {
+                    // Consumers must see the replacement's config entries before rescanning its sources.
+                    rootChanges.set(update.path, update)
+                    return yield* requestReload
+                  }
                   yield* PubSub.publish(updates, update)
                   if (isInput(update.path)) return yield* requestReload
                   // Native watches can report the canonical path even after the root was deleted.
@@ -518,6 +533,7 @@ export const layer = (options?: Options) =>
       })
 
       const reloadUnlocked = Effect.fn("Config.reload")(function* () {
+        const resets = Array.from(rootChanges.values())
         const next = yield* load(yield* ConfigDiscovery.discover(options))
         isInput = next.isInput
         integrationResults = next.integrationResults
@@ -525,10 +541,17 @@ export const layer = (options?: Options) =>
         const compatibilityChanged =
           !isDeepStrictEqual(sources.claude, next.sources.claude) ||
           !isDeepStrictEqual(sources.agents, next.sources.agents)
-        if (isDeepStrictEqual(configs, next.configs) && !compatibilityChanged) return
+        const changed = !isDeepStrictEqual(configs, next.configs) || compatibilityChanged
         sources = next.sources
-        configs = next.configs
-        yield* bus.publish(Event.Updated, {})
+        if (changed) {
+          configs = next.configs
+          yield* bus.publish(Event.Updated, {})
+        }
+        for (const update of resets) {
+          yield* PubSub.publish(updates, update)
+          // Leave resets queued if loading failed, and keep newer ones that arrived during the reload.
+          if (rootChanges.get(update.path) === update) rootChanges.delete(update.path)
+        }
       })
 
       const reload = () => reloadLock.withPermit(reloadUnlocked())
@@ -714,7 +737,8 @@ function applyAgentModelPatch(text: string, id: string, model: string | null) {
           : withoutModel
       return pruneEmptyObjectPath(withoutVariant, [root, id])
     }, text)
-    if (id === "title" && typeof parsed.small_model === "string") return editConfigJson(cleared, ["agents", "title"], {})
+    if (id === "title" && typeof parsed.small_model === "string")
+      return editConfigJson(cleared, ["agents", "title"], {})
     return cleared
   }
 

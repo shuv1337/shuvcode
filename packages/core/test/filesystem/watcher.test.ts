@@ -3,6 +3,7 @@ import { describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Deferred, Duration, Effect, Fiber, Layer, Logger, Option, Schedule, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { Config } from "@opencode/core/config"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
@@ -21,8 +22,10 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { ConfigObservers } from "@opencode/core/config/plugin/observers"
 import { initRepo } from "../fixture/git"
 import { location } from "../fixture/location"
-import { tmpdir } from "../fixture/tmpdir"
+import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
+import { advance } from "../lib/clock"
 import { testEffect } from "../lib/effect"
+import { waitUntil } from "../lib/eventually"
 import { host } from "../plugin/host"
 
 type WatcherEvent = { file: string; event: "add" | "change" | "unlink" }
@@ -255,6 +258,262 @@ describe("Watcher lifecycle", () => {
       expect(counts.unsubscribes).toBe(1)
     })
   })
+})
+
+const recoveryRoot = path.resolve("watcher-root")
+const recoveryTarget = { path: recoveryRoot, type: "directory" } as const
+
+function recoveringNative() {
+  const state = { identity: "old" as string | undefined, checks: 0, releases: 0 }
+  const callbacks: ((update: Watcher.Update) => void)[] = []
+  const statRoot = () =>
+    Effect.sync(() => {
+      state.checks++
+      return state.identity
+    })
+  const subscribe: Watcher.NativeInterface["subscribe"] = (input) =>
+    Effect.sync(() => {
+      callbacks.push(input.publish)
+      return {
+        unsubscribe: async () => {
+          state.releases++
+        },
+      }
+    })
+  return { state, callbacks, native: { statRoot, subscribe } }
+}
+
+const recordWatch = Effect.fnUntraced(function* (target: Watcher.WatchInput = recoveryTarget) {
+  const watcher = yield* Watcher.Service
+  const ready = yield* Deferred.make<void>()
+  const events: Watcher.Update[] = []
+  const stream = yield* watcher.subscribe(target, Deferred.succeed(ready, undefined))
+  const fiber = yield* stream.pipe(
+    Stream.runForEach((update) =>
+      Effect.sync(() => {
+        events.push(update)
+      }),
+    ),
+    Effect.forkScoped({ startImmediately: true }),
+  )
+  yield* Deferred.await(ready)
+  return { events, fiber }
+})
+
+describe("Watcher root recovery", () => {
+  it.effect("rebinds one shared handle and tells both existing subscribers", () => {
+    const fake = recoveringNative()
+    return Effect.gen(function* () {
+      const first = yield* recordWatch()
+      const second = yield* recordWatch()
+      fake.state.identity = "new"
+      yield* TestClock.adjust("1 second")
+      expect(fake.callbacks).toHaveLength(2)
+      expect(fake.state.releases).toBe(1)
+      const expected: Watcher.Update[] = [{ path: recoveryRoot, type: "update" }]
+      expect(first.events).toEqual(expected)
+      expect(second.events).toEqual(expected)
+    }).pipe(withNative(fake.native))
+  })
+
+  it.effect("parks a missing root and reports each named entry when it returns", () => {
+    const fake = recoveringNative()
+    return Effect.gen(function* () {
+      const watch = yield* recordWatch({ path: recoveryRoot, type: "entries", names: ["foo", "bar"] })
+      fake.state.identity = undefined
+      yield* TestClock.adjust("2 seconds")
+      expect(fake.state.releases).toBe(1)
+      expect(fake.callbacks).toHaveLength(1)
+      fake.state.identity = "new"
+      yield* TestClock.adjust("1 second")
+      expect(watch.events).toEqual([
+        { path: path.join(recoveryRoot, "bar"), type: "delete" },
+        { path: path.join(recoveryRoot, "foo"), type: "delete" },
+        { path: path.join(recoveryRoot, "bar"), type: "update" },
+        { path: path.join(recoveryRoot, "foo"), type: "update" },
+      ])
+    }).pipe(withNative(fake.native))
+  })
+
+  it.effect("retires an attachment whose inode changes before validation", () =>
+    Effect.gen(function* () {
+      const fake = recoveringNative()
+      const started = yield* Deferred.make<void>()
+      const resume = yield* Deferred.make<void>()
+      const native = {
+        ...fake.native,
+        subscribe: (input: Parameters<Watcher.NativeInterface["subscribe"]>[0]) =>
+          fake.callbacks.length === 1
+            ? Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(fake.native.subscribe(input)),
+              )
+            : fake.native.subscribe(input),
+      }
+      yield* Effect.gen(function* () {
+        const watch = yield* recordWatch()
+        fake.state.identity = "intermediate"
+        yield* TestClock.adjust("1 second")
+        expect(yield* Deferred.isDone(started)).toBe(true)
+        fake.state.identity = "new"
+        yield* Deferred.succeed(resume, undefined)
+        yield* Effect.yieldNow
+        expect(watch.events).toEqual([])
+        yield* TestClock.adjust("1 second")
+        expect(fake.callbacks).toHaveLength(3)
+        expect(fake.state.releases).toBe(2)
+        expect(watch.events).toEqual([{ path: recoveryRoot, type: "update" }])
+      }).pipe(withNative(native))
+    }),
+  )
+
+  it.effect("checks an unchanged root only once per tick regardless of its watch types", () => {
+    const fake = recoveringNative()
+    return Effect.gen(function* () {
+      const first = yield* recordWatch()
+      const second = yield* recordWatch({ path: path.join(recoveryRoot, "test"), type: "file" })
+      const initial = fake.state.checks
+      yield* TestClock.adjust("3 seconds")
+      expect(fake.state.checks - initial).toBe(3)
+      expect(fake.callbacks).toHaveLength(2)
+      expect(fake.state.releases).toBe(0)
+      expect([...first.events, ...second.events]).toEqual([])
+      yield* Fiber.interrupt(first.fiber)
+      yield* Fiber.interrupt(second.fiber)
+      const final = fake.state.checks
+      yield* TestClock.adjust("3 seconds")
+      expect(fake.state.checks).toBe(final)
+    }).pipe(withNative(fake.native))
+  })
+
+  it.effect("releases a new handle if the last holder closes during rebind validation", () =>
+    Effect.gen(function* () {
+      const fake = recoveringNative()
+      const validating = yield* Deferred.make<void>()
+      const native = {
+        ...fake.native,
+        statRoot: () =>
+          fake.callbacks.length === 2
+            ? Deferred.succeed(validating, undefined).pipe(Effect.andThen(Effect.never))
+            : fake.native.statRoot(),
+      }
+      yield* Effect.gen(function* () {
+        const watch = yield* recordWatch()
+        fake.state.identity = "new"
+        yield* TestClock.adjust("1 second")
+        expect(yield* Deferred.isDone(validating)).toBe(true)
+        yield* Fiber.interrupt(watch.fiber)
+        expect(fake.state.releases).toBe(2)
+        expect(watch.events).toEqual([])
+      }).pipe(withNative(native))
+    }),
+  )
+
+  it.effect("drops callbacks from a retired generation", () => {
+    const fake = recoveringNative()
+    return Effect.gen(function* () {
+      const target = { path: path.join(recoveryRoot, "watched"), type: "file" } as const
+      const watch = yield* recordWatch(target)
+      fake.state.identity = "new"
+      yield* TestClock.adjust("1 second")
+      fake.callbacks[0]?.({ path: target.path, type: "delete" })
+      fake.callbacks[1]?.({ path: target.path, type: "create" })
+      yield* Effect.yieldNow
+      expect(watch.events).toEqual([
+        { path: target.path, type: "update" },
+        { path: target.path, type: "create" },
+      ])
+    }).pipe(withNative(fake.native))
+  })
+
+  it.effect("keeps polling other watch roots after an individual root's check defects", () => {
+    const fake = recoveringNative()
+    const other = path.join(recoveryRoot, "other")
+    let fail = false
+    return Effect.gen(function* () {
+      const first = yield* recordWatch()
+      const second = yield* recordWatch({ path: other, type: "directory" })
+      fake.state.identity = "new"
+      fail = true
+      yield* TestClock.adjust("1 second")
+      expect(first.events).toEqual([])
+      expect(second.events).toEqual([{ path: other, type: "update" }])
+      fail = false
+      yield* TestClock.adjust("1 second")
+      expect(first.events).toEqual([{ path: recoveryRoot, type: "update" }])
+    }).pipe(
+      withNative({
+        ...fake.native,
+        statRoot: (root: string) =>
+          fail && root === recoveryRoot ? Effect.die("failed root check") : fake.native.statRoot(),
+      } satisfies Watcher.NativeInterface),
+    )
+  })
+
+  it.live("releases Parcel's cached callbacks for a directory and its symlink before rebinding", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const root = path.join(tmp.path, "root")
+      const alias = path.join(tmp.path, "alias")
+      const replacement = path.join(tmp.path, "new")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(root)
+        await fs.mkdir(replacement)
+        await fs.symlink(root, alias, "junction")
+      })
+      const direct = yield* recordWatch({ path: root, type: "directory" }).pipe(Effect.timeout("5 seconds"))
+      const linked = yield* recordWatch({ path: alias, type: "directory" }).pipe(Effect.timeout("5 seconds"))
+      yield* Effect.promise(async () => {
+        await fs.rename(root, path.join(tmp.path, "retired"))
+        await fs.rename(replacement, root)
+      })
+      yield* waitUntil(
+        Effect.sync(
+          () =>
+            direct.events.some((event) => event.path === root && event.type === "update") &&
+            linked.events.some((event) => event.path === alias && event.type === "update"),
+        ),
+      )
+      yield* Effect.promise(() => fs.writeFile(path.join(root, "after.txt"), "new"))
+      yield* waitUntil(
+        Effect.sync(
+          () =>
+            direct.events.some((event) => event.path === path.join(root, "after.txt")) &&
+            linked.events.some((event) => event.path === path.join(alias, "after.txt")),
+        ),
+      )
+    }).pipe(Effect.provide(AppNodeBuilder.build(Watcher.node))),
+  )
+
+  it.effect("reattaches a retired Parcel holder when the original root returns before the poll", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const root = path.join(tmp.path, "root")
+      const retired = path.join(tmp.path, "retired")
+      const replacement = path.join(tmp.path, "replacement")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(root)
+        await fs.mkdir(replacement)
+      })
+      const first = yield* recordWatch({ path: root, type: "directory" })
+      yield* Effect.promise(async () => {
+        await fs.rename(root, retired)
+        await fs.rename(replacement, root)
+      })
+      const second = yield* recordWatch({ path: root, type: "directory", ignore: ["unrelated"] })
+      yield* Effect.promise(async () => {
+        await fs.rename(root, replacement)
+        await fs.rename(retired, root)
+      })
+      // The native handles for both subscribers must be attached before the next write.
+      yield* advance(() => [first, second].every((watch) => watch.events.some(Watcher.isRootChange)))
+      const file = path.join(root, "after.txt")
+      yield* Effect.promise(() => fs.writeFile(file, "new"))
+      yield* waitUntil(
+        Effect.sync(() => [first, second].every((watch) => watch.events.some((update) => update.path === file))),
+      )
+    }).pipe(Effect.provide(AppNodeBuilder.build(Watcher.node))),
+  )
 })
 
 function provide(

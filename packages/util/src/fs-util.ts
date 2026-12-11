@@ -7,6 +7,7 @@ import { Glob } from "./glob.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 import { filesystem } from "./effect/app-node-platform.js"
 import { sameDirectory } from "./path.js"
+import { isRecord } from "./record.js"
 
 export namespace FSUtil {
   export class FileSystemError extends Schema.TaggedError<FileSystemError>()("FileSystemError", {
@@ -63,7 +64,7 @@ export namespace FSUtil {
       const readFileStringSafe = Effect.fn("FileSystem.readFileStringSafe")(function* (path: string) {
         return yield* fs.readFileString(path).pipe(
           Effect.catchIf(
-            (error) => error.reason._tag === "NotFound" || isAccessDenied(error),
+            (error) => isMissing(error) || isAccessDenied(error),
             () => Effect.undefined,
           ),
         )
@@ -87,7 +88,7 @@ export namespace FSUtil {
             process.platform === "win32" && real.toLowerCase() === resolved.toLowerCase() ? resolved : real,
           ),
           Effect.catchIf(
-            (error) => error.reason._tag === "NotFound" || isAccessDenied(error),
+            (error) => isMissing(error) || isAccessDenied(error),
             () => Effect.succeed(resolved),
           ),
           Effect.orDie,
@@ -212,6 +213,11 @@ export namespace FSUtil {
   )
 
   export const node = makeGlobalNode({ service: Service, layer: layer, deps: [filesystem] })
+
+  function isMissing(error: PlatformError) {
+    const cause = error.reason.cause
+    return error.reason._tag === "NotFound" || (isRecord(cause) && cause.code === "ENOTDIR")
+  }
 
   /** Permission denial, including macOS sandbox and privacy denials that surface as Unknown with an EPERM cause. */
   export function isAccessDenied(error: PlatformError) {

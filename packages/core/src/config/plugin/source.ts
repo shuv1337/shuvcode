@@ -5,7 +5,7 @@ import { ConfigPlugin } from "@opencode/schema/config/plugin"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Host } from "@opencode/plugin/host"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Context, Effect, Layer, Option, PubSub, Scope, Stream } from "effect"
+import { Context, Effect, FiberMap, Layer, Option, PubSub, Scope, Stream } from "effect"
 import path from "path"
 import { fileURLToPath, pathToFileURL } from "url"
 import { Config } from "../../config.js"
@@ -41,34 +41,45 @@ export const layer = Layer.effect(
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
     const configuredChanges = yield* PubSub.unbounded<void>()
-    const watched = new Set<string>()
+    const notify = PubSub.publish(configuredChanges, undefined).pipe(Effect.asVoid)
+    const watches = yield* FiberMap.make<string>()
+    const watched = new Map<string, "file" | "directory">()
 
     // Configured local plugins can live outside config roots, where the
     // config change feed cannot see them; watch those targets directly.
-    // Watches start on first sighting and are never torn down individually:
-    // a stale watch after a config edit costs one deduped fs handle and a
-    // no-op activation, and every watch dies with this layer's scope.
+    // A missing target starts as a file watch on its parent. Upgrade the
+    // watch when the directory appears so subsequent nested edits are seen.
     const watchConfiguredSources = Effect.fn("ConfigPluginSource.watchConfiguredSources")(function* (
       entries: readonly Entry[],
       operations: readonly Operation[],
     ) {
       for (const operation of operations) {
         if (operation.type !== "add" || !path.isAbsolute(operation.target)) continue
-        if (watched.has(operation.target)) continue
         // The config change feed already covers {plugin,plugins} directories.
-        if (ConfigEntryObserver.isDirectorySource(entries, operation.target, PluginSourceDirectory.names)) continue
-        watched.add(operation.target)
-        const updates = yield* watcher.subscribe({
-          path: operation.target,
-          type: (yield* fs.isDir(operation.target)) ? "directory" : "file",
-          ignore: FSUtil.ignoreGlobs,
-        })
-        yield* updates.pipe(
-          Stream.runForEach(() => PubSub.publish(configuredChanges, undefined)),
-          Effect.catchCause((cause) =>
-            Effect.logError("configured plugin watch failed", { target: operation.target, cause }),
+        if (
+          !entries.some((entry) => entry.type === "directory" && entry.path === operation.target) &&
+          ConfigEntryObserver.isDirectorySource(entries, operation.target, PluginSourceDirectory.names)
+        )
+          continue
+        const type = (yield* fs.isDir(operation.target)) ? "directory" : "file"
+        const previous = watched.get(operation.target)
+        if (previous === type && FiberMap.hasUnsafe(watches, operation.target)) continue
+        watched.set(operation.target, type)
+        const updates = yield* watcher.subscribe(
+          { path: operation.target, type, ignore: FSUtil.ignoreGlobs },
+          // Catch entrypoints created between scanning and switching to the recursive watch.
+          previous === "file" && type === "directory" ? notify : undefined,
+        )
+        yield* FiberMap.run(
+          watches,
+          operation.target,
+          updates.pipe(
+            Stream.runForEach(() => notify),
+            Effect.catchCause((cause) =>
+              Effect.logError("configured plugin watch failed", { target: operation.target, cause }),
+            ),
           ),
-          Effect.forkScoped({ startImmediately: true }),
+          { startImmediately: true },
         )
       }
     })
@@ -76,17 +87,19 @@ export const layer = Layer.effect(
     return Service.of({
       operations: Effect.fn("ConfigPluginSource.operations")(function* () {
         const entries = yield* config.entries()
-        const operations = yield* scan(fs, location, entries)
-        yield* watchConfiguredSources(entries, operations)
-        return operations
+        const result = yield* scan(fs, location, entries)
+        yield* watchConfiguredSources(entries, result.configured)
+        return result.operations
       }),
       changes: () =>
         Stream.merge(
           config.changes().pipe(
             Stream.filterEffect((update) =>
-              Effect.map(config.entries(), (entries) =>
-                ConfigEntryObserver.isDirectorySource(entries, update.path, PluginSourceDirectory.names),
-              ),
+              Watcher.isRootChange(update)
+                ? Effect.succeed(true)
+                : Effect.map(config.entries(), (entries) =>
+                    ConfigEntryObserver.isDirectorySource(entries, update.path, PluginSourceDirectory.names),
+                  ),
             ),
             Stream.map(() => undefined),
           ),
@@ -160,7 +173,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
     }),
   ).pipe(Effect.map((operations) => operations.flatMap(Option.toArray)))
   // Explicit config is applied last so it can remove auto-discovered packages.
-  return yield* Effect.forEach([...discovered, ...resolved], (operation) =>
+  const operations = yield* Effect.forEach([...discovered, ...resolved], (operation) =>
     Effect.gen(function* () {
       if (operation.type === "remove" || !path.isAbsolute(operation.target)) return [operation]
       if (!(yield* fs.existsSafe(operation.target))) return [operation]
@@ -192,4 +205,5 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
       return [{ ...operation, mtime: Math.max(...times) }]
     }),
   ).pipe(Effect.map((operations) => operations.flat()))
+  return { operations, configured: resolved }
 })
