@@ -154,10 +154,20 @@ const baseLayer = Layer.effect(
     // remote reads enforce lexical containment while isolation lives at the
     // remote sandbox or worker boundary.
     const root = environment.local
-      ? yield* fs.realPath(location.directory).pipe(
+      ? yield* Effect.gen(function* () {
+          const real = yield* fs.realPath(location.directory)
+          if ((yield* fs.stat(real)).type !== "Directory") {
+            return yield* new DirectoryNotFoundError({
+              directory: location.directory,
+              cause: new Error("Location path is not a directory"),
+            })
+          }
           // Linux realpath succeeds on an unreadable directory, so probe readability explicitly.
-          Effect.tap((real) => fs.access(real, { readable: true })),
+          yield* fs.access(real, { readable: true })
+          return real
+        }).pipe(
           Effect.catch((cause): Effect.Effect<never, DirectoryNotFoundError | DirectoryAccessDeniedError> => {
+            if (cause instanceof DirectoryNotFoundError) return Effect.fail(cause)
             if (cause.reason._tag === "NotFound")
               return Effect.fail(new DirectoryNotFoundError({ directory: location.directory, cause }))
             if (FSUtil.isAccessDenied(cause))
