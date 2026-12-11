@@ -57,10 +57,12 @@ jobs:
           - target: linux-x64
             cli: linux-x64-baseline
             os: ubuntu-latest
-          # The production icon is an Icon Composer file, which needs the macOS 26 toolchain.
+          # Use the Intel hosted pool to avoid the Arm64 acquisition failures (#564).
+          # Switch back to macos-26 once actions/runner-images#15291 is resolved.
+          # Packaging still targets Arm64 and uses the macOS 26 toolchain for Icon Composer.
           - target: darwin-arm64
             cli: darwin-arm64
-            os: macos-26
+            os: macos-26-intel
     env:
       # A pull request builds what a stable release would.
       OPENCODE_CHANNEL: ${{ inputs.channel || 'latest' }}
@@ -78,7 +80,8 @@ jobs:
         if: env.REQUESTED == 'true'
         with:
           bun-version: "1.4.4"
-          install-flags: --frozen-lockfile
+          # Install Intel build tools and Arm64 native dependencies for the packaged app and CLI.
+          install-flags: ${{ matrix.target == 'darwin-arm64' && '--cpu=*' || '' }}
 
       # Later steps run only when the release's channel has Desktop assets. Any other channel passes
       # without building, so it cannot hold up the npm release.

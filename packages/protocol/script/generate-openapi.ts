@@ -16,7 +16,7 @@ const target = fileURLToPath(new URL("../openapi.json", import.meta.url))
 
 if (process.argv.includes("--check")) {
   if ((await Bun.file(target).text()) !== document) {
-    console.error("Generated OpenAPI document is stale. Run `bun run generate` from packages/protocol.")
+    console.error("Generated OpenAPI document is stale. Run `bun run generate` from packages/client.")
     process.exit(1)
   }
   process.exit(0)
