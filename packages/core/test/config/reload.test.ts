@@ -35,7 +35,7 @@ import { AppProcess } from "@opencode/util/process"
 import { Duration, Deferred, Effect, Layer, Schema } from "effect"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { AbsolutePath } from "@opencode/core/schema"
-import { eventually, waitUntil } from "../lib/eventually"
+import { waitUntil } from "../lib/eventually"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "../plugin/fixture"
 import { emptyCredentialNode, emptyWellknownNode } from "../fixture/config-nodes"
@@ -52,57 +52,9 @@ const decode = Schema.decodeUnknownSync(Info)
 const document = path.join(import.meta.dir, "opencode.json")
 
 describe("config plugin reloads", () => {
-  it.live("reloads agent permissions after the workspace is replaced at the same path", () =>
-    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
-      Effect.flatMap((tmp) =>
-        Effect.gen(function* () {
-          const workspace = path.join(tmp.path, "workspace")
-          const staged = path.join(tmp.path, "staged")
-          const agent = (root: string, resource: string) =>
-            Bun.write(
-              path.join(root, ".opencode", "agents", "probe.md"),
-              `---\npermissions:\n  - action: edit\n    resource: "${resource}"\n    effect: allow\n---\nProbe agent\n`,
-            )
-          yield* Effect.promise(() => Promise.all([agent(workspace, "original/**"), agent(staged, "replacement/**")]))
-          yield* Effect.gen(function* () {
-            const plugins = yield* Plugin.Service
-            const agents = yield* Agent.Service
-            const host = yield* PluginHost.make(plugins, "test")
-            yield* ConfigAgentPlugin.Plugin.effect(host)
-            const rules = agents
-              .get(Agent.ID.make("probe"))
-              .pipe(Effect.map((entry) => entry?.permissions.filter((rule) => rule.action === "edit")))
-            const expected = (resource: string) => [{ action: "edit", resource, effect: "allow" as const }]
-            expect(yield* rules).toEqual(expected("original/**"))
-
-            // A normal in-place edit proves the original recursive watch is attached.
-            yield* Effect.promise(() => agent(workspace, "before-replacement/**"))
-            yield* waitUntil(rules.pipe(Effect.map((value) => value?.[0]?.resource === "before-replacement/**")))
-
-            yield* Effect.promise(async () => {
-              await fs.rename(workspace, path.join(tmp.path, "old"))
-              await fs.rename(staged, workspace)
-            })
-            yield* waitUntil(rules.pipe(Effect.map((value) => value?.[0]?.resource === "replacement/**")))
-            expect(yield* rules).toEqual(expected("replacement/**"))
-
-            yield* Effect.promise(() => agent(workspace, "after-replacement/**"))
-            yield* waitUntil(rules.pipe(Effect.map((value) => value?.[0]?.resource === "after-replacement/**")))
-            expect(yield* rules).toEqual(expected("after-replacement/**"))
-
-            yield* Effect.promise(() => fs.rm(workspace, { recursive: true }))
-            yield* eventually(rules, (value) => value === undefined)
-            yield* Effect.promise(() => agent(workspace, "recreated/**"))
-            expect(yield* eventually(rules, (value) => value?.[0]?.resource === "recreated/**")).toEqual(
-              expected("recreated/**"),
-            )
-          }).pipe(Effect.provide(liveConfig(workspace)))
-        }),
-      ),
-    ),
-  )
-
-  for (const input of [{ root: ".agents", global: false }]) {
+  for (const input of [
+    { root: ".agents", global: false },
+  ]) {
     it.live(`loads skills when ${input.root} appears after startup`, () =>
       Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
         Effect.flatMap((tmp) =>

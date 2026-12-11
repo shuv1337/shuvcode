@@ -74,12 +74,10 @@ export const observeSources = Effect.fnUntraced(function* <A>(input: {
   return loaded
 })
 
-// A change at the config root can replace all its sources. Otherwise match anything
-// at or below <root>/<name>; directory renames don't include per-file paths.
+// Matches anything at or under <root>/<name> for a config directory. No file-suffix
+// check: directory-level events such as renames carry no per-file paths.
 export function isDirectorySource(entries: readonly Entry[], file: string, names: readonly string[]) {
   return entries.some(
-    (entry) =>
-      entry.type === "directory" &&
-      (entry.path === file || names.some((name) => FSUtil.contains(path.join(entry.path, name), file))),
+    (entry) => entry.type === "directory" && names.some((name) => FSUtil.contains(path.join(entry.path, name), file)),
   )
 }

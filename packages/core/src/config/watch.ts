@@ -4,7 +4,6 @@ import path from "path"
 import { Effect } from "effect"
 import { FSUtil } from "@opencode/util/fs-util"
 import type { Watcher } from "../filesystem/watcher.js"
-import type { AbsolutePath } from "../schema.js"
 import { ConfigDiscovery } from "./discovery.js"
 
 // Case-insensitive everywhere: macOS volumes usually are too, and a false match only costs a reload.
@@ -38,7 +37,7 @@ export const inputs = Effect.fnUntraced(function* (sources: ConfigDiscovery.Sour
   return (file: string) => paths.has(key(file))
 })
 
-export function plan(sources: ConfigDiscovery.Sources, workspace?: AbsolutePath) {
+export function plan(sources: ConfigDiscovery.Sources) {
   const directories = [
     ...(sources.system?.present ? [sources.system.path] : []),
     ...(sources.global ? [sources.global] : []),
@@ -53,7 +52,6 @@ export function plan(sources: ConfigDiscovery.Sources, workspace?: AbsolutePath)
     ...(sources.explicit ? [sources.explicit] : []),
   ]
   // Keep a parent watch for each root so deletion/recreation is observable.
-  if (workspace && path.dirname(workspace) !== workspace) files.push(workspace)
   const parents = Map.groupBy(
     files.filter((file) => !directories.some((directory) => file !== directory && FSUtil.contains(directory, file))),
     (file) => path.dirname(file),
