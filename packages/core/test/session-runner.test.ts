@@ -5372,6 +5372,31 @@ describe("SessionRunnerLLM", () => {
     expect(userTexts(s.requests[2])).toEqual(["Start working", "Wait until continuation ends"])
   })
 
+  for (const action of ["cancel", "fence", "cancel one of two steers"] as const) {
+    scenario(`requires promoted input for an unforced fresh step (${action})`, function* (s) {
+      const runner = yield* SessionRunner.Service
+      yield* s.llm.push(TestLLM.text("Done", "first"), TestLLM.stop())
+      yield* s.runPrompt("Earlier work")
+      const selected = yield* s.admit("Withdrawn")
+      const remaining = action === "cancel one of two steers"
+      if (remaining) yield* s.admit("Keep this")
+
+      const preparing = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      s.systemLoadHook = Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Deferred.await(release)))
+      const run = yield* runner.drain({ sessionID }).pipe(Effect.forkChild)
+      yield* Deferred.await(preparing)
+      const withdraw = action === "fence" ? s.session.fencePrompt : s.session.cancelInbox
+      yield* withdraw({ sessionID, inboxID: selected.id })
+      yield* Deferred.succeed(release, undefined)
+
+      expect(yield* Fiber.join(run)).toEqual(SessionRunner.DrainResult.Complete())
+      expect(s.requests.slice(1).map(userTexts)).toEqual(remaining ? [["Earlier work", "Keep this"]] : [])
+      expect(yield* s.inbox).toEqual([])
+      expect((yield* s.messages).some((message) => message.id === selected.id)).toBe(false)
+    })
+  }
+
   scenario("keeps queued input parked when a steer is cancelled during preparation", function* (s) {
     const runner = yield* SessionRunner.Service
     yield* s.admit("A")

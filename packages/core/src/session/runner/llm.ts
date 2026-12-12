@@ -224,6 +224,8 @@ const layer = Layer.effect(
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
+                  // Cancellation during preparation can leave an unforced fresh drain with no input.
+                  if (promoted === 0 && at._tag === "Fresh" && !at.forced) return undefined
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,
