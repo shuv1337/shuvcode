@@ -1,4 +1,4 @@
-import { expect, setSystemTime, spyOn } from "bun:test"
+import { expect, onTestFinished, setSystemTime, spyOn } from "bun:test"
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import type { Endpoint, EnsureOptions, EnsureReason, StopOptions } from "../../src/service"
 import type { EnsureTiming } from "../../src/service-timing"
@@ -50,14 +50,17 @@ export async function verifyBusyService(
   const starts: EnsureReason[] = []
   // Keep real HTTP timeouts, but don't let scheduling consume the slow fixture's
   // retry budget before it answers. The hanging case exercises the real deadline.
-  if (mode !== "hanging") setSystemTime(new Date())
+  if (mode !== "hanging") {
+    onTestFinished(() => setSystemTime())
+    setSystemTime(new Date())
+  }
   const endpoint = ensure({
     file: registration,
     version: mode === "mismatch" ? "other" : "test",
     mismatch: mode === "mismatch" ? "error" : undefined,
     command: fixture.command("record-start"),
     onStart: (reason) => starts.push(reason),
-  }).finally(() => setSystemTime())
+  })
   if (mode === "slow") {
     expect((await endpoint).url).toBe(info.url)
   } else if (mode === "hanging") {
