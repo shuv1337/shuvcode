@@ -229,24 +229,36 @@ it.live("checks the expected server PID before preparing or shutting down persis
     const path = "/api/experimental/persistent-pty"
     const pid = (yield* request(base, "GET", "/api/info")).pid
     expect(pid).toBe(process.pid)
-    for (const action of ["handoff", "shutdown"]) {
-      const response = yield* Effect.promise(() =>
-        fetch(new URL(`${path}/${action}`, base), {
+    const rejected = (action: string, expected: string) =>
+      Effect.promise(async () => {
+        const response = await fetch(new URL(`${path}/${action}`, base), {
           method: "POST",
           headers: {
             authorization: `Basic ${btoa("opencode:secret")}`,
-            "x-opencode-expected-pid": String(process.pid + 1),
+            "x-opencode-expected-pid": expected,
           },
-        }),
-      )
-      expect(response.status).toBe(409)
-      expect(yield* Effect.promise(() => response.json())).toMatchObject({ _tag: "ConflictError" })
+        })
+        return { status: response.status, body: await response.json() }
+      })
+
+    const invalid = { status: 400, body: { _tag: "InvalidRequestError" } }
+    for (const value of ["", "abc", "0", "-1"]) {
+      expect(yield* rejected("handoff", value)).toMatchObject(invalid)
+      expect(yield* rejected("shutdown", value)).toMatchObject(invalid)
     }
+    const stale = String(process.pid + 1)
+    const conflict = { status: 409, body: { _tag: "ConflictError" } }
+    expect(yield* rejected("handoff", stale)).toMatchObject(conflict)
     expect(daemon.ops).not.toContain("prepare_handoff")
-    expect(daemon.ops).not.toContain("shutdown")
+
     const headers = { "x-opencode-expected-pid": String(pid) }
-    yield* request(base, "POST", `${path}/handoff`, undefined, headers)
+    const ticket = yield* request(base, "POST", `${path}/handoff`)
     expect(daemon.ops).toContain("prepare_handoff")
+    expect(yield* request(base, "POST", `${path}/handoff`, undefined, headers)).toEqual(ticket)
+    expect(yield* rejected("shutdown", stale)).toMatchObject(conflict)
+    expect(daemon.ops).not.toContain("shutdown")
+    expect(yield* request(base, "POST", `${path}/handoff`, undefined, headers)).toEqual(ticket)
+    expect(daemon.ops.filter((op) => op === "prepare_handoff")).toHaveLength(1)
     yield* request(base, "POST", `${path}/shutdown`, undefined, headers)
     expect(daemon.ops).toContain("shutdown")
     expect(yield* request(base, "POST", `${path}/handoff`)).toEqual({ handoff: null })
@@ -590,9 +602,10 @@ smoke(
       expect(process.kill(first.pid, 0)).toBeTrue()
 
       const replacementScope = yield* Scope.fork(scope)
-      const replacement = yield* ServerProcess.start<never, never>({ ...options, pty: { ...options.pty, handoff } }).pipe(
-        Effect.provideService(Scope.Scope, replacementScope),
-      )
+      const replacement = yield* ServerProcess.start<never, never>({
+        ...options,
+        pty: { ...options.pty, handoff },
+      }).pipe(Effect.provideService(Scope.Scope, replacementScope))
       const replacementBase = HttpServer.formatAddress(replacement.address)
       expect(
         (yield* request(replacementBase, "GET", `/api/experimental/session/${sessionID}/terminal`)).data,

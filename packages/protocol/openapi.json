@@ -12829,7 +12829,7 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "PID from the service registration. A different server returns 409 without changing terminal state."
+            "description": "PID from the service registration. An invalid PID returns 400. A different server returns 409 without changing terminal state."
           }
         ],
         "security": [],
@@ -12893,7 +12893,7 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "PID from the service registration. A different server returns 409 without changing terminal state."
+            "description": "PID from the service registration. An invalid PID returns 400. A different server returns 409 without changing terminal state."
           }
         ],
         "security": [],

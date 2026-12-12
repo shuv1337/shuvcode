@@ -25,6 +25,7 @@ export async function prepare(file: string, info: Info, timeout: number) {
   const client = OpenCode.make({
     baseUrl: info.url,
     headers: {
+      // Must match EXPECTED_PID_HEADER in packages/protocol/src/groups/persistent-pty.ts. This client stays Effect-free.
       "x-opencode-expected-pid": String(info.pid),
       ...headers({
         url: info.url,

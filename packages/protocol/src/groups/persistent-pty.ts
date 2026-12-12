@@ -40,7 +40,7 @@ const ownerHeader = OpenApi.annotations({
         name: EXPECTED_PID_HEADER,
         schema: { type: "integer", minimum: 1 },
         description:
-          "PID from the service registration. A different server returns 409 without changing terminal state.",
+          "PID from the service registration. An invalid PID returns 400. A different server returns 409 without changing terminal state.",
       },
     ],
   }),
@@ -85,7 +85,7 @@ export const PersistentPtyGroup = HttpApiGroup.make("server.experimental")
   .add(
     HttpApiEndpoint.post("persistentPty.shutdown", "/api/experimental/persistent-pty/shutdown", {
       success: HttpApiSchema.NoContent,
-      error: [ConflictError, ServiceUnavailableError],
+      error: [ConflictError, ...errors],
     })
       .annotateMerge(ownerHeader)
       .annotateMerge(
@@ -98,7 +98,7 @@ export const PersistentPtyGroup = HttpApiGroup.make("server.experimental")
   .add(
     HttpApiEndpoint.post("persistentPty.handoff", "/api/experimental/persistent-pty/handoff", {
       success: Schema.Struct({ handoff: Schema.NullOr(PersistentPty.Handoff) }),
-      error: [ConflictError, ServiceUnavailableError],
+      error: [ConflictError, ...errors],
     })
       .annotateMerge(ownerHeader)
       .annotateMerge(

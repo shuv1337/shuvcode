@@ -329,7 +329,13 @@ const unavailable = (error: PersistentPty.UnavailableError) =>
 
 function checkOwner(request: HttpServerRequest.HttpServerRequest) {
   const expected = request.headers[EXPECTED_PID_HEADER]
-  if (expected !== undefined && expected !== String(process.pid))
+  if (expected === undefined) return Effect.void
+  const pid = Number(expected)
+  if (!/^\d+$/.test(expected) || !Number.isSafeInteger(pid) || pid <= 0)
+    return Effect.fail(
+      new InvalidRequestError({ message: "Expected a positive integer PID", field: EXPECTED_PID_HEADER }),
+    )
+  if (pid !== process.pid)
     return Effect.fail(new ConflictError({ message: "The background service owner has changed" }))
   return Effect.void
 }
