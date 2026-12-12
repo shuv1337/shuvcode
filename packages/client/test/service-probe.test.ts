@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { decideUnanswered, isProcessAlive, requestTimeout, type Unanswered } from "../src/service-probe"
-import { defaultEnsureTiming } from "../src/service-timing"
+import { defaultEnsureTiming, ensureTiming, withEnsureTiming } from "../src/service-timing"
+import { timing } from "./fixture/service-timing"
 
 const info = { pid: 123, url: "http://127.0.0.1:5678" }
 const live = { alive: true, owned: false, failure: "timeout", started: 0, now: 2_000 } as const
@@ -34,23 +35,39 @@ test("keeps the three consecutive timeout rule for an owned contender", () => {
   expect(decideUnanswered(info, previous, observed, defaultEnsureTiming)._tag).toBe("evict")
 })
 
-test("escalates health timeouts for an external owner before failing", () => {
+test.each([
+  {
+    name: "default",
+    config: defaultEnsureTiming,
+    gap: 0,
+    retries: [2_000, 4_000, 8_000, 10_000],
+    last: 10_000,
+    end: 34_000,
+  },
+  // Four 20 ms polls leave only 100 ms of the fixture's 180 ms final timeout.
+  {
+    name: "fixture",
+    config: ensureTiming(withEnsureTiming({}, timing)),
+    gap: 20,
+    retries: [100, 120, 140, 160],
+    last: 100,
+    end: 700,
+  },
+])("escalates five health probes for an external owner with $name timing", ({ config, gap, retries, last, end }) => {
   let previous: Unanswered | undefined
   let now = 0
-  for (const timeout of [2_000, 4_000, 8_000, 10_000]) {
-    expect(requestTimeout(info, previous, defaultEnsureTiming, now)).toBe(timeout)
-    const next = decideUnanswered(info, previous, { ...live, started: now, now: now + timeout }, defaultEnsureTiming)
-    expect(next._tag).toBe("wait")
+  for (const [index, timeout] of retries.entries()) {
+    expect(requestTimeout(info, previous, config, now)).toBe(timeout)
+    const next = decideUnanswered(info, previous, { ...live, started: now, now: now + timeout }, config)
+    expect(next).toMatchObject({ _tag: "wait", attempt: { count: index + 1, until: end }, delay: 0 })
     if (next._tag !== "wait") throw new Error("Expected another probe")
     previous = next.attempt
-    now += timeout
+    now += timeout + gap
   }
-  expect(requestTimeout(info, previous, defaultEnsureTiming, now)).toBe(10_000)
-  expect(requestTimeout({ ...info, pid: 456 }, previous, defaultEnsureTiming, now)).toBe(2_000)
+  expect(requestTimeout(info, previous, config, now)).toBe(last)
+  expect(requestTimeout({ ...info, pid: 456 }, previous, config, now)).toBe(retries[0])
   for (const failure of ["timeout", "refused", "other"] as const)
-    expect(
-      decideUnanswered(info, previous, { ...live, failure, started: now, now: 34_000 }, defaultEnsureTiming)._tag,
-    ).toBe("fail")
+    expect(decideUnanswered(info, previous, { ...live, failure, started: now, now: end }, config)._tag).toBe("fail")
 })
 
 test.each(["refused", "other"] as const)("paces prompt %s probes and spends the same time budget", (failure) => {
