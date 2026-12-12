@@ -2,12 +2,14 @@ import { ServerHandoff } from "@opencode/core/codemode/handoff-signal"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { PtyTicket } from "@opencode/core/pty/ticket"
 import {
+  ConflictError,
   ForbiddenError,
   InvalidRequestError,
   PtyNotFoundError,
   ServiceUnavailableError,
 } from "@opencode/protocol/errors"
 import {
+  EXPECTED_PID_HEADER,
   PTY_CONNECT_TICKET_QUERY,
   PTY_CONNECT_TOKEN_HEADER,
   PTY_CONNECT_TOKEN_HEADER_VALUE,
@@ -144,7 +146,8 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       )
       .handle(
         "persistentPty.shutdown",
-        Effect.fnUntraced(function* () {
+        Effect.fnUntraced(function* (ctx) {
+          yield* checkOwner(ctx.request)
           yield* endpoint.shutdown
           yield* pty.shutdown().pipe(mapUnavailable)
           return HttpApiSchema.NoContent.make()
@@ -152,7 +155,8 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       )
       .handle(
         "persistentPty.handoff",
-        Effect.fnUntraced(function* () {
+        Effect.fnUntraced(function* (ctx) {
+          yield* checkOwner(ctx.request)
           return yield* endpoint.handoff.pipe(mapUnavailable)
         }),
       )
@@ -322,3 +326,10 @@ const notFound = (error: PersistentPty.NotFoundError) =>
 
 const unavailable = (error: PersistentPty.UnavailableError) =>
   new ServiceUnavailableError({ message: error.message, service: "opencode-pty" })
+
+function checkOwner(request: HttpServerRequest.HttpServerRequest) {
+  const expected = request.headers[EXPECTED_PID_HEADER]
+  if (expected !== undefined && expected !== String(process.pid))
+    return Effect.fail(new ConflictError({ message: "The background service owner has changed" }))
+  return Effect.void
+}

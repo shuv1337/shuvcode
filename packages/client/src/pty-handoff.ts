@@ -3,7 +3,7 @@ export * as PtyHandoff from "./pty-handoff.js"
 import type { PersistentPty } from "@opencode/schema/persistent-pty"
 import { readFile, rename, rm, writeFile } from "node:fs/promises"
 import type { Info } from "./service.js"
-import { headers, same } from "./service-probe.js"
+import { headers, readRegistration, same } from "./service-probe.js"
 
 type Sidecar = {
   readonly source: Pick<Info, "id" | "pid" | "url">
@@ -21,29 +21,36 @@ const HANDOFF_TIMEOUT = 3_000
 export async function prepare(file: string, info: Info, timeout: number) {
   const existing = await read(file)
   if (existing !== undefined && existing.expiresAt > Date.now() && sameSource(existing.source, info)) return
-  const { OpenCode } = await import("./promise/index.js")
+  const { OpenCode, isConflictError } = await import("./promise/index.js")
   const client = OpenCode.make({
     baseUrl: info.url,
-    headers: headers({
-      url: info.url,
-      auth: info.password === undefined ? undefined : { type: "basic", username: "opencode", password: info.password },
-    }),
+    headers: {
+      "x-opencode-expected-pid": String(info.pid),
+      ...headers({
+        url: info.url,
+        auth:
+          info.password === undefined ? undefined : { type: "basic", username: "opencode", password: info.password },
+      }),
+    },
   })
   const handoff = await client.experimental.persistentPty
     .handoff({ signal: AbortSignal.timeout(Math.max(timeout, HANDOFF_TIMEOUT)) })
     .then(parse)
     .catch(async (cause: unknown) => {
+      if (isConflictError(cause)) return
       // Another caller may already have prepared and stopped this server.
       const concurrent = await read(file)
       if (concurrent !== undefined && concurrent.expiresAt > Date.now() && sameSource(concurrent.source, info)) return
       // A successor can already be serving the same URL by the time handoff fails.
-      if (!same(await registration(file), info)) return
+      if (!same(await readRegistration(file), info)) return
       console.warn(
         "Background service cannot hand off persistent terminals; shutting them down before replacement",
         cause,
       )
-      await client.experimental.persistentPty.shutdown({ signal: AbortSignal.timeout(timeout) }).catch(() => {})
-      return null
+      return client.experimental.persistentPty.shutdown({ signal: AbortSignal.timeout(timeout) }).then(
+        () => null,
+        (error: unknown) => (isConflictError(error) ? undefined : null),
+      )
     })
   if (handoff === undefined) return
   await publish(file, info, handoff).catch((cause: unknown) =>
@@ -72,21 +79,15 @@ async function publish(file: string, info: Info, handoff: PersistentPty.Handoff 
     { mode: 0o600, flag: "wx" },
   )
   try {
-    if (same(await registration(file), info)) await rename(temporary, file + ".pty-handoff")
+    if (same(await readRegistration(file), info)) await rename(temporary, file + ".pty-handoff")
   } finally {
     await rm(temporary, { force: true })
   }
 }
 
-function registration(file: string): Promise<Info | undefined> {
-  return readFile(file, "utf8")
-    .then((text) => JSON.parse(text) ?? undefined)
-    .catch(() => undefined)
-}
-
 export async function environment(file: string, env?: Readonly<Record<string, string>>) {
   const record = await read(file)
-  const current = await registration(file)
+  const current = await readRegistration(file)
   const handoff =
     record !== undefined &&
     record.expiresAt > Date.now() &&

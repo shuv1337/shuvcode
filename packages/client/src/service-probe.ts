@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { Endpoint, EnsureOptions, Info } from "./service.js"
@@ -131,6 +132,22 @@ export function deadlineError(previous: Unanswered | undefined, failure: Error |
  */
 export function fallback() {
   return join(process.env["XDG_STATE_HOME"] || join(homedir(), ".local", "state"), "shuvcode", "service.json")
+}
+
+export async function readRegistration(file = fallback()) {
+  const info: unknown = await readFile(file, "utf8")
+    .then((text) => JSON.parse(text))
+    .catch(() => undefined)
+  return isRegistration(info) ? info : undefined
+}
+
+function isRegistration(info: unknown): info is Info {
+  if (typeof info !== "object" || info === null) return false
+  if (!("pid" in info) || typeof info.pid !== "number" || !Number.isSafeInteger(info.pid) || info.pid <= 0) return false
+  if (!("url" in info) || typeof info.url !== "string") return false
+  if ("id" in info && typeof info.id !== "string") return false
+  if ("version" in info && typeof info.version !== "string") return false
+  return !("password" in info) || typeof info.password === "string"
 }
 
 /** Whether two registrations describe the same service instance. */

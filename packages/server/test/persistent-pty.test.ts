@@ -212,6 +212,48 @@ smoke(
   20_000,
 )
 
+it.live("checks the expected server PID before preparing or shutting down persistent terminals", () =>
+  Effect.gen(function* () {
+    const fixture = yield* testDirectory()
+    const daemon = yield* fakeDaemon()
+    const server = yield* ServerProcess.start<never, never>({
+      hostname: "127.0.0.1",
+      port: 0,
+      password: "secret",
+      app: { version: "test-version" },
+      database: { path: fixture.database },
+      pty: daemon.options,
+      fs: { filewatcher: false },
+    })
+    const base = HttpServer.formatAddress(server.address)
+    const path = "/api/experimental/persistent-pty"
+    const pid = (yield* request(base, "GET", "/api/info")).pid
+    expect(pid).toBe(process.pid)
+    for (const action of ["handoff", "shutdown"]) {
+      const response = yield* Effect.promise(() =>
+        fetch(new URL(`${path}/${action}`, base), {
+          method: "POST",
+          headers: {
+            authorization: `Basic ${btoa("opencode:secret")}`,
+            "x-opencode-expected-pid": String(process.pid + 1),
+          },
+        }),
+      )
+      expect(response.status).toBe(409)
+      expect(yield* Effect.promise(() => response.json())).toMatchObject({ _tag: "ConflictError" })
+    }
+    expect(daemon.ops).not.toContain("prepare_handoff")
+    expect(daemon.ops).not.toContain("shutdown")
+    const headers = { "x-opencode-expected-pid": String(pid) }
+    yield* request(base, "POST", `${path}/handoff`, undefined, headers)
+    expect(daemon.ops).toContain("prepare_handoff")
+    yield* request(base, "POST", `${path}/shutdown`, undefined, headers)
+    expect(daemon.ops).toContain("shutdown")
+    expect(yield* request(base, "POST", `${path}/handoff`)).toEqual({ handoff: null })
+    yield* request(base, "POST", `${path}/shutdown`)
+  }),
+)
+
 it.live("renames without a feature check and hides unknown terminals", () =>
   Effect.gen(function* () {
     const fixture = yield* testDirectory()
