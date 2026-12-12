@@ -1,6 +1,6 @@
 import { type EnsureTiming, withEnsureTiming } from "../../src/service-timing"
 
-const timing: Partial<EnsureTiming> = {
+export const timing: Partial<EnsureTiming> = {
   pollInterval: 20,
   requestTimeout: 100,
   unresponsiveRetryTimeouts: [120, 140, 160, 180],

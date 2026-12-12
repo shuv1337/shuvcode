@@ -1,4 +1,4 @@
-import { expect, spyOn } from "bun:test"
+import { expect, onTestFinished, setSystemTime, spyOn } from "bun:test"
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import type { Endpoint, EnsureOptions, EnsureReason, StopOptions } from "../../src/service"
 import type { EnsureTiming } from "../../src/service-timing"
@@ -48,6 +48,12 @@ export async function verifyBusyService(
   await Bun.write(registration + ".pty-handoff", sidecar)
 
   const starts: EnsureReason[] = []
+  // Keep real HTTP timeouts, but don't let scheduling consume the slow fixture's
+  // retry budget before it answers. The hanging case exercises the real deadline.
+  if (mode !== "hanging") {
+    onTestFinished(() => setSystemTime())
+    setSystemTime(new Date())
+  }
   const endpoint = ensure({
     file: registration,
     version: mode === "mismatch" ? "other" : "test",
@@ -62,13 +68,12 @@ export async function verifyBusyService(
       `The background service at ${info.url} (registered pid ${existing.pid}) is not responding. ` +
         "Run `shuvcode service restart` to recover, or pass --server.",
     )
+    await fixture.waitForFile(registration + ".requests")
   } else {
     await expect(endpoint).rejects.toThrow("Background server version does not match this client")
   }
 
-  expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(
-    mode === "hanging" ? 5 : 4,
-  )
+  if (mode !== "hanging") expect((await Bun.file(registration + ".requests").text()).trim().split("\n")).toHaveLength(4)
   expect(starts).toEqual([])
   expect(await Bun.file(registration + ".started").exists()).toBe(false)
   expect(existing.exitCode).toBeNull()

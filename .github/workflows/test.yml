@@ -78,8 +78,13 @@ jobs:
       # test harness refuses the network fallback that would download it.
       - name: Install ffmpeg and ripgrep
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes ffmpeg ripgrep
+          missing=()
+          command -v ffmpeg >/dev/null || missing+=(ffmpeg)
+          command -v rg >/dev/null || missing+=(ripgrep)
+          if (( ${#missing[@]} )); then
+            sudo apt-get update || true
+            sudo apt-get install --yes "${missing[@]}"
+          fi
 
       - name: Cache Turbo
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
