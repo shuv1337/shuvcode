@@ -435,15 +435,12 @@ const withScanner = <A, E, R>(
     }),
   )
 
-// The timeout catches a hung permission flow or shell command, not slowness: PowerShell commands on loaded Windows
-// runners have exceeded 5s.
-const permissionCommandTimeout = Duration.seconds(15)
-
 const runPermissionCommand = (
   registry: Interface,
   command: string,
   marker: string,
   replies: ReadonlyArray<Permission.Reply>,
+  timeout = Duration.seconds(15),
 ) =>
   Effect.suspend(() => {
     const started = Date.now()
@@ -491,8 +488,8 @@ const runPermissionCommand = (
     }).pipe(
       // Inside the scope, so the report sees the call while it is still stuck rather than after it was interrupted.
       Effect.timeoutOrElse({
-        duration: permissionCommandTimeout,
-        orElse: () => stalledPermissionCommand(command, shells),
+        duration: timeout,
+        orElse: () => stalledPermissionCommand(command, shells, timeout),
       }),
       Effect.scoped,
     )
@@ -502,6 +499,7 @@ const runPermissionCommand = (
 const stalledPermissionCommand = Effect.fnUntraced(function* (
   command: string,
   shells: ReadonlyArray<{ id: string; event: string; exit?: number; ms: number }>,
+  timeout: Duration.Duration,
 ) {
   const permission = yield* Permission.Service
   const shell = yield* Shell.Service
@@ -527,7 +525,7 @@ const stalledPermissionCommand = Effect.fnUntraced(function* (
       }
     }),
   )
-  const report = `${JSON.stringify(command)} did not settle within ${Duration.format(permissionCommandTimeout)}: ${JSON.stringify({ pending, shells, commands })}`
+  const report = `${JSON.stringify(command)} did not settle within ${Duration.format(timeout)}: ${JSON.stringify({ pending, shells, commands })}`
   // Logged as well, in case interrupting the stuck call blocks the scope from closing.
   yield* Effect.logError(report)
   return yield* Effect.fail(new Error(report))
@@ -1055,6 +1053,9 @@ describe("ShellTool ordinary shell syntax", () => {
       ))
   }
 
+  // On loaded runners even a trivial pwsh process can take over 15s to start and exit.
+  // Leave room for the stall report before the core runner's 30s test deadline.
+  const timeout = Duration.seconds(25)
   const pwsh = process.env.SHELL_SCAN_PWSH ?? Bun.which("pwsh") ?? Bun.which("powershell")
   const test = pwsh ? permissionIt.live : permissionIt.live.skip
   for (const command of [
@@ -1073,7 +1074,13 @@ describe("ShellTool ordinary shell syntax", () => {
               action: "shell",
               resources: ["Write-Output *", "Show-Value *"],
             })
-            const result = yield* runPermissionCommand(registry, command, path.join(directory.active, "marker"), [])
+            const result = yield* runPermissionCommand(
+              registry,
+              command,
+              path.join(directory.active, "marker"),
+              [],
+              timeout,
+            )
             expect(result.requests).toEqual([])
             expect(result.exit).toMatchObject({
               _tag: "Success",
@@ -1091,35 +1098,43 @@ describe("ShellTool ordinary shell syntax", () => {
     ["& 'Write-Output' hello", "& 'Write-Output' *"],
     ["Write-Output `\n  hello", "Write-Output *"],
   ]) {
-    test(`PowerShell: always allow covers repeat execution and preserves exact deny: ${command}`, () =>
-      withScanner(
-        (registry, directory) =>
-          Effect.gen(function* () {
-            const marker = path.join(directory.active, "marker")
-            const first = yield* runPermissionCommand(registry, command, marker, ["always"])
-            expect(first.requests).toMatchObject([{ action: "shell", resources: [command], save: [pattern] }])
-            expect(first.exit).toMatchObject({ _tag: "Success", value: { status: "completed", metadata: { exit: 0 } } })
-            const repeat = yield* runPermissionCommand(registry, command, marker, [])
-            expect(repeat.requests).toEqual([])
-            expect(repeat.exit).toMatchObject({
-              _tag: "Success",
-              value: { status: "completed", metadata: { exit: 0 } },
-            })
+    test(
+      `PowerShell: always allow covers repeat execution and preserves exact deny: ${command}`,
+      () =>
+        withScanner(
+          (registry, directory) =>
+            Effect.gen(function* () {
+              const marker = path.join(directory.active, "marker")
+              const first = yield* runPermissionCommand(registry, command, marker, ["always"], timeout)
+              expect(first.requests).toMatchObject([{ action: "shell", resources: [command], save: [pattern] }])
+              expect(first.exit).toMatchObject({
+                _tag: "Success",
+                value: { status: "completed", metadata: { exit: 0 } },
+              })
+              const repeat = yield* runPermissionCommand(registry, command, marker, [], timeout)
+              expect(repeat.requests).toEqual([])
+              expect(repeat.exit).toMatchObject({
+                _tag: "Success",
+                value: { status: "completed", metadata: { exit: 0 } },
+              })
 
-            const agents = yield* Agent.Service
-            yield* agents.transform((editor) =>
-              editor.update(toolIdentity.agent, (agent) => {
-                agent.permissions = [{ action: "shell", resource: command, effect: "deny" }]
-              }),
-            )
-            const denied = yield* runPermissionCommand(registry, command, marker, [])
-            expect(denied.exit).toMatchObject({
-              _tag: "Success",
-              value: { status: "error", error: { message: expect.stringContaining("Permission denied: shell") } },
-            })
-          }),
-        pwsh ?? "pwsh",
-      ))
+              const agents = yield* Agent.Service
+              yield* agents.transform((editor) =>
+                editor.update(toolIdentity.agent, (agent) => {
+                  agent.permissions = [{ action: "shell", resource: command, effect: "deny" }]
+                }),
+              )
+              const denied = yield* runPermissionCommand(registry, command, marker, [], timeout)
+              expect(denied.exit).toMatchObject({
+                _tag: "Success",
+                value: { status: "error", error: { message: expect.stringContaining("Permission denied: shell") } },
+              })
+            }),
+          pwsh ?? "pwsh",
+        ),
+      // Two sequential pwsh launches can each take 25s, plus time for the deny check and stall report.
+      { timeout: 60_000 },
+    )
   }
 })
 
