@@ -1621,12 +1621,12 @@ pub fn experimental_persistent_pty_create(
 
 /// `POST /api/experimental/persistent-pty/shutdown` (`persistentPty.shutdown`)
 pub fn experimental_persistent_pty_shutdown() -> Call<()> {
-    Call::new("POST", "/api/experimental/persistent-pty/shutdown".to_owned(), Reply::Empty, 204, &[400, 401, 503])
+    Call::new("POST", "/api/experimental/persistent-pty/shutdown".to_owned(), Reply::Empty, 204, &[400, 401, 409, 503])
 }
 
 /// `POST /api/experimental/persistent-pty/handoff` (`persistentPty.handoff`)
 pub fn experimental_persistent_pty_handoff() -> Call<ExperimentalPersistentPtyHandoffOutput> {
-    Call::new("POST", "/api/experimental/persistent-pty/handoff".to_owned(), Reply::Json, 200, &[400, 401, 503])
+    Call::new("POST", "/api/experimental/persistent-pty/handoff".to_owned(), Reply::Json, 200, &[400, 401, 409, 503])
 }
 
 /// `GET /api/experimental/persistent-pty/:ptyID` (`persistentPty.get`)

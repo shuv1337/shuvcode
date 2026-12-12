@@ -1,6 +1,8 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { readdir, rm } from "node:fs/promises"
+import { PtyHandoff } from "../src/pty-handoff"
 import { Service } from "../src/effect/service"
 import { ensure, stop } from "../src/promise/service"
 import type { EnsureOptions, EnsureReason, StopOptions } from "../src/service"
@@ -17,7 +19,70 @@ const clients = [
   },
 ]
 
+test("a malformed registration does not hide a valid PTY handoff", async () => {
+  await using fixture = await serviceFixture()
+  const file = fixture.registration
+  const handoff = { directory: fixture.directory, instanceID: "test", ticket: "ticket", expiresAt: Date.now() + 30_000 }
+  const source = { pid: 1, url: "http://localhost" }
+  await Bun.write(file + ".pty-handoff", JSON.stringify({ source, handoff, expiresAt: handoff.expiresAt }))
+  await Bun.write(file, "{}")
+  expect((await PtyHandoff.environment(file)).OPENCODE_PTY_HANDOFF).toBe(JSON.stringify(handoff))
+})
+
 for (const client of clients) {
+  test.each([500, 200])(
+    `${client.name} stops PTY preparation when registration disappears during handoff (HTTP %i)`,
+    async (status) => {
+      await using fixture = await serviceFixture()
+      const file = fixture.registration
+      const posts: string[] = []
+      using server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          posts.push(new URL(request.url).pathname)
+          await rm(file, { force: true })
+          return Response.json({ handoff: null }, { status })
+        },
+      })
+      await Bun.write(file, JSON.stringify({ pid: 2_147_483_647, url: server.url.toString() }))
+      await client.stop({ file, pty: "handoff" })
+      expect(posts).toEqual(["/api/experimental/persistent-pty/handoff"])
+      expect(await readdir(fixture.directory)).toEqual([])
+    },
+  )
+
+  test.each(["handoff", "shutdown"])(
+    `${client.name} protects a same-URL successor before its registration is published on %s`,
+    async (action) => {
+      await using fixture = await serviceFixture()
+      const file = fixture.registration
+      const pid = 2_147_483_647
+      const posts: string[] = []
+      const terminals = ["shell"]
+      using server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+          const url = new URL(request.url)
+          const method = url.pathname.slice(url.pathname.lastIndexOf("/") + 1)
+          posts.push(method)
+          // The original server fails handoff, then the successor binds before service.json changes.
+          if (method === "handoff" && action === "shutdown") return new Response(null, { status: 500 })
+          if (request.headers.get("x-opencode-expected-pid") === String(pid))
+            return Response.json({ _tag: "ConflictError", message: "owner changed" }, { status: 409 })
+          terminals.length = 0
+          return Response.json({ handoff: null })
+        },
+      })
+      await Bun.write(file, JSON.stringify({ pid, url: server.url.toString() }))
+      await client.stop({ file, pty: "handoff" })
+      expect(posts).toEqual(action === "handoff" ? ["handoff"] : ["handoff", "shutdown"])
+      expect(terminals).toEqual(["shell"])
+      expect(await readdir(fixture.directory)).toEqual([])
+    },
+  )
+
   test.each([500, 200])(
     `${client.name} preserves a same-URL successor during PTY handoff (HTTP %i)`,
     async (status) => {

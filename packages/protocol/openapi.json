@@ -12821,7 +12821,17 @@
       "post": {
         "tags": ["persistentPty"],
         "operationId": "experimental.persistentPty.shutdown",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-opencode-expected-pid",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "PID from the service registration. An invalid PID returns 400. A different server returns 409 without changing terminal state."
+          }
+        ],
         "security": [],
         "responses": {
           "204": {
@@ -12847,6 +12857,16 @@
               }
             }
           },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
           "503": {
             "description": "ServiceUnavailableError",
             "content": {
@@ -12857,14 +12877,25 @@
               }
             }
           }
-        }
+        },
+        "description": "Shut down persistent terminals. Experimental: may change without compatibility guarantees."
       }
     },
     "/api/experimental/persistent-pty/handoff": {
       "post": {
         "tags": ["persistentPty"],
         "operationId": "experimental.persistentPty.handoff",
-        "parameters": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-opencode-expected-pid",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "PID from the service registration. An invalid PID returns 400. A different server returns 409 without changing terminal state."
+          }
+        ],
         "security": [],
         "responses": {
           "200": {
@@ -12911,6 +12942,16 @@
               }
             }
           },
+          "409": {
+            "description": "ConflictError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictErrorEncoded"
+                }
+              }
+            }
+          },
           "503": {
             "description": "ServiceUnavailableError",
             "content": {
@@ -12921,7 +12962,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Prepare persistent terminals for a server restart. Experimental: may change without compatibility guarantees."
       }
     },
     "/api/experimental/persistent-pty/{ptyID}": {

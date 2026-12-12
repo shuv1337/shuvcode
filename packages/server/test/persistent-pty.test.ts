@@ -212,6 +212,60 @@ smoke(
   20_000,
 )
 
+it.live("checks the expected server PID before preparing or shutting down persistent terminals", () =>
+  Effect.gen(function* () {
+    const fixture = yield* testDirectory()
+    const daemon = yield* fakeDaemon()
+    const server = yield* ServerProcess.start<never, never>({
+      hostname: "127.0.0.1",
+      port: 0,
+      password: "secret",
+      app: { version: "test-version" },
+      database: { path: fixture.database },
+      pty: daemon.options,
+      fs: { filewatcher: false },
+    })
+    const base = HttpServer.formatAddress(server.address)
+    const path = "/api/experimental/persistent-pty"
+    const pid = (yield* request(base, "GET", "/api/info")).pid
+    expect(pid).toBe(process.pid)
+    const rejected = (action: string, expected: string) =>
+      Effect.promise(async () => {
+        const response = await fetch(new URL(`${path}/${action}`, base), {
+          method: "POST",
+          headers: {
+            authorization: `Basic ${btoa("opencode:secret")}`,
+            "x-opencode-expected-pid": expected,
+          },
+        })
+        return { status: response.status, body: await response.json() }
+      })
+
+    const invalid = { status: 400, body: { _tag: "InvalidRequestError" } }
+    for (const value of ["", "abc", "0", "-1"]) {
+      expect(yield* rejected("handoff", value)).toMatchObject(invalid)
+      expect(yield* rejected("shutdown", value)).toMatchObject(invalid)
+    }
+    const stale = String(process.pid + 1)
+    const conflict = { status: 409, body: { _tag: "ConflictError" } }
+    expect(yield* rejected("handoff", stale)).toMatchObject(conflict)
+    expect(daemon.ops).not.toContain("prepare_handoff")
+
+    const headers = { "x-opencode-expected-pid": String(pid) }
+    const ticket = yield* request(base, "POST", `${path}/handoff`)
+    expect(daemon.ops).toContain("prepare_handoff")
+    expect(yield* request(base, "POST", `${path}/handoff`, undefined, headers)).toEqual(ticket)
+    expect(yield* rejected("shutdown", stale)).toMatchObject(conflict)
+    expect(daemon.ops).not.toContain("shutdown")
+    expect(yield* request(base, "POST", `${path}/handoff`, undefined, headers)).toEqual(ticket)
+    expect(daemon.ops.filter((op) => op === "prepare_handoff")).toHaveLength(1)
+    yield* request(base, "POST", `${path}/shutdown`, undefined, headers)
+    expect(daemon.ops).toContain("shutdown")
+    expect(yield* request(base, "POST", `${path}/handoff`)).toEqual({ handoff: null })
+    yield* request(base, "POST", `${path}/shutdown`)
+  }),
+)
+
 it.live("renames without a feature check and hides unknown terminals", () =>
   Effect.gen(function* () {
     const fixture = yield* testDirectory()
@@ -548,9 +602,10 @@ smoke(
       expect(process.kill(first.pid, 0)).toBeTrue()
 
       const replacementScope = yield* Scope.fork(scope)
-      const replacement = yield* ServerProcess.start<never, never>({ ...options, pty: { ...options.pty, handoff } }).pipe(
-        Effect.provideService(Scope.Scope, replacementScope),
-      )
+      const replacement = yield* ServerProcess.start<never, never>({
+        ...options,
+        pty: { ...options.pty, handoff },
+      }).pipe(Effect.provideService(Scope.Scope, replacementScope))
       const replacementBase = HttpServer.formatAddress(replacement.address)
       expect(
         (yield* request(replacementBase, "GET", `/api/experimental/session/${sessionID}/terminal`)).data,

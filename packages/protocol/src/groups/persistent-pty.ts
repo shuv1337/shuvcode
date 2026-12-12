@@ -5,6 +5,7 @@ import { Session } from "@opencode/schema/session"
 import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import {
+  ConflictError,
   ForbiddenError,
   InvalidRequestError,
   PtyFeatureUnsupportedError,
@@ -25,6 +26,25 @@ export function hasPersistentPtyConnectTicketURL(url: URL) {
 
 const errors = [InvalidRequestError, ServiceUnavailableError] as const
 const terminalErrors = [PtyNotFoundError, ServiceUnavailableError] as const
+
+export const EXPECTED_PID_HEADER = "x-opencode-expected-pid"
+
+// Keep this precondition in request headers so existing SDK calls keep their no-input signatures.
+const ownerHeader = OpenApi.annotations({
+  transform: (operation) => ({
+    ...operation,
+    parameters: [
+      ...(operation.parameters ?? []),
+      {
+        in: "header",
+        name: EXPECTED_PID_HEADER,
+        schema: { type: "integer", minimum: 1 },
+        description:
+          "PID from the service registration. An invalid PID returns 400. A different server returns 409 without changing terminal state.",
+      },
+    ],
+  }),
+})
 
 export const PersistentPtyGroup = HttpApiGroup.make("server.experimental")
   .add(
@@ -65,14 +85,29 @@ export const PersistentPtyGroup = HttpApiGroup.make("server.experimental")
   .add(
     HttpApiEndpoint.post("persistentPty.shutdown", "/api/experimental/persistent-pty/shutdown", {
       success: HttpApiSchema.NoContent,
-      error: [ServiceUnavailableError],
-    }).annotateMerge(OpenApi.annotations({ identifier: "experimental.persistentPty.shutdown" })),
+      error: [ConflictError, ...errors],
+    })
+      .annotateMerge(ownerHeader)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.persistentPty.shutdown",
+          description: "Shut down persistent terminals. Experimental: may change without compatibility guarantees.",
+        }),
+      ),
   )
   .add(
     HttpApiEndpoint.post("persistentPty.handoff", "/api/experimental/persistent-pty/handoff", {
       success: Schema.Struct({ handoff: Schema.NullOr(PersistentPty.Handoff) }),
-      error: [ServiceUnavailableError],
-    }).annotateMerge(OpenApi.annotations({ identifier: "experimental.persistentPty.handoff" })),
+      error: [ConflictError, ...errors],
+    })
+      .annotateMerge(ownerHeader)
+      .annotateMerge(
+        OpenApi.annotations({
+          identifier: "experimental.persistentPty.handoff",
+          description:
+            "Prepare persistent terminals for a server restart. Experimental: may change without compatibility guarantees.",
+        }),
+      ),
   )
   .add(
     HttpApiEndpoint.get("persistentPty.get", "/api/experimental/persistent-pty/:ptyID", {
