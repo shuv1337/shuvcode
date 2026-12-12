@@ -16,8 +16,9 @@ const active: PluginInfo = {
   state: { status: "active" },
 }
 
-it.effect("waits for initial plugin activation before checking MCP", () =>
+it.effect("waits for slow initial plugin activation before checking MCP", () =>
   Effect.gen(function* () {
+    let ready = false
     let reads = 0
     const client = OpenCode.make({
       baseUrl: "http://fixture",
@@ -27,16 +28,19 @@ it.effect("waits for initial plugin activation before checking MCP", () =>
           reads++
           return Response.json({
             location: { directory: "/fixture" },
-            data: reads === 1 ? [] : [active],
+            data: ready ? [active] : [],
           })
         },
         { preconnect: fetch.preconnect },
       ),
     })
     const fiber = yield* waitForMcp(client, "/fixture").pipe(Effect.forkChild({ startImmediately: true }))
+    yield* TestClock.adjust("6 seconds")
+    const pending = reads
+    ready = true
     yield* TestClock.adjust("25 millis")
     yield* Fiber.join(fiber)
-    expect(reads).toBe(2)
+    expect(reads).toBe(pending + 1)
   }),
 )
 
@@ -83,7 +87,7 @@ it.effect("a startup timeout cannot be mistaken for no configured servers", () =
       Effect.result,
       Effect.forkChild({ startImmediately: true }),
     )
-    yield* TestClock.adjust("6 seconds")
+    yield* TestClock.adjust("16 seconds")
     const result = yield* Fiber.join(fiber)
     expect(result._tag).toBe("Failure")
     if (result._tag === "Failure") expect(String(result.failure)).toContain("still loading")

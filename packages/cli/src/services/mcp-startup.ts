@@ -15,7 +15,8 @@ export const waitForMcp = (client: OpenCodeClient, directory: string, fail: "nev
     ).pipe(
       Effect.repeat({
         until: (plugins) => plugins.data.length > 0,
-        schedule: Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "5 seconds" })),
+        // Initial activation can exceed five seconds on a loaded standalone server.
+        schedule: Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "15 seconds" })),
       }),
     )
     const plugin = plugins.data.find((plugin) => plugin.id === "opencode.config.mcp")
