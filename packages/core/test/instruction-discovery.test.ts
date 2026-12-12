@@ -109,25 +109,33 @@ const respond = (handler: (url: string) => Response) =>
 
 const file = (path: string, content: string) => new InstructionDiscovery.File({ path, content })
 
-function emitAndWait(update: Watcher.Update) {
+// Only an emitted change should trigger the rescan under test. A watch readiness
+// rescan could otherwise pick up the write even if the event was dropped.
+const startWatching = Effect.fnUntraced(function* () {
+  const watcher = yield* Watcher.Test
+  return yield* start().pipe(Effect.provideService(Watcher.Service, { subscribe: (input) => watcher.subscribe(input) }))
+})
+
+function emitAndWait(update: Watcher.Update, content?: string) {
   return Effect.gen(function* () {
     const watcher = yield* Watcher.Test
-    yield* triggerAndWait(watcher.emit(update))
+    yield* triggerAndWait(watcher.emit(update), update.path, content)
   })
 }
 
-function triggerAndWait<E, R>(trigger: Effect.Effect<void, E, R>) {
+function triggerAndWait<E, R>(trigger: Effect.Effect<unknown, E, R>, path: string, content: string | undefined) {
   return Effect.gen(function* () {
     const bus = yield* Bus.Service
-    const updated = yield* Deferred.make<void>()
-    const fiber = yield* bus.subscribe(InstructionDiscovery.Event.Updated).pipe(
-      Stream.runForEach(() => Deferred.succeed(updated, undefined).pipe(Effect.asVoid)),
-      Effect.forkScoped,
+    const discovery = yield* InstructionDiscovery.Service
+    // Other rescans can publish Updated first. Wait for the actual file change.
+    const updated = yield* bus.subscribe(InstructionDiscovery.Event.Updated).pipe(
+      Stream.mapEffect(() => discovery.list()),
+      Stream.filter((files) => Array.isArray(files) && files.find((file) => file.path === path)?.content === content),
+      Stream.runHead,
+      Effect.forkScoped({ startImmediately: true }),
     )
-    yield* Effect.yieldNow
     yield* trigger
-    yield* Deferred.await(updated).pipe(Effect.timeout("2 seconds"))
-    yield* Fiber.interrupt(fiber)
+    yield* Fiber.join(updated).pipe(Effect.timeout("10 seconds"))
   })
 }
 
@@ -288,7 +296,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
             await fs.writeFile(packageFile, "package")
           })
 
-          const discovery = yield* start()
+          const discovery = yield* startWatching()
           const watcher = yield* Watcher.Test
           expect(yield* watcher.subscriptions()).toEqual([
             { path: globalFile, type: "file" },
@@ -320,7 +328,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
           expect(initialized.text).not.toContain("outside")
 
           yield* Effect.promise(() => fs.writeFile(packageFile, "changed"))
-          yield* emitAndWait({ type: "update", path: packageFile })
+          yield* emitAndWait({ type: "update", path: packageFile }, "changed")
           const changed = (yield* readUpdate(yield* discovery.load(), initialized)).text
           expect(changed).toContain(`The instructions changed:\nInstructions from: ${packageFile}\nchanged`)
           expect(changed).not.toContain(`Instructions from: ${globalFile}\nglobal`)
@@ -391,7 +399,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
             ])
           })
 
-          const discovery = yield* start()
+          const discovery = yield* startWatching()
           const initialized = yield* readInitial(yield* discovery.load())
           // The unreachable URL and missing file are skipped without making AGENTS.md unavailable.
           expect(initialized.text).toBe(
@@ -408,7 +416,7 @@ describe("ConfigInstructionPlugin.Plugin", () => {
           )
 
           yield* Effect.promise(() => fs.writeFile(first, "changed"))
-          yield* emitAndWait({ type: "update", path: first })
+          yield* emitAndWait({ type: "update", path: first }, "changed")
           expect((yield* readUpdate(yield* discovery.load(), initialized)).text).toBe(
             `The instructions changed:\nInstructions from: ${first}\nchanged`,
           )
@@ -469,13 +477,13 @@ describe("ConfigInstructionPlugin.Plugin", () => {
           )
 
           yield* config.setEntries([configured([second, remote])])
-          yield* triggerAndWait(PubSub.publish(events, configUpdated()).pipe(Effect.asVoid))
+          yield* triggerAndWait(PubSub.publish(events, configUpdated()), second, "second")
           expect((yield* readInitial(yield* discovery.load())).text).toBe(
             [`Instructions from: ${second}\nsecond`, `Instructions from: ${remote}\nrefetched`].join("\n\n"),
           )
 
           yield* config.setEntries([configured([first, remote])])
-          yield* triggerAndWait(PubSub.publish(events, configUpdated()).pipe(Effect.asVoid))
+          yield* triggerAndWait(PubSub.publish(events, configUpdated()), first, "first")
           expect((yield* readInitial(yield* discovery.load())).text).toBe(
             [`Instructions from: ${first}\nfirst`, `Instructions from: ${remote}\nrefetched`].join("\n\n"),
           )
@@ -658,11 +666,11 @@ describe("ConfigInstructionPlugin.Plugin", () => {
         return Effect.gen(function* () {
           yield* Effect.promise(() => fs.mkdir(directory, { recursive: true }))
           yield* Effect.promise(() => fs.writeFile(projectFile, "project"))
-          const discovery = yield* start()
+          const discovery = yield* startWatching()
           expect((yield* readInitial(yield* discovery.load())).text).toBe(`Instructions from: ${projectFile}\nproject`)
 
           yield* Effect.promise(() => fs.writeFile(intermediate, "intermediate"))
-          yield* emitAndWait({ type: "create", path: intermediate })
+          yield* emitAndWait({ type: "create", path: intermediate }, "intermediate")
 
           expect((yield* readInitial(yield* discovery.load())).text).toBe(
             [`Instructions from: ${projectFile}\nproject`, `Instructions from: ${intermediate}\nintermediate`].join(
