@@ -522,6 +522,7 @@ export const layer = (options?: Options) =>
           // same snapshot as the plan so its parked watch survives to report the return.
           if (
             target.type === "entries" &&
+            sources.directories &&
             FiberMap.hasUnsafe(watched, key) &&
             FSUtil.contains(target.path, location.directory) &&
             !sources.directories.includes(target.path)

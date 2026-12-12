@@ -21,8 +21,8 @@ export interface Sources {
   readonly registry?: boolean
   readonly global?: AbsolutePath
   readonly explicit?: AbsolutePath
-  /** Project directories present during the upward walk, before filtering config candidates. */
-  readonly directories: readonly string[]
+  /** Directories present during a full upward walk. Omitted when discovery intentionally skips ancestors. */
+  readonly directories?: readonly string[]
   readonly direct: readonly AbsolutePath[]
   readonly project: readonly { readonly path: AbsolutePath; readonly present: boolean }[]
   readonly claude: readonly AbsolutePath[]
@@ -102,12 +102,12 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
   const current = yield* fs.resolve(location.directory)
   // The global config dir is also the server's base configuration location, so it reads its own nested
   // project entries but never its ancestors'.
-  const directories =
-    options?.project === false
+  const walk = options?.project !== false && !globalRoots.slice(0, configDirectories.length).includes(current)
+  const directories = walk
+    ? yield* fs.up({ targets: ["."], start: location.directory, type: "directory" }).pipe(Effect.orDie)
+    : options?.project === false
       ? []
-      : globalRoots.slice(0, configDirectories.length).includes(current)
-        ? [location.directory]
-        : yield* fs.up({ targets: ["."], start: location.directory, type: "directory" }).pipe(Effect.orDie)
+      : [location.directory]
   const candidates = [".claude", ".agents", ".opencode", ...names.toReversed()]
   const discovered = yield* Effect.forEach(
     directories,
@@ -168,7 +168,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     registry: platformManaged && process.platform === "win32",
     global: globalEnabled ? globalDirectory : undefined,
     explicit: options?.file ? AbsolutePath.make(path.resolve(options.file)) : undefined,
-    directories,
+    directories: walk ? directories : undefined,
     direct: visible.filter((item) => ![".agents", ".claude", ".opencode"].includes(path.basename(item))).toReversed(),
     project: yield* Effect.forEach(
       visibleEntries.filter((entry) => path.basename(entry.item) === ".opencode").toReversed(),

@@ -322,6 +322,32 @@ nativeIt.live("keeps a configured instruction glob watched after a rescan of an 
   }),
 )
 
+const trackWatches = Effect.fnUntraced(function* (type: "file" | "entries", matches: (target: string) => boolean) {
+  const native = yield* Watcher.Native
+  const active = new Set<string>()
+  const layer = Watcher.layer().pipe(
+    Layer.provide(
+      Layer.succeed(Watcher.Native, {
+        ...native,
+        subscribe: (input) =>
+          native.subscribe(input).pipe(
+            Effect.map((subscription) => {
+              if (!subscription || input.type !== type || !matches(input.target)) return subscription
+              active.add(input.target)
+              return {
+                unsubscribe: async () => {
+                  await subscription.unsubscribe()
+                  active.delete(input.target)
+                },
+              }
+            }),
+          ),
+      }),
+    ),
+  )
+  return { active, layer }
+})
+
 nativeIt.live("releases native watches for retired glob matches beyond the recovery window", () =>
   Effect.gen(function* () {
     const tmp = yield* tmpdirScoped()
@@ -329,28 +355,7 @@ nativeIt.live("releases native watches for retired glob matches beyond the recov
     const notes = path.join(tmp.path, "notes")
     const retired = Array.from({ length: 24 }, (_, index) => path.join(notes, `${index}.md`))
     const current = path.join(notes, "current.md")
-    const native = yield* Watcher.Native
-    const active = new Set<string>()
-    const watcher = Watcher.layer().pipe(
-      Layer.provide(
-        Layer.succeed(Watcher.Native, {
-          ...native,
-          subscribe: (input) =>
-            native.subscribe(input).pipe(
-              Effect.map((subscription) => {
-                if (!subscription || path.dirname(input.target) !== notes) return subscription
-                active.add(input.target)
-                return {
-                  unsubscribe: async () => {
-                    await subscription.unsubscribe()
-                    active.delete(input.target)
-                  },
-                }
-              }),
-            ),
-        }),
-      ),
-    )
+    const watches = yield* trackWatches("file", (target) => path.dirname(target) === notes)
     yield* Effect.promise(async () => {
       await Bun.write(
         path.join(workspace, "opencode.json"),
@@ -365,13 +370,33 @@ nativeIt.live("releases native watches for retired glob matches beyond the recov
         Effect.provideContext(context),
       )
       expect(yield* list).toHaveLength(25)
-      yield* waitUntil(Effect.sync(() => active.size === 25))
+      yield* waitUntil(Effect.sync(() => watches.active.size === 25))
 
       yield* Effect.promise(() => Promise.all(retired.map((file) => fs.rm(file))))
       yield* waitUntil(list.pipe(Effect.map((files) => Array.isArray(files) && files.length === 1)))
-      yield* waitUntil(Effect.sync(() => active.size <= 17))
-      expect(active.has(current)).toBe(true)
-    }).pipe(Effect.provide(watcher))
+      yield* waitUntil(Effect.sync(() => watches.active.size <= 17))
+      expect(watches.active.has(current)).toBe(true)
+    }).pipe(Effect.provide(watches.layer))
+  }),
+)
+
+nativeIt.live("releases ancestor watches when a workspace becomes a link to the global config directory", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const workspace = path.join(tmp.path, "workspace")
+    const global = path.join(tmp.path, "global")
+    const watches = yield* trackWatches("entries", (target) => FSUtil.contains(target, tmp.path))
+    yield* Effect.promise(() => fs.mkdir(workspace))
+    yield* Effect.gen(function* () {
+      const map = yield* locations(path.join(tmp.path, "home"), global)
+      yield* instance(map, workspace)
+      yield* waitUntil(Effect.sync(() => watches.active.has(tmp.path)))
+      yield* Effect.promise(async () => {
+        await fs.rename(workspace, path.join(tmp.path, "retired"))
+        await fs.symlink(global, workspace, "junction")
+      })
+      yield* waitUntil(Effect.sync(() => watches.active.size === 0))
+    }).pipe(Effect.provide(watches.layer))
   }),
 )
 
@@ -471,6 +496,8 @@ nativeIt.live("keeps unrelated child creates and deletes out of config reloads a
       restoring = false
       yield* Deferred.succeed(resume, undefined)
       yield* waitUntil(expectShell("restored"))
+      yield* Effect.promise(() => Bun.write(file, JSON.stringify({ shell: "edited" })))
+      yield* waitUntil(expectShell("edited"))
     }).pipe(Effect.provide(recording))
   }),
 )
