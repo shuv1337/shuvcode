@@ -5372,12 +5372,13 @@ describe("SessionRunnerLLM", () => {
     expect(userTexts(s.requests[2])).toEqual(["Start working", "Wait until continuation ends"])
   })
 
-  for (const action of ["cancel", "fence", "cancel one of two steers"] as const) {
+  for (const action of ["cancel", "fence", "cancel queued input", "cancel one of two steers"] as const) {
     scenario(`requires promoted input for an unforced fresh step (${action})`, function* (s) {
       const runner = yield* SessionRunner.Service
       yield* s.llm.push(TestLLM.text("Done", "first"), TestLLM.stop())
       yield* s.runPrompt("Earlier work")
-      const selected = yield* s.admit("Withdrawn")
+      const delivery = action === "cancel queued input" ? "queue" : "steer"
+      const selected = yield* s.session.prompt({ sessionID, text: "Withdrawn", delivery, resume: false })
       const remaining = action === "cancel one of two steers"
       if (remaining) yield* s.admit("Keep this")
 
@@ -5396,6 +5397,20 @@ describe("SessionRunnerLLM", () => {
       expect((yield* s.messages).some((message) => message.id === selected.id)).toBe(false)
     })
   }
+
+  scenario("runs a forced fresh step even when its pending prompt is cancelled during preparation", function* (s) {
+    yield* s.llm.push(TestLLM.text("Done", "first"), TestLLM.text("Resumed", "second"))
+    yield* s.runPrompt("Earlier work")
+    const selected = yield* s.admit("Withdrawn")
+    s.systemLoadHook = Effect.gen(function* () {
+      s.systemLoadHook = Effect.void
+      yield* s.session.cancelInbox({ sessionID, inboxID: selected.id }).pipe(Effect.orDie)
+    })
+    yield* s.resume
+
+    expect(s.requests.map(userTexts)).toEqual([["Earlier work"], ["Earlier work"]])
+    expect(yield* s.inbox).toEqual([])
+  })
 
   for (const delivery of ["steer", "queue"] as const) {
     for (const action of ["cancel", "fence"] as const) {
@@ -5428,7 +5443,7 @@ describe("SessionRunnerLLM", () => {
   scenario("keeps queued input parked when a steer is cancelled during preparation", function* (s) {
     const runner = yield* SessionRunner.Service
     yield* s.admit("A")
-    yield* s.llm.push(TestLLM.toolCall("call-echo", "echo", { text: "go" }), TestLLM.stop(), TestLLM.stop())
+    yield* s.llm.push(TestLLM.toolCall("call-echo", "echo", { text: "hi" }), TestLLM.stop(), TestLLM.stop())
     const stream = yield* s.llm.gate()
     const run = yield* runner.drain({ sessionID }).pipe(Effect.forkChild)
     yield* stream.started
@@ -5443,6 +5458,7 @@ describe("SessionRunnerLLM", () => {
     yield* Fiber.join(run)
 
     expect(s.requests.map(userTexts)).toEqual([["A"], ["A"], ["A", "B"]])
+    expect(s.requests[1].messages.at(-1)?.role).toBe("tool")
     expect((yield* s.messages).some((message) => message.id === steer.id)).toBe(false)
     expect(yield* s.inbox).toEqual([])
   })
@@ -5452,7 +5468,7 @@ describe("SessionRunnerLLM", () => {
 
     const location = Location.Ref.make({ directory: AbsolutePath.make("/moved") })
     yield* s.admit("A")
-    yield* s.llm.push(TestLLM.toolCall("call-echo", "echo", { text: "go" }), TestLLM.stop())
+    yield* s.llm.push(TestLLM.stop())
     const stream = yield* s.llm.gate()
     const run = yield* runner.drain({ sessionID }).pipe(Effect.forkChild)
     yield* stream.started
@@ -5477,7 +5493,7 @@ describe("SessionRunnerLLM", () => {
       result: SessionRunner.DrainResult.Moved({ at: { _tag: "BetweenTurns" } }),
       location,
     })
-    expect(s.requests.map(userTexts)).toEqual([["A"], ["A"]])
+    expect(s.requests.map(userTexts)).toEqual([["A"]])
     expect(s.closedTransports).toEqual([sessionID])
     expect(yield* recordedEventTypes(sessionID)).toContain(Bus.versionedType(SessionEvent.Moved.type, 1))
     expect(yield* s.inbox).toEqual([])
