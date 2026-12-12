@@ -5397,10 +5397,38 @@ describe("SessionRunnerLLM", () => {
     })
   }
 
+  for (const delivery of ["steer", "queue"] as const) {
+    for (const action of ["cancel", "fence"] as const) {
+      scenario(`goes idle when the only input is withdrawn between turns (${delivery}, ${action})`, function* (s) {
+        const hooks = yield* PluginHooks.Service
+        const idles: number[] = []
+        yield* hooks.register("session", "experimental.idle", () => Effect.sync(() => idles.push(s.requests.length)))
+        yield* s.admit("Earlier work")
+        yield* s.llm.push(TestLLM.text("Done", "first"), TestLLM.stop())
+        const first = yield* s.resumePaused
+        const selected = yield* s.session.prompt({ sessionID, text: "Withdrawn", delivery, resume: false })
+        s.systemLoadHook = Effect.gen(function* () {
+          s.systemLoadHook = Effect.void
+          const withdraw = action === "fence" ? s.session.fencePrompt : s.session.cancelInbox
+          yield* withdraw({ sessionID, inboxID: selected.id }).pipe(Effect.orDie)
+        })
+        yield* first.finish
+
+        expect(s.requests.map(userTexts)).toEqual([["Earlier work"]])
+        expect(idles).toEqual([1])
+        expect(yield* s.inbox).toEqual([])
+        expect(yield* s.context).toMatchObject([
+          Expected.user("Earlier work"),
+          Expected.assistant({ finish: "stop" }, [Expected.text("Done")]),
+        ])
+      })
+    }
+  }
+
   scenario("keeps queued input parked when a steer is cancelled during preparation", function* (s) {
     const runner = yield* SessionRunner.Service
     yield* s.admit("A")
-    yield* s.llm.push(TestLLM.stop(), TestLLM.stop(), TestLLM.stop())
+    yield* s.llm.push(TestLLM.toolCall("call-echo", "echo", { text: "go" }), TestLLM.stop(), TestLLM.stop())
     const stream = yield* s.llm.gate()
     const run = yield* runner.drain({ sessionID }).pipe(Effect.forkChild)
     yield* stream.started
@@ -5424,7 +5452,7 @@ describe("SessionRunnerLLM", () => {
 
     const location = Location.Ref.make({ directory: AbsolutePath.make("/moved") })
     yield* s.admit("A")
-    yield* s.llm.push(TestLLM.stop(), TestLLM.stop())
+    yield* s.llm.push(TestLLM.toolCall("call-echo", "echo", { text: "go" }), TestLLM.stop())
     const stream = yield* s.llm.gate()
     const run = yield* runner.drain({ sessionID }).pipe(Effect.forkChild)
     yield* stream.started
