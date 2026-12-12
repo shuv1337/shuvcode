@@ -200,7 +200,8 @@ const layer = Layer.effect(
                 if (at._tag === "Fresh") at = { _tag: "Fresh", forced: false }
                 continue
               }
-              if ((at._tag === "BetweenTurns" || (at._tag === "Fresh" && !at.forced)) && pending._tag !== "Promote") {
+              const needsInput = at._tag === "BetweenTurns" || (at._tag === "Fresh" && !at.forced)
+              if (needsInput && pending._tag !== "Promote") {
                 // Control-only drains such as a manual compaction never ran the model, so they skip the hook.
                 if (pending._tag === "Parked" || at._tag !== "BetweenTurns") return DrainResult.Complete()
                 // The Session would go idle; a plugin may admit input to keep this execution working.
@@ -224,6 +225,8 @@ const layer = Layer.effect(
                   )
                   // A control admitted during context preparation owns this boundary.
                   if (promoted === undefined) return undefined
+                  // The selected input may have been withdrawn during preparation.
+                  if (promoted === 0 && needsInput) return undefined
                   if (promoted > 0 && !selected.session.parentID && SessionTitle.isUntitled(selected.session))
                     yield* FiberMap.run(titles, sessionID, title.generate(sessionID), {
                       onlyIfMissing: true,
