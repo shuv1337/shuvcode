@@ -8,6 +8,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 const project = path.resolve("watch-plan-project")
 const root = AbsolutePath.make(path.join(project, ".opencode"))
 const sources: ConfigDiscovery.Sources = {
+  directories: [project],
   direct: ["opencode.json", "opencode.jsonc"].map((name) => AbsolutePath.make(path.join(project, name))),
   project: [{ path: root, present: false }],
   claude: [AbsolutePath.make(path.join(project, ".claude"))],

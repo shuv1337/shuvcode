@@ -21,6 +21,8 @@ export interface Sources {
   readonly registry?: boolean
   readonly global?: AbsolutePath
   readonly explicit?: AbsolutePath
+  /** Project directories present during the upward walk, before filtering config candidates. */
+  readonly directories: readonly string[]
   readonly direct: readonly AbsolutePath[]
   readonly project: readonly { readonly path: AbsolutePath; readonly present: boolean }[]
   readonly claude: readonly AbsolutePath[]
@@ -166,6 +168,7 @@ export const discover = Effect.fn("ConfigDiscovery.discover")(function* (options
     registry: platformManaged && process.platform === "win32",
     global: globalEnabled ? globalDirectory : undefined,
     explicit: options?.file ? AbsolutePath.make(path.resolve(options.file)) : undefined,
+    directories,
     direct: visible.filter((item) => ![".agents", ".claude", ".opencode"].includes(path.basename(item))).toReversed(),
     project: yield* Effect.forEach(
       visibleEntries.filter((entry) => path.basename(entry.item) === ".opencode").toReversed(),

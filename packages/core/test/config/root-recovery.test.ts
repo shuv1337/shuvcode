@@ -50,7 +50,11 @@ const writeTree = async (root: string, config: string, id: string, revision: num
   await Bun.write(path.join(root, "notes", "current.md"), name)
 }
 
-const locations = Effect.fnUntraced(function* (home: string, config: string, observeRead?: (file: string) => void) {
+const locations = Effect.fnUntraced(function* (
+  home: string,
+  config: string,
+  onRead?: (file: string) => Effect.Effect<void>,
+) {
   const watcher = yield* Watcher.Service
   const map = yield* makeLocationServiceMap((ref) => Instance.layer(ref, { replacements }), {
     idleTimeToLive: Duration.infinity,
@@ -74,7 +78,7 @@ const locations = Effect.fnUntraced(function* (home: string, config: string, obs
     Instance.node.replace(
       Layer.succeed(Instance.Service, { provide: (session) => Effect.provide(map.get(session.location)) }),
     ),
-    ...(observeRead
+    ...(onRead
       ? [
           FSUtil.node.replace(
             Layer.effect(
@@ -84,7 +88,7 @@ const locations = Effect.fnUntraced(function* (home: string, config: string, obs
                 return {
                   ...fs,
                   readFileStringSafe: (file) =>
-                    Effect.sync(() => observeRead(file)).pipe(Effect.andThen(fs.readFileStringSafe(file))),
+                    Effect.suspend(() => onRead(file)).pipe(Effect.andThen(fs.readFileStringSafe(file))),
                 }
               }),
             ).pipe(Layer.provide(AppNodeBuilder.build(FSUtil.node))),
@@ -365,7 +369,7 @@ nativeIt.live("releases native watches for retired glob matches beyond the recov
 
       yield* Effect.promise(() => Promise.all(retired.map((file) => fs.rm(file))))
       yield* waitUntil(list.pipe(Effect.map((files) => Array.isArray(files) && files.length === 1)))
-      expect(active.size).toBeLessThanOrEqual(17)
+      yield* waitUntil(Effect.sync(() => active.size <= 17))
       expect(active.has(current)).toBe(true)
     }).pipe(Effect.provide(watcher))
   }),
@@ -402,8 +406,15 @@ nativeIt.live("keeps unrelated child creates and deletes out of config reloads a
       await Bun.write(file, JSON.stringify({ shell: "first" }))
     })
     yield* Effect.gen(function* () {
+      const globalFile = path.join(config, "opencode.json")
+      const resume = yield* Deferred.make<void>()
+      let restoring = false
+      let waiting = 0
       const map = yield* locations(home, config, (read) => {
         if (read === file) scans++
+        if (!restoring || read !== globalFile) return Effect.void
+        waiting++
+        return Deferred.await(resume)
       })
       const outer = yield* instance(map, workspace)
       const inner = yield* instance(map, nested)
@@ -446,11 +457,19 @@ nativeIt.live("keeps unrelated child creates and deletes out of config reloads a
         await fs.writeFile(workspace, "temporarily not a directory")
       })
       yield* waitUntil(expectShell(undefined))
+
+      // Pause both reloads after discovery skipped the missing ancestors. Restoring before
+      // reconciliation must not drop the parked watches that will report the replacement.
+      restoring = true
+      yield* Effect.promise(() => Bun.write(globalFile, "{}"))
+      yield* waitUntil(Effect.sync(() => waiting === 2))
       yield* Effect.promise(async () => {
         await fs.unlink(workspace)
         await fs.rename(path.join(tmp.path, "parked"), workspace)
         await Bun.write(file, JSON.stringify({ shell: "restored" }))
       })
+      restoring = false
+      yield* Deferred.succeed(resume, undefined)
       yield* waitUntil(expectShell("restored"))
     }).pipe(Effect.provide(recording))
   }),
