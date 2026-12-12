@@ -25,7 +25,7 @@ import { tmpdirScoped } from "./fixture/tmpdir"
 import { drain } from "./lib/clock"
 import { readInitial, readUpdate, state } from "./lib/instructions"
 import { testEffect } from "./lib/effect"
-import { eventually } from "./lib/eventually"
+import { eventually, waitUntil } from "./lib/eventually"
 import { host } from "./plugin/host"
 
 const it = testEffect(Layer.empty)
@@ -226,15 +226,32 @@ describe("ConfigInstructionPlugin.Plugin", () => {
       })
       yield* Effect.gen(function* () {
         const watcher = yield* Watcher.Test
-        const setup = yield* start().pipe(Effect.forkScoped({ startImmediately: true }))
+        const ready = yield* Deferred.make<void>()
+        const setup = yield* start().pipe(
+          // A readiness rescan would pick up the edit even if the watch dropped the event.
+          Effect.provideService(Watcher.Service, {
+            subscribe: (input) =>
+              watcher.subscribe(
+                input,
+                input.path === target ? Deferred.succeed(ready, undefined).pipe(Effect.asVoid) : Effect.void,
+              ),
+          }),
+          Effect.forkScoped({ startImmediately: true }),
+        )
         yield* Deferred.await(read)
+        yield* Deferred.await(ready)
         content = "new"
         yield* watcher.emit({ path: target, type: "update" })
         yield* Deferred.succeed(resume, undefined)
         const discovery = yield* Fiber.join(setup)
-        yield* drain
-        const files = yield* discovery.list()
-        expect(Array.isArray(files) && files.find((file) => file.path === target)?.content).toBe("new")
+        yield* waitUntil(
+          drain.pipe(
+            Effect.andThen(discovery.list()),
+            Effect.map(
+              (files) => Array.isArray(files) && files.find((file) => file.path === target)?.content === "new",
+            ),
+          ),
+        )
       }).pipe(
         Effect.provide(
           instructionLayer({

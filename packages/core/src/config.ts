@@ -518,9 +518,16 @@ export const layer = (options?: Options) =>
         const plan = ConfigWatch.plan(sources)
         for (const [key, target] of targets) {
           if (plan.has(key)) continue
-          // Discovery skips missing ancestors. Keep their eligible entries parked so
-          // the replacement can be discovered without watching the workspace's parent.
-          if (target.type === "entries" && FiberMap.hasUnsafe(watched, key) && !(yield* fs.isDir(target.path))) continue
+          // A missing ancestor can return between discovery and reconciliation. Use the
+          // same snapshot as the plan so its parked watch survives to report the return.
+          if (
+            target.type === "entries" &&
+            sources.directories &&
+            FiberMap.hasUnsafe(watched, key) &&
+            FSUtil.contains(target.path, location.directory) &&
+            !sources.directories.includes(target.path)
+          )
+            continue
           yield* FiberMap.remove(watched, key)
           targets.delete(key)
         }
