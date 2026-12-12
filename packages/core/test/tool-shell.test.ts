@@ -1098,35 +1098,43 @@ describe("ShellTool ordinary shell syntax", () => {
     ["& 'Write-Output' hello", "& 'Write-Output' *"],
     ["Write-Output `\n  hello", "Write-Output *"],
   ]) {
-    test(`PowerShell: always allow covers repeat execution and preserves exact deny: ${command}`, () =>
-      withScanner(
-        (registry, directory) =>
-          Effect.gen(function* () {
-            const marker = path.join(directory.active, "marker")
-            const first = yield* runPermissionCommand(registry, command, marker, ["always"], timeout)
-            expect(first.requests).toMatchObject([{ action: "shell", resources: [command], save: [pattern] }])
-            expect(first.exit).toMatchObject({ _tag: "Success", value: { status: "completed", metadata: { exit: 0 } } })
-            const repeat = yield* runPermissionCommand(registry, command, marker, [], timeout)
-            expect(repeat.requests).toEqual([])
-            expect(repeat.exit).toMatchObject({
-              _tag: "Success",
-              value: { status: "completed", metadata: { exit: 0 } },
-            })
+    test(
+      `PowerShell: always allow covers repeat execution and preserves exact deny: ${command}`,
+      () =>
+        withScanner(
+          (registry, directory) =>
+            Effect.gen(function* () {
+              const marker = path.join(directory.active, "marker")
+              const first = yield* runPermissionCommand(registry, command, marker, ["always"], timeout)
+              expect(first.requests).toMatchObject([{ action: "shell", resources: [command], save: [pattern] }])
+              expect(first.exit).toMatchObject({
+                _tag: "Success",
+                value: { status: "completed", metadata: { exit: 0 } },
+              })
+              const repeat = yield* runPermissionCommand(registry, command, marker, [], timeout)
+              expect(repeat.requests).toEqual([])
+              expect(repeat.exit).toMatchObject({
+                _tag: "Success",
+                value: { status: "completed", metadata: { exit: 0 } },
+              })
 
-            const agents = yield* Agent.Service
-            yield* agents.transform((editor) =>
-              editor.update(toolIdentity.agent, (agent) => {
-                agent.permissions = [{ action: "shell", resource: command, effect: "deny" }]
-              }),
-            )
-            const denied = yield* runPermissionCommand(registry, command, marker, [], timeout)
-            expect(denied.exit).toMatchObject({
-              _tag: "Success",
-              value: { status: "error", error: { message: expect.stringContaining("Permission denied: shell") } },
-            })
-          }),
-        pwsh ?? "pwsh",
-      ))
+              const agents = yield* Agent.Service
+              yield* agents.transform((editor) =>
+                editor.update(toolIdentity.agent, (agent) => {
+                  agent.permissions = [{ action: "shell", resource: command, effect: "deny" }]
+                }),
+              )
+              const denied = yield* runPermissionCommand(registry, command, marker, [], timeout)
+              expect(denied.exit).toMatchObject({
+                _tag: "Success",
+                value: { status: "error", error: { message: expect.stringContaining("Permission denied: shell") } },
+              })
+            }),
+          pwsh ?? "pwsh",
+        ),
+      // Two sequential pwsh launches can each take 25s, plus time for the deny check and stall report.
+      { timeout: 60_000 },
+    )
   }
 })
 

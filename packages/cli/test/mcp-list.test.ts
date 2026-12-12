@@ -179,35 +179,40 @@ test.each([
       mcp: { servers: { fixture: { type: "local", command: ["not-executed"], disabled: true } } },
     }),
   ],
-] as const)("mcp list reports %s config on a cold standalone server", async (kind, content) => {
-  await using root = await tmpdir()
-  const file = path.join(root.path, "config", "opencode.json")
-  await Bun.write(file, content)
-  const child = Bun.spawn(
-    [process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), "mcp", "list", "--standalone"],
-    {
-      cwd: root.path,
-      env: isolatedEnv(root.path),
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  )
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ])
-  if (kind === "configured" || kind === "empty") {
-    expect({ stderr, code }).toEqual({ stderr: "", code: 0 })
-    expect(stdout).toContain(kind === "configured" ? "fixture" : "No MCP servers configured")
-    if (kind === "configured") expect(stdout).toContain("disabled")
-    return
-  }
-  expect(stderr).toContain(file)
-  expect(stderr).toContain(kind === "malformed" ? "CloseBraceExpected" : "Expected boolean")
-  expect(stderr).not.toContain("private-secret")
-  expect(stderr).not.toMatch(/\n\s+at /)
-  expect(code).toBe(1)
-  expect(stdout).toContain(kind === "schema" ? "fixture" : "No MCP servers configured")
-  if (kind === "schema") expect(stdout).toContain("disabled")
-})
+] as const)(
+  "mcp list reports %s config on a cold standalone server",
+  async (kind, content) => {
+    await using root = await tmpdir()
+    const file = path.join(root.path, "config", "opencode.json")
+    await Bun.write(file, content)
+    const child = Bun.spawn(
+      [process.execPath, "run", path.join(import.meta.dir, "../src/index.ts"), "mcp", "list", "--standalone"],
+      {
+        cwd: root.path,
+        env: isolatedEnv(root.path),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    )
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    if (kind === "configured" || kind === "empty") {
+      expect({ stderr, code }).toEqual({ stderr: "", code: 0 })
+      expect(stdout).toContain(kind === "configured" ? "fixture" : "No MCP servers configured")
+      if (kind === "configured") expect(stdout).toContain("disabled")
+      return
+    }
+    expect(stderr).toContain(file)
+    expect(stderr).toContain(kind === "malformed" ? "CloseBraceExpected" : "Expected boolean")
+    expect(stderr).not.toContain("private-secret")
+    expect(stderr).not.toMatch(/\n\s+at /)
+    expect(code).toBe(1)
+    expect(stdout).toContain(kind === "schema" ? "fixture" : "No MCP servers configured")
+    if (kind === "schema") expect(stdout).toContain("disabled")
+  },
+  // Cold standalone boot happens before waitForMcp can spend up to 15s on activation.
+  45_000,
+)
