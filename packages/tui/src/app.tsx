@@ -199,6 +199,7 @@ export type TuiInput = {
   app: TuiApp
   server: {
     endpoint: Endpoint
+    storageKey?: string
     local?: boolean
     service?: {
       reconnect: (signal: AbortSignal) => Promise<Endpoint>
@@ -400,7 +401,7 @@ function* runTui(input: TuiInput) {
                           worktree: global.data + "/worktree",
                         }}
                       >
-                        <StorageProvider>
+                        <StorageProvider serverKey={input.server.storageKey}>
                           <TuiLifecycleProvider
                             value={{
                               add(finalizer) {

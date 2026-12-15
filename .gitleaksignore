@@ -11,6 +11,6 @@ packages/core/src/plugin/provider/google-ai-plan.ts:generic-api-key:28
 packages/core/test/env-secret.test.ts:generic-api-key:206
 
 # Console management API examples: public ID, display-only prefix and request idempotency UUID.
-services/site/src/docs/content/console/api/management.mdx:generic-api-key:104
-services/site/src/docs/content/console/api/management.mdx:generic-api-key:105
-services/site/src/docs/content/console/api/management.mdx:generic-api-key:419
+services/site/src/docs/content/console/api/management.mdx:generic-api-key:108
+services/site/src/docs/content/console/api/management.mdx:generic-api-key:109
+services/site/src/docs/content/console/api/management.mdx:generic-api-key:423

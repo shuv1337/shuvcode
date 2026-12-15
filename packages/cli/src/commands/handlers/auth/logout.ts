@@ -1,9 +1,11 @@
 import { intro, outro, spinner } from "@clack/prompts"
 import type { IntegrationInfo, OpenCodeClient } from "@opencode/client"
 import { isHiddenProvider } from "@opencode/util/hidden-provider"
+import { Global } from "@opencode/util/global"
 import { Effect, Option } from "effect"
 import { Commands } from "../../commands"
 import { Runtime } from "../../../framework/runtime"
+import { waitForPlugins } from "../../../services/plugin-startup"
 import { handlePromptErrors, requireInteractive } from "../../../ui/prompt"
 import { createClient, loadIntegrations, request } from "./shared"
 import { chooseCredential, chooseIntegration } from "./account"
@@ -74,6 +76,10 @@ const logout = Effect.fn("cli.auth.logout.run")(function* (input: { target?: str
       })
   const progress = spinner()
   progress.start("Removing credential...")
+  // Credentials are global, so removal runs in the global config Location; its plugins must be loaded for a sign-in
+  // method to revoke the credential remotely first.
+  const global = yield* Global.Service
+  yield* waitForPlugins(client, global.config)
   yield* request((signal) => client.credential.remove({ credentialID: resolved.credentialID }, { signal })).pipe(
     Effect.tap(() => Effect.sync(() => progress.stop(`Removed account from ${resolved.integration.name}`))),
     Effect.tapCause(() => Effect.sync(() => progress.stop("Failed to remove credential", 1))),

@@ -37,6 +37,7 @@ jobs:
 
       - name: Typecheck each package
         run: |
+          # shellcheck disable=SC2016 # Bun expands the JavaScript template literals.
           bun -e '
           const glob = new Bun.Glob("**/package.json")
           // OpenCode infra trees stay in the repo but are outside fork CI (plan decision 14).
@@ -59,8 +60,3 @@ jobs:
           }
           if (failed) process.exit(1)
           '
-
-      - name: Typecheck app end-to-end tests and probes
-        if: ${{ !cancelled() }}
-        working-directory: packages/app
-        run: bun run typecheck:e2e

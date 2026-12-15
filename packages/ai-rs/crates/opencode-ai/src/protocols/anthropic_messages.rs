@@ -69,23 +69,6 @@ const SSE_EVENTS: &[&str] = &[
     "error",
 ];
 
-pub(crate) const NATIVE_KEYS: &[&str] = &[
-    "contextManagement",
-    "thinking",
-    "effort",
-    "service_tier",
-    "serviceTier",
-    "speed",
-    "metadata",
-    "container",
-    "inference_geo",
-    "inferenceGeo",
-    "cache_control",
-    "cacheControl",
-    "output_config",
-    "outputConfig",
-];
-
 const TOOL_UPDATE_KINDS: &[ToolUpdateKind] = &[
     ToolUpdateKind::Add,
     ToolUpdateKind::Remove,
@@ -580,12 +563,14 @@ pub fn api() -> Api {
 
 /// Plain HTTP/SSE Messages API without Anthropic-only beta headers or message threads,
 /// used by compatible hosts (Moonshot, MiniMax).
+#[cfg(any(feature = "minimax", feature = "moonshot"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VersionHeader {
     Send,
     Omit,
 }
 
+#[cfg(any(feature = "minimax", feature = "moonshot"))]
 pub(crate) fn api_plain(version_header: VersionHeader) -> Api {
     Api::language(
         "messages",
@@ -596,10 +581,12 @@ pub(crate) fn api_plain(version_header: VersionHeader) -> Api {
     })
 }
 
+#[cfg(any(feature = "minimax", feature = "moonshot"))]
 struct PlainAnthropicMessagesProtocol {
     version_header: VersionHeader,
 }
 
+#[cfg(any(feature = "minimax", feature = "moonshot"))]
 impl LanguageProtocol for PlainAnthropicMessagesProtocol {
     fn id(&self) -> &'static str {
         ADAPTER
@@ -609,15 +596,23 @@ impl LanguageProtocol for PlainAnthropicMessagesProtocol {
         PATH
     }
 
-    fn native_keys(&self) -> &'static [&'static str] {
-        NATIVE_KEYS
-    }
-
     fn fixed_headers(&self) -> &'static [(&'static str, &'static str)] {
         match self.version_header {
             VersionHeader::Send => &[("anthropic-version", ANTHROPIC_VERSION)],
             VersionHeader::Omit => &[],
         }
+    }
+
+    fn supports_effort_updates(&self, request: &Request) -> bool {
+        AnthropicMessagesProtocol.supports_effort_updates(request)
+    }
+
+    fn tool_update_kinds(&self) -> &'static [ToolUpdateKind] {
+        AnthropicMessagesProtocol.tool_update_kinds()
+    }
+
+    fn tool_update_placeable(&self, request: &Request, index: usize) -> bool {
+        AnthropicMessagesProtocol.tool_update_placeable(request, index)
     }
 
     fn encode_request(&self, request: &Request) -> Result<Map<String, Value>> {
@@ -629,10 +624,12 @@ impl LanguageProtocol for PlainAnthropicMessagesProtocol {
     }
 }
 
+#[cfg(any(feature = "alibaba", feature = "meta", feature = "zai-coding-plan"))]
 pub(crate) fn encode_request(request: &Request) -> Result<Map<String, Value>> {
     encode_anthropic_request(request)
 }
 
+#[cfg(any(feature = "alibaba", feature = "meta", feature = "zai-coding-plan"))]
 pub(crate) fn decode_stream(request: &Request, response: ExecutedResponse) -> EventStream {
     decode_anthropic_stream(request, response, None)
 }
@@ -652,10 +649,6 @@ impl LanguageProtocol for AnthropicMessagesProtocol {
         } else {
             Cow::Borrowed(PATH)
         }
-    }
-
-    fn native_keys(&self) -> &'static [&'static str] {
-        NATIVE_KEYS
     }
 
     fn fixed_headers(&self) -> &'static [(&'static str, &'static str)] {

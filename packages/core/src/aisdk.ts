@@ -291,7 +291,7 @@ function modelFromLanguage(info: RuntimeInfo, language: LanguageModelV3) {
       const result = await Promise.try(() => callFetch.run(context.fetch, () => language.doStream(options))).catch(
         failure,
       )
-      const state: StreamState = { toolNames: {}, open: {} }
+      const state: StreamState = { toolNames: {}, open: {}, optionKey }
       for await (const part of result.stream) yield* streamPartEvents(state, part)
     },
   }).with({
@@ -660,6 +660,7 @@ function metadataProviderOptions(input: NativeMetadata | undefined): SharedV3Pro
 type Fragment = "text" | "reasoning"
 
 type StreamState = {
+  optionKey: string
   toolNames: Record<string, string>
   open: Partial<Record<Fragment, string>>
 }
@@ -755,7 +756,7 @@ function streamPartEvents(state: StreamState, event: LanguageModelV3StreamPart):
         StreamEvent.finish({
           reason: finishReason(event.finishReason),
           raw: event.finishReason.raw,
-          usage: usage(event.usage),
+          usage: usage(event.usage, state.optionKey),
           native: nativeMetadata(event.providerMetadata),
         }),
       ]
@@ -786,8 +787,12 @@ function fragmentEnd(kind: Fragment, id: string, native?: NativeMetadata) {
   return kind === "text" ? StreamEvent.textEnd({ id, native }) : StreamEvent.reasoningEnd({ id, native })
 }
 
-function usage(input: Extract<LanguageModelV3StreamPart, { type: "finish" }>["usage"]): UsageInput | undefined {
+function usage(
+  input: Extract<LanguageModelV3StreamPart, { type: "finish" }>["usage"],
+  key: string,
+): UsageInput | undefined {
   const output = {
+    ...(input.raw && { native: { [key]: input.raw } }),
     inputTokens: input.inputTokens.total,
     nonCachedInputTokens: input.inputTokens.noCache,
     cacheReadInputTokens: input.inputTokens.cacheRead,

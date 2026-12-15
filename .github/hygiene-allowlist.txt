@@ -38,18 +38,32 @@ pii:services/www/src/docs/content/plugins.mdx
 text:/home/me
 text:/Users/me
 text:/Users/username
-# `@/home/<segment>` module aliases. Scoped to the files that import them.
-pii:packages/app/src/home/projects/view.tsx
-pii:packages/app/src/home/sessions/controller.tsx
-pii:packages/app/src/session/session-identity-header.tsx
-pii:packages/app/src/settings/workspaces/project-options.tsx
-pii:packages/app/src/settings/workspaces/projects.tsx
-pii:packages/app/src/shell/routes/routes.tsx
-pii:packages/app/src/shell/shell.tsx
-pii:packages/app/src/shell/titlebar/inbox-model.ts
-pii:packages/app/src/shell/titlebar/recently-closed-tabs-menu.tsx
-pii:packages/stories/mocks/gui-plugins/ssh.tsx
-# The same aliases as exact tokens, for files that import them after the baseline.
+# Rune 9898e5b273: synthetic homes in sample data, stories and path examples.
+pii:packages/desktop/apps/desktop/assets/list-interrupt.json
+pii:packages/desktop/apps/desktop/assets/northwind-tables.json
+pii:packages/desktop/apps/desktop/assets/queued-interleave.json
+pii:packages/desktop/apps/desktop/src/shell/view/sidebar/auto_sections.rs
+pii:packages/desktop/apps/desktop/src/stories/demo_script.rs
+pii:packages/desktop/apps/desktop/src/stories/shell/project.rs
+pii:packages/desktop/apps/desktop/src/stories/shell/quick_open.rs
+pii:packages/desktop/apps/desktop/src/surfaces/automations/samples.rs
+pii:packages/desktop/apps/desktop/src/surfaces/files/link_tip_stories.rs
+pii:packages/desktop/apps/desktop/src/workspace/system/deep_links/mod.rs
+pii:packages/desktop/crates/opencode-kit/src/machine_path.rs
+pii:packages/desktop/crates/session-view/src/images/markdown.rs
+pii:packages/desktop/features/files/src/data.rs
+pii:packages/desktop/features/files/src/links.rs
+pii:packages/desktop/features/projects/src/remote_picker/paths.rs
+# Guardrail documentation: placeholder tailnet and CGNAT range endpoint.
+pii:packages/desktop/AGENTS.md
+pii:packages/desktop/scripts/guardrails/private-strings.mjs
+# CommitMono and libmimalloc-sys author credits; Docker build directories.
+pii:packages/desktop/THIRD_PARTY_NOTICES.md
+pii:packages/desktop/apps/desktop/assets/fonts/CommitMono-LICENSE.txt
+pii:packages/desktop/vendor/libmimalloc-sys/Cargo.toml
+pii:packages/desktop/vendor/libmimalloc-sys/Cargo.toml.orig
+pii:packages/desktop/vendor/libmimalloc-sys/c_src/mimalloc/v[23]/contrib/docker/*/Dockerfile
+# Upstream home route segments.
 text:/home/projects
 text:/home/sessions
 # Synthetic home directory in an upstream story fixture (components-lab/dialog-story-runtime.tsx).
@@ -74,6 +88,10 @@ text:100.64.0.0
 # Upstream packages/cli-rs scripts: a sourced completion snippet (no shebang) and a parity test stub.
 shellcheck:packages/cli-rs/crates/cli/src/completions/bash.sh
 shellcheck:packages/cli-rs/parity/scenarios/E.5/fake-editor.sh
+# Pinned Rune scripts: empty CDPATH, Bash init file and unused config flag.
+shellcheck:packages/desktop/apps/desktop/scripts/link-order-linux.sh
+shellcheck:packages/desktop/features/terminal-surface/src/integration/bash.sh
+shellcheck:packages/desktop/scripts/dev-fast.sh
 # Upstream v2.4.3 workerd machine-link harness scripts using synthetic /home/worker paths.
 pii:packages/server/script/workerd-machine-link.ts
 pii:packages/server/script/workerd-machine-link.worker.ts

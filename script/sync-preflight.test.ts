@@ -6,9 +6,11 @@ import {
   brandViolations,
   catalogViolations,
   classifyConflict,
+  desktopQuarantined,
   hasUpstreamBrand,
   invariantViolations,
   manifestVersion,
+  matchesRuneTree,
   parseWeaveWarnings,
   pinnedTarget,
   resolveIdentityHunks,
@@ -37,6 +39,42 @@ function fixtureGit(cwd: string) {
 }
 
 describe("sync preflight", () => {
+  test("only the pinned Rune tree qualifies for installer quarantine", async () => {
+    const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
+    mkdirSync(temporary, { recursive: true })
+    const cwd = mkdtempSync(join(temporary, "sync-rune-"))
+    const git = fixtureGit(cwd)
+    try {
+      git("init")
+      const path = join(cwd, "packages/desktop/Cargo.toml")
+      await Bun.write(path, "[workspace]\n")
+      git("add", ".")
+      git("commit", "-m", "baseline")
+      const tree = git("rev-parse", "HEAD:packages/desktop")
+      expect(matchesRuneTree(cwd, tree)).toBe(true)
+      await Bun.write(join(cwd, "packages/desktop/install"), "new installer")
+      expect(matchesRuneTree(cwd, tree)).toBe(false)
+      rmSync(join(cwd, "packages/desktop/install"))
+      await Bun.write(path, "changed")
+      expect(matchesRuneTree(cwd, tree)).toBe(false)
+      git("add", ".")
+      expect(matchesRuneTree(cwd, tree)).toBe(false)
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  test("stable Desktop releases are blocked by the reusable workflow", async () => {
+    const text = await Bun.file(new URL("../.github/workflows/desktop.yml", import.meta.url)).text()
+    const publish = await Bun.file(new URL("../.github/workflows/publish.yml", import.meta.url)).text()
+    expect(desktopQuarantined(text, publish)).toBe(true)
+    expect(desktopQuarantined(text.replace("exit 1", "exit 0"), publish)).toBe(false)
+    expect(desktopQuarantined(text.replace("== 'latest'", "!= 'latest'"), publish)).toBe(false)
+    expect(desktopQuarantined(text.replace("workflow_call:", "pull_request:\n  workflow_call:"), publish)).toBe(false)
+    expect(desktopQuarantined(text, publish.replace("default: true", "default: false"))).toBe(false)
+    expect(desktopQuarantined(text, publish.replace("- build-desktop", ""))).toBe(false)
+  })
+
   test("resolves the exact private tag by name or full ref", () => {
     const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
     mkdirSync(temporary, { recursive: true })
@@ -104,15 +142,15 @@ describe("sync preflight", () => {
 
   test.each([
     ["packages/core/src/database/migration.gen.ts", "migrations"],
-    ["packages/app/src/shell/deep-links/machine.test.ts", "rebrand/deep-links"],
+    ["packages/desktop/apps/installer/src/main.rs", "rebrand/deep-links"],
     ["packages/cli/src/commands/handlers/auth/login.ts", "hidden-provider"],
     ["packages/schema/src/config/flag.ts", "flags"],
     ["packages/server/src/handlers/session.ts", "server-handler"],
     ["packages/core/src/session/execution/restart.ts", "session-core"],
     ["packages/core/test/tool-registry.test.ts", "tool-runtime"],
     ["packages/core/src/config/normalize.ts", "config"],
-    ["packages/session-ui/src/timeline-next/lab/user-command.lab.tsx", "tests/docs/labs"],
-    ["packages/gui-plugins/src/ssh/i18n/en.ts", "locales"],
+    ["packages/desktop/docs/overview.md", "tests/docs/labs"],
+    ["packages/ui/src/i18n/en.ts", "locales"],
     ["packages/client/src/effect/api/api.ts", "generated"],
     ["bun.lock", "other"],
   ])("buckets %s as %s", (path, bucket) => {
@@ -138,6 +176,7 @@ describe("sync preflight", () => {
   test.each([
     ["Sign in to OpenCode Go, OpenCode Console, OpenCode Free or OpenCode Zen.", false],
     ["Read https://opencode.ai/docs/ or edit opencode.jsonc in .opencode/", false],
+    ["fetch(`opencode:///api/session/${sessionID}`)", false],
     ["Open OpenCode to sign in to OpenCode Go.", true],
     ["OpenCode uses this configuration file.", true],
     ["Welcome to Opencode Desktop: https://opencode.ai/docs/", true],
@@ -172,7 +211,7 @@ describe("sync preflight", () => {
   })
 
   test("only checks translation values, with provider and exact-copy exceptions", () => {
-    const path = "packages/app/src/runtime/i18n/en.ts"
+    const path = "packages/ui/src/i18n/en.ts"
     const text = `export const labels = {
       "provider.connect.opencode.name": "OpenCode",
       "command.provider.connect.description": "Sign in to OpenCode or connect another model provider",
@@ -192,7 +231,7 @@ describe("sync preflight", () => {
   })
 
   test("checks fork-owned provider connect copy across the added part of a multiline value", () => {
-    const path = "packages/app/src/runtime/i18n/en.ts"
+    const path = "packages/ui/src/i18n/en.ts"
     const copy = 'export const labels = { "provider.connect.apiKey.description": `OpenCode\nneeds your key.` }'
     expect(brandViolations(path, copy)).toEqual([1])
     expect(brandViolations(path, copy, new Set([2]))).toEqual([2])
@@ -235,21 +274,12 @@ const catalogMutations = [
   ],
   ["packages/tui/src/context/local.tsx", "?.filter((provider) => !isHiddenProvider(provider.id))", ""],
   ["packages/tui/src/component/dialog-model.tsx", ".filter((model) => !isHiddenProvider(model.providerID))", ""],
+  ["packages/tui/src/component/dialog-go-upsell.tsx", ".filter((item) => !isHiddenProvider(item.providerID))", ""],
   ["packages/tui/src/component/usage.tsx", ".filter((model) => !isHiddenProvider(model.providerID))", ""],
-  [
-    "packages/tui/src/component/dialog-integration.tsx",
-    "!isHiddenProvider(provider.id) &&",
-    "// !isHiddenProvider(provider.id) &&",
-  ],
   [
     "packages/tui/src/component/dialog-integration.tsx",
     "    .filter((item) => !isHiddenProvider(item.id))",
     "    // .filter((item) => !isHiddenProvider(item.id))",
-  ],
-  [
-    "packages/app/src/providers/catalog/order.ts",
-    "return items.filter((item) => !isHiddenProvider(item.id))",
-    "return items // !isHiddenProvider(item.id)",
   ],
   [
     "packages/tui/src/util/connected-provider.ts",
@@ -298,11 +328,11 @@ test("a catalog guard must belong to the list's chain or binding", () => {
 })
 
 test.each([
-  ["wrapped approved receiver", "local.model\n.list()", 0],
-  ["sibling raw list", "[local.model.list(), data.location.provider.list(ref)]", 1],
-  ["comment imitating approved receiver", "/* local.model.list( */ data.location.provider.list(ref)", 1],
+  ["wrapped approved receiver", "props\n.providers()", 0],
+  ["sibling raw list", "[props.providers(), data.location.provider.list(ref)]", 1],
+  ["comment imitating approved receiver", "/* props.providers( */ data.location.provider.list(ref)", 1],
 ])("checks exemptions against each catalog expression: %s", (_label, text, findings) => {
-  expect(catalogViolations("packages/app/src/providers/models/manage.tsx", text)).toHaveLength(findings)
+  expect(catalogViolations("packages/tui/src/mini/footer.view.tsx", text)).toHaveLength(findings)
 })
 
 test.each([
@@ -310,16 +340,6 @@ test.each([
     "packages/tui/src/routes/session/index.tsx",
     "const model = createMemo(() => subagentModelLabel(stringValue(props.input.model), data.location.model.list()))",
     "const everyModel = createMemo(() => data.location.model.list().map(m => m.id))",
-  ],
-  [
-    "packages/gui-plugins/src/context/catalog.ts",
-    "const providers = session.server.data.location.provider.list(ref)",
-    "const shown = session.server.data.location.provider.list(ref)?.map(p => p.name)",
-  ],
-  [
-    "packages/gui-plugins/src/btw/panel.tsx",
-    "const models = props.session.server.data.location.model.list(ref)",
-    "const shown = props.session.server.data.location.model.list(ref)?.map(m => m.id)",
   ],
   [
     "packages/tui/src/feature-plugins/sidebar/context.tsx",
@@ -331,31 +351,6 @@ test.each([
   expect(catalogViolations(path, `${approved}\n${added}`)).toEqual([expect.stringContaining("2:")])
 })
 
-test.each([
-  [
-    "packages/gui-plugins/src/context/catalog.ts",
-    "const providers = session.server.data.location.provider.list(ref)\nconst models = session.server.data.location.model.list(ref)",
-    "function shown() { const models = session.server.data.location.model.list(ref) }",
-  ],
-  [
-    "packages/gui-plugins/src/btw/panel.tsx",
-    "const models = props.session.server.data.location.model.list(ref)",
-    "function shown() { const models = props.session.server.data.location.model.list(ref) }",
-  ],
-])("a non-list exemption covers one call site in %s", (path, approved, repeated) => {
-  expect(catalogViolations(path, approved)).toEqual([])
-  expect(catalogViolations(path, `${approved}\n${repeated}`)).toEqual([expect.stringContaining("list needs")])
-})
-
-test.each([
-  ["packages/gui-plugins/src/context/catalog.ts", "const models = session.server.data.location.model.list(ref)"],
-  ["packages/gui-plugins/src/btw/panel.tsx", "const models = props.session.server.data.location.model.list(ref)"],
-])("a guarded call does not spend the one-call-site exemption in %s", (path, approved) => {
-  const guarded = `function visible() {\n${approved}\nreturn models.filter((model) => !isHiddenProvider(model.providerID))\n}`
-  expect(catalogViolations(path, `${guarded}\n${approved}`)).toEqual([])
-  expect(catalogViolations(path, `${approved}\n${guarded}`)).toEqual([])
-})
-
 test("a prompt usage exemption does not also cover another argument in the same call", () => {
   const path = "packages/tui/src/feature-plugins/prompt/footer.tsx"
   const models = "props.context.data.location.model.list(session.location)"
@@ -365,10 +360,10 @@ test("a prompt usage exemption does not also cover another argument in the same 
 })
 
 test("lookup exemptions preserve spaces in provider IDs", () => {
-  const path = "packages/app/src/providers/models/select-dialog.tsx"
-  const lookup = 'data.location.integration.list(location().ref)?.find((integration) => integration.id === "openai")'
+  const path = "packages/tui/src/component/dialog-go-upsell.tsx"
+  const lookup = 'data.location.integration.list(location)?.find((item) => item.id === "opencode")'
   expect(catalogViolations(path, lookup)).toEqual([])
-  expect(catalogViolations(path, lookup.replace("openai", "open ai"))).toHaveLength(1)
+  expect(catalogViolations(path, lookup.replace("opencode", "open code"))).toHaveLength(1)
 })
 
 test.each([
@@ -388,6 +383,7 @@ test.each([
     ") // && !isHiddenProvider(configuredDefault.providerID))",
   ],
   ["packages/schema/src/config/flag.ts", 'new Set(["mcp_skills"])', 'new Set([]) // new Set(["mcp_skills"])'],
+  ["packages/core/src/identity.ts", "provider.identity && !isHiddenProvider(id)", "provider.identity"],
 ])("rejects commented-out fork invariants in %s", async (path, before, after) => {
   const source = await Bun.file(new URL(`../${path}`, import.meta.url)).text()
   expect(source).toContain(before)

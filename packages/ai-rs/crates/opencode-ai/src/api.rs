@@ -146,14 +146,6 @@ pub(crate) trait LanguageProtocol: Send + Sync + 'static {
         self.path_for(request).into_owned()
     }
 
-    /// Internal keys this protocol maps or consumes when lowering typed `ProviderOptions`.
-    fn native_keys(&self) -> &'static [&'static str];
-
-    #[allow(dead_code)]
-    fn native_field(&self) -> Option<&'static str> {
-        None
-    }
-
     /// Fixed headers every host on this protocol requires (e.g. `anthropic-version`).
     fn fixed_headers(&self) -> &'static [(&'static str, &'static str)] {
         &[]
@@ -341,6 +333,7 @@ pub(crate) type MaxValuesFn = Arc<dyn Fn(&str) -> Option<usize> + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) enum ApiImpl {
+    #[cfg_attr(not(any(test, any_language_protocol)), allow(dead_code))]
     Language(Arc<dyn LanguageProtocol>),
     CustomLanguage(CustomStreamFn),
     #[cfg(feature = "embedding")]
@@ -446,6 +439,7 @@ pub struct Api {
 
 impl Api {
     /// Construct a language API backed by a built-in or crate-internal [`LanguageProtocol`].
+    #[cfg_attr(not(any(test, any_language_protocol)), allow(dead_code))]
     pub(crate) fn language(name: impl Into<String>, protocol: Arc<dyn LanguageProtocol>) -> Self {
         Self {
             name: name.into(),
@@ -588,15 +582,6 @@ impl Api {
     /// Wire-compatibility flags for this item.
     pub fn compatibility(&self) -> &Compatibility {
         &self.overrides.compatibility
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn native_keys(&self) -> &'static [&'static str] {
-        match &self.implementation {
-            ApiImpl::Language(protocol) => protocol.native_keys(),
-
-            _ => &[],
-        }
     }
 
     /// Whether this API supports the given compaction mechanism.

@@ -47,8 +47,9 @@ const targets =
     : singleFlag
       ? buildTargets.filter((item) => {
           if (item.os !== process.platform || item.arch !== process.arch) return false
-          if (item.avx2 === false) return baselineFlag
-          return item.abi === undefined
+          if (item.abi !== undefined) return false
+          if (item.arch === "arm64") return true
+          return baselineFlag ? item.avx2 === false : item.avx2 !== false
         })
       : buildTargets
 if (!targets.length) throw new Error(`Unknown build target: ${requestedTarget}`)

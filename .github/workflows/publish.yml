@@ -32,7 +32,7 @@ env:
   OPENCODE_RELEASE: "1"
 
 jobs:
-  # The full suite gates only the publish step, so builds run alongside it.
+  # test.yml builds Rune Web once and verifies it in both compiled runtimes.
   typecheck:
     if: github.repository == 'shuv1337/shuvcode'
     permissions:
@@ -47,6 +47,7 @@ jobs:
     uses: ./.github/workflows/test.yml
 
   build-cli:
+    needs: test
     if: github.repository == 'shuv1337/shuvcode'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -58,12 +59,19 @@ jobs:
           bun-version: "1.4.4"
           install-flags: --frozen-lockfile --os=* --cpu=*
 
+      - name: Download Rune Web
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: build-web
+          path: ${{ runner.temp }}/web
+
       - name: Build Bun CLI packages
         run: bun packages/cli/script/build.ts
         env:
           # Anonymous GitHub API calls share a 60/hour per-IP limit on hosted runners; a full build makes ~25.
           GH_TOKEN: ${{ github.token }}
           BUN_COMPILE_RELEASE: bun-v1.4.4
+          OPENCODE_WEB_DIR: ${{ runner.temp }}/web
           OPENCODE_VERSION: ${{ env.OPENCODE_VERSION }}
           OPENCODE_CHANNEL: ${{ env.OPENCODE_CHANNEL }}
           OPENCODE_RELEASE: ${{ env.OPENCODE_RELEASE }}
@@ -81,6 +89,7 @@ jobs:
           if-no-files-found: error
 
   build-node-cli:
+    needs: test
     if: github.repository == 'shuv1337/shuvcode'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -103,9 +112,16 @@ jobs:
             sudo apt-get install --yes unzip
           fi
 
+      - name: Download Rune Web
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: build-web
+          path: ${{ runner.temp }}/web
+
       - name: Build Node CLI packages
         run: bun packages/cli/script/build-node.ts --skip-install --outdir=dist/node
         env:
+          OPENCODE_WEB_DIR: ${{ runner.temp }}/web
           OPENCODE_VERSION: ${{ env.OPENCODE_VERSION }}
           OPENCODE_CHANNEL: ${{ env.OPENCODE_CHANNEL }}
           OPENCODE_RELEASE: ${{ env.OPENCODE_RELEASE }}
@@ -122,23 +138,15 @@ jobs:
           path: ${{ runner.temp }}/shuvcode-node-cli/
           if-no-files-found: error
 
-  # Desktop bundles the CLI this release publishes, so it packages the build-cli output instead of
-  # compiling its own, and runs alongside the test suite. It gates stage-npm, the first step that
-  # cannot be undone: a Desktop failure stops the release before npm sees any of it, and a stable
-  # release carries the Desktop assets `shuvcode upgrade` looks for. desktop.yml decides what to
-  # build: nothing on a channel without Desktop assets, and nothing when the `desktop` input is off.
-  # Either way the job passes, so every job below keeps its plain `needs` gate.
+  # Block stable Desktop releases before staging npm packages until Rune packaging lands.
   build-desktop:
     if: github.repository == 'shuv1337/shuvcode'
-    needs:
-      - build-cli
     permissions:
       contents: read
     uses: ./.github/workflows/desktop.yml
     with:
       version: ${{ inputs.version }}
       channel: ${{ inputs.channel || 'latest' }}
-      cli-artifact: shuvcode-cli
       build: ${{ inputs.desktop }}
 
   # Wrappers pin every platform package as an exact optional dependency. Publish the platform

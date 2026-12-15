@@ -21,8 +21,7 @@ const apiOutput = [
 ]
 const apiSource = /^(?:packages\/(?:protocol|schema)\/src\/|packages\/server\/src\/(?:handlers\/|routes|.*http.?api))/i
 const brandPaths = [
-  ":(glob)packages/app/src/runtime/i18n/*.ts",
-  ":(glob)packages/gui-plugins/**/i18n/*.ts",
+  ":(glob)packages/ui/src/i18n/*.ts",
   ":(glob)packages/core/src/plugin/system-prompt/*.txt",
   ":(glob)**/SKILL.md",
   ":(exclude).opencode",
@@ -33,11 +32,11 @@ const buckets = [
   ["migrations", /^packages\/core\/(?:schema\.json$|src\/database\/(?:migration[/.]|schema\.gen\.ts$))/],
   [
     "rebrand/deep-links",
-    /\/deep-links?[/.-]|^packages\/(?:desktop\/.*(?:identity|installer)|app\/src\/(?:runtime\/platform\/branding|providers\/connect\/dialog))|^install$/,
+    /\/deep-links?[/.-]|^packages\/desktop\/.*(?:identity|installer)|^install$/,
   ],
   [
     "hidden-provider",
-    /\/(?:hidden-provider|dialog-integration|auth\/login|plugin\/provider)\.[tj]sx?$|\/providers\/catalog\//,
+    /\/(?:hidden-provider|dialog-integration|auth\/login|plugin\/provider)\.[tj]sx?$|^packages\/core\/src\/identity\.ts$/,
   ],
   ["flags", /^packages\/schema\/src\/config\/flag\.ts$/],
   ["server-handler", /^packages\/server\/src\/handlers\//],
@@ -75,7 +74,7 @@ export function hasUpstreamBrand(line: string) {
   return /\bOpenCode\b/i.test(
     line
       .replace(/\bOpenCode (?:Go|Console|Free|Zen)\b/gi, "")
-      .replace(/https?:\/\/[^\s"'`<>()\]]+/g, "")
+      .replace(/(?:https?|opencode):\/\/[^\s"'`<>()\]]+/g, "")
       .replace(/\bOpenCode\.(?:jsonc?|db|md|exe|m?js|cjs|ya?ml|toml|lock)\b/gi, "")
       .replace(/\.opencode(?=\/|\\|["'`\s]|$)|@opencode\//gi, ""),
   )
@@ -380,6 +379,16 @@ async function apply(mergeHead: string) {
 }
 
 const fileChecks = [
+  [
+    "package.json",
+    /"@opentunnel\/client@0\.6\.2":"patches\/@opentunnel%2Fclient@0\.6\.2\.patch"/,
+    "retain the ShuvTunnel client patch in patchedDependencies",
+  ],
+  [
+    "package.json",
+    /"@opentunnel\/protocol@0\.6\.2":"patches\/@opentunnel%2Fprotocol@0\.6\.2\.patch"/,
+    "retain the ShuvTunnel protocol patch in patchedDependencies",
+  ],
   ["packages/util/src/global.ts", /^export const app\s*=\s*["']shuvcode["']/m, "Global.app must be shuvcode"],
   ["packages/cli/src/services/service-config.ts", /\breturn 0x1337\b/, "default service port must be 0x1337"],
   [
@@ -387,27 +396,12 @@ const fileChecks = [
     /if \(channel === ["']local["']\)\s*(?:\{\s*)?return 0x1338\b/,
     "local service port must be 0x1338",
   ],
-  [
-    "packages/desktop/src/main/identity.ts",
-    /^const APP_ID_BASE\s*=\s*["']dev\.shuv\.shuvcode\.desktop["']/m,
-    "desktop app IDs must use the Shuvcode namespace",
-  ],
-  [
-    "packages/desktop/electron-builder.config.ts",
-    /\bconst appId\s*=\s*identity\.appID\b/,
-    "desktop packaging must use the fork app ID",
-  ],
-  [
-    "packages/app/src/runtime/platform/branding.ts",
-    /^export const DESKTOP_LINK_SCHEME\s*=\s*["']shuvcode["']/m,
-    "desktop scheme must be shuvcode://",
-  ],
-  [
-    "packages/desktop/src/main/lifecycle/environment.ts",
-    /\bsetAsDefaultProtocolClient\(DESKTOP_LINK_SCHEME\)/,
-    "register the fork scheme",
-  ],
   ["packages/core/src/plugin/provider.ts", /^export const ProviderPlugins\b/m, "find the provider registry"],
+  [
+    "packages/core/src/identity.ts",
+    /provider\.identity && !isHiddenProvider\(id\)/,
+    "filter hidden providers when creating identity integrations",
+  ],
   [
     "packages/core/src/plugin/provider.ts",
     /\]\.filter\(\(plugin\) => plugin\.id !== ["']opencode\.provider\.claude-agent["']\)/,
@@ -443,38 +437,12 @@ const fileChecks = [
     /^export const DEFAULT_THEME_NAME\s*=\s*["']s2-dark["']/m,
     "TUI must default to s2-dark",
   ],
-  ["packages/app/src/app.tsx", /\bdefaultTheme=["']s2-dark["']/, "app must default to s2-dark"],
-  [
-    "packages/app/public/oc-theme-preload.js",
-    /read\(["']opencode-theme-id["']\)\s*\|\|\s*["']s2-dark["']/,
-    "preload theme must default to s2-dark",
-  ],
-  [
-    "packages/app/public/oc-theme-preload.js",
-    /read\(["']opencode-color-scheme["']\)\s*\|\|\s*["']dark["']/,
-    "preload color scheme must default to dark",
-  ],
-  [
-    "packages/desktop/src/main/windows/first-paint.ts",
-    /from\s+["'][^"']*\/themes\/s2-dark\.json["']/,
-    "desktop first paint must use s2-dark",
-  ],
   [
     "packages/schema/src/config/flag.ts",
     /\bdefaultOn\b[^=]*=\s*new Set\(\[[^\]]*["']mcp_skills["']/,
     "mcp_skills must default on",
   ],
-  ["packages/gui-plugins/src/updater/desktop-policy.ts", /\benabled:\s*false\b/, "desktop updates must be disabled"],
-  [
-    "packages/gui-plugins/src/updater/main.ts",
-    /if \(!shuvcodeDesktopUpdates\.enabled\)\s*return/,
-    "main updater must honor desktop policy",
-  ],
-  [
-    "packages/gui-plugins/src/updater/renderer.tsx",
-    /if \(ctx\.desktop && !shuvcodeDesktopUpdates\.enabled\)\s*return/,
-    "renderer updater must honor desktop policy",
-  ],
+  ["packages/schema/src/config/flag.ts", /\bdesktop_update:/, "retain the Desktop update flag"],
 ] as const
 
 const catalogProperty = String.raw`\.(provider|integration|model|providers|integrations)\b`
@@ -486,26 +454,8 @@ const nonListCalls = new Map([
     /^(?:locationResource\("(?:integration|model|provider)",\(location\)=>api\(\)\.(?:integration|model|provider)\.list\(\{location\}\)(?:,\{alias:true\})?\)|providers=awaitapi\(\)\.websearch\.providers\(input\))$/,
   ],
   [
-    "packages/app/src/session/requests/model.ts",
-    /^result=awaitserverSDK\.api\.websearch\.providers\(\{location:\{directory:session\.location\.directory\},?\}\)$/,
-  ],
-  ["packages/app/src/session/requests/websearch.ts", /^Promise\.try\(\(\)=>input\.providers\(effect\.sessionID\)\)$/],
-  [
-    "packages/app/src/providers/models/select-dialog.tsx",
-    /^data\.location\.integration\.list\(location\(\)\.ref\)\?\.find\(\(integration\)=>integration\.id==="openai"\)$/,
-  ],
-  [
-    "packages/app/src/settings/providers/console-link.tsx",
-    /^data\.location\.integration\.list\(location\(\)\)\?\.find\(\(integration\)=>integration\.id==="opencode"\)$/,
-  ],
-  [
-    "packages/gui-plugins/src/context/catalog.ts",
-    /^(?:providers=session\.server\.data\.location\.provider|models=session\.server\.data\.location\.model)\.list\(ref\)$/,
-  ],
-  ["packages/gui-plugins/src/btw/panel.tsx", /^models=props\.session\.server\.data\.location\.model\.list\(ref\)$/],
-  [
     "packages/tui/src/component/dialog-go-upsell.tsx",
-    /^(?:data\.location\.integration\.list\(location\)\?\.find\(\(item\)=>item\.id==="opencode"\)|\(data\.location\.model\.list\(location\)\?\?\[\]\)\.find\(\(item\)=>item\.providerID==="opencode-go"&&item\.status!=="deprecated"\))$/,
+    /^data\.location\.integration\.list\(location\)\?\.find\(\(item\)=>item\.id==="opencode"\)$/,
   ],
   [
     "packages/tui/src/feature-plugins/sidebar/context.tsx",
@@ -525,31 +475,18 @@ const nonListCalls = new Map([
   ],
 ])
 const filteredCalls = new Map([
-  ["packages/app/src/providers/models/manage.tsx", /^local\.model\.list\(\)$/],
-  ["packages/app/src/runtime/plugin/mounted-session.ts", /^local\.model\.list\(\)$/],
   // The mini footer receives the filtered runProviders catalog from its production caller.
   ["packages/tui/src/mini/footer.view.tsx", /^props\.providers\(\)$/],
   ["packages/tui/src/mini/footer.ts", /^this\.providers\(\)$/],
   ["packages/tui/src/mini/footer.command.tsx", /^props\.providers\(\)$/],
 ])
 const catalogGuards = new Map([
-  ["packages/app/src/composer/selection.ts", "omitHiddenProviderCatalog"],
-  ["packages/app/src/runtime/server/global-sync/child-store.ts", "omitHiddenProviderCatalog"],
-  ["packages/app/src/providers/catalog/providers.ts", "omitHiddenProviderCatalog"],
-  ["packages/app/src/providers/catalog/integrations.ts", "withoutHiddenProviders"],
   ["packages/tui/src/component/use-connected.tsx", "hasConnectedProvider"],
   ["packages/tui/src/feature-plugins/sidebar/footer.tsx", "hasConnectedProvider"],
   ["packages/tui/src/component/dialog-integration.tsx", "integrationOptions"],
   ["packages/tui/src/mini/catalog.shared.ts", "runProviders"],
 ])
-// Each approved consumer in these files covers one call site. A repeat is a new call to review.
-const singleCallSite = new Set([
-  "packages/gui-plugins/src/context/catalog.ts",
-  "packages/gui-plugins/src/btw/panel.tsx",
-])
-
 const guardDefinitions = new Map([
-  ["packages/app/src/providers/catalog/order.ts", { withoutHiddenProviders: 1, omitHiddenProviderCatalog: 3 }],
   ["packages/tui/src/util/connected-provider.ts", { hasConnectedProvider: 3 }],
   ["packages/tui/src/component/dialog-integration.tsx", { integrationOptions: 1 }],
   ["packages/tui/src/mini/catalog.shared.ts", { runProviders: 2 }],
@@ -596,7 +533,10 @@ function normalized(node: Node) {
 export function invariantViolations(path: string, text: string) {
   const patterns = fileChecks.filter(([file]) => file === path)
   if (!patterns.length) return []
-  const code = commentFree.printFile(parseSource(path, text))
+  const code =
+    path === "package.json" && text
+      ? JSON.stringify(JSON.parse(text).patchedDependencies ?? {})
+      : commentFree.printFile(parseSource(path, text))
   return patterns.flatMap(([, pattern, reason]) => (text && pattern.test(code) ? [] : [reason]))
 }
 
@@ -606,7 +546,6 @@ export function catalogViolations(path: string, text: string) {
   const definitions = guardDefinitions.get(path)
   const functions = new Map<string, number>()
   const guards = new Map<CallExpression, number>()
-  const approved = new Set<string>()
 
   walk(source, (node) => {
     if (definitions && ts.isFunctionDeclaration(node) && node.name && node.body) {
@@ -639,7 +578,6 @@ export function catalogViolations(path: string, text: string) {
 
     if (filteredCalls.get(path)?.test(normalized(node))) return
     const allowed = nonListCalls.get(path)
-    let exempt: string | undefined
     if (allowed) {
       let input: Node = node
       while (
@@ -666,22 +604,16 @@ export function catalogViolations(path: string, text: string) {
           ? access
           : undefined)
       const expression = consumer && normalized(consumer)
-      if (expression && allowed.test(expression)) exempt = expression
-      if (exempt && !singleCallSite.has(path)) return
+      if (expression && allowed.test(expression)) return
     }
     const guard = trace(node, new Set())
     if (guard) {
       const used = guards.get(guard) ?? 0
-      const capacity = { omitHiddenProviderCatalog: 2, hasConnectedProvider: 3, runProviders: 2 }[callName(guard)] ?? 1
+      const capacity = { hasConnectedProvider: 3, runProviders: 2 }[callName(guard)] ?? 1
       if (used < capacity) {
         guards.set(guard, used + 1)
         return
       }
-    }
-    // Spend a single-call-site exemption only after a valid guard had its chance, so the verdict does not depend on order.
-    if (exempt && !approved.has(exempt)) {
-      approved.add(exempt)
-      return
     }
     failures.push(`${lineOf(source, node)}: provider/integration/model list needs an isHiddenProvider filter`)
   })
@@ -764,8 +696,56 @@ function grepFiles(pattern: string, scope: string[]) {
   return paths(run(["git", "grep", "--untracked", "-IlzE", "-e", pattern, "--", ...scope], { allow: [0, 1] }).stdout)
 }
 
+// Temporary until Rune has a fork boundary. Compare the index and working tree separately so
+// neither an unstaged edit nor a new file can ride along with the quarantined upstream installers.
+const runeTree = "77f0804ab5a074c0c2c8d25a73bc963f12aebe01" // 9898e5b273:packages/desktop
+export function matchesRuneTree(cwd: string, expected: string) {
+  // An unresolved merge or a deleted workspace has no tree to compare.
+  const tree = run(["git", "write-tree", "--prefix=packages/desktop/"], { cwd, allow: [0, 128] })
+  return (
+    tree.stdout.trim() === expected &&
+    !run(["git", "diff", "--name-only", "--", "packages/desktop"], { cwd }).stdout &&
+    !run(["git", "ls-files", "--others", "--exclude-standard", "--", "packages/desktop"], { cwd }).stdout
+  )
+}
+
+export function desktopQuarantined(text: string, publish: string) {
+  const workflow = Bun.YAML.parse(text)
+  const job = workflow?.jobs?.desktop
+  const step = job?.steps?.[0]
+  const release = Bun.YAML.parse(publish)
+  const desktop = release?.jobs?.["build-desktop"]
+  return (
+    release?.on?.workflow_dispatch?.inputs?.desktop?.default === true &&
+    desktop?.uses === "./.github/workflows/desktop.yml" &&
+    desktop.with?.build === "${{ inputs.desktop }}" &&
+    desktop.with?.channel === "${{ inputs.channel || 'latest' }}" &&
+    release.jobs["stage-npm"]?.needs?.includes("build-desktop") &&
+    release.jobs.publish?.needs?.includes("build-desktop") &&
+    workflow?.on?.workflow_call?.inputs?.build?.default === true &&
+    Object.keys(workflow.on).length === 1 &&
+    !job?.if &&
+    !job?.["continue-on-error"] &&
+    !step?.["continue-on-error"] &&
+    step?.if === "inputs.build && inputs.channel == 'latest'" &&
+    step.run?.trim() === 'echo "::error::Rune Desktop packaging pending PR 3"\nexit 1'
+  )
+}
+
 async function gate(since: string) {
   const failures: string[] = []
+  for (const file of ["Cargo.toml", "Cargo.lock", "apps/desktop/Cargo.toml", "scripts/guardrails/run.mjs"]) {
+    if (!(await Bun.file(join(root, "packages/desktop", file)).exists())) {
+      failures.push(`packages/desktop/${file}: missing Rune workspace marker`)
+    }
+  }
+  const desktop = Bun.file(join(root, ".github/workflows/desktop.yml"))
+  const publish = Bun.file(join(root, ".github/workflows/publish.yml"))
+  const quarantined =
+    (await desktop.exists()) && (await publish.exists()) && desktopQuarantined(await desktop.text(), await publish.text())
+  if (!quarantined) failures.push(".github/workflows: stable Desktop packaging must fail closed before npm staging")
+  const baseline = matchesRuneTree(root, runeTree)
+  if (!baseline) failures.push("packages/desktop: expected the exact Rune baseline from 9898e5b273")
   for (const path of new Set(fileChecks.map(([path]) => path))) {
     const file = Bun.file(join(root, path))
     failures.push(
@@ -793,7 +773,7 @@ async function gate(since: string) {
     if (/\/opencode2?(?:\.|$)/i.test(path)) failures.push(`${path}: upstream CLI bin`)
   }
 
-  const sources = ["app", "cli", "client", "desktop", "gui-plugins", "sdk", "session-ui", "tui"].flatMap((pkg) =>
+  const sources = ["cli", "client", "sdk", "tui"].flatMap((pkg) =>
     ["ts", "tsx"].map((ext) => `:(glob)packages/${pkg}/src/**/*.${ext}`),
   )
   const catalogFiles = grepFiles(catalogProperty, [
@@ -822,17 +802,20 @@ async function gate(since: string) {
     "install",
     "packages/cli",
     "packages/desktop",
-    "packages/gui-plugins",
     ...shipped,
-  ]))
+  ])) {
+    if (baseline && quarantined && path.startsWith("packages/desktop/")) continue
     failures.push(`${path}: upstream curl installer`)
+  }
   for (const path of grepFiles(
     String.raw`(~|\$\{?HOME\}?)/["']?\.opencode(/|["'])|["']\.opencode/(bin|desktop-ssh)|["']\.opencode["'],[[:space:]]*["'](bin|desktop-ssh)|homedir\(\),[[:space:]]*["']\.opencode["']`,
-    ["packages/desktop", "packages/gui-plugins", ...shipped],
-  ))
+    ["packages/desktop", "packages/cli", ...shipped],
+  )) {
+    if (baseline && quarantined && path.startsWith("packages/desktop/")) continue
     failures.push(`${path}: remote install uses the upstream home directory`)
+  }
 
-  failures.push(...(await brandFailures(since)))
+  failures.push(...(await brandFailures(since, baseline && quarantined)))
   for (const args of [[], ["--cached"]]) {
     const diff = run(["git", "diff", "--no-color", "--check", ...args], { allow: [0, 2] })
     failures.push(...diff.stdout.split("\n").filter((line) => /^.+:\d+: /.test(line)))
@@ -842,9 +825,10 @@ async function gate(since: string) {
   return { since, failures: [...new Set(failures)].sort(), gitleaks: leaks.status }
 }
 
-async function brandFailures(since: string) {
+async function brandFailures(since: string, baseline: boolean) {
   const failures: string[] = []
   const copyPaths = [...brandPaths, ":(exclude,glob)**/*.test.*"]
+  if (baseline) copyPaths.push(":(exclude)packages/desktop")
   const linesByPath = new Map<string, Set<number>>()
   for (const line of addedLines(since, copyPaths)) {
     const lines = linesByPath.get(line.path) ?? new Set<number>()
@@ -1015,9 +999,7 @@ function testShortlist(touched: string[], conflicts: string[], target: string) {
             ? "bun run test:e2e"
             : pkg === "packages/core"
               ? "bun run script/test.ts"
-              : pkg === "packages/app"
-                ? "bun test --conditions=browser --isolate --preload ../ui/test/solid-jsx.ts --preload ./happydom.ts"
-                : "bun test"
+              : "bun test"
       return `(cd ${pkg} && ${runner} ${files.map((path) => `'./${path.slice(pkg.length + 1).replaceAll("'", "'\\''")}'`).join(" ")})`
     })
 }
