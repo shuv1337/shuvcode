@@ -744,6 +744,46 @@ export function desktopReleaseWired(text: string, publish: string) {
   )
 }
 
+export function signingBoundaryWired(desktop: string, smoke: string, publish: string) {
+  const packaging = JSON.stringify(Bun.YAML.parse(desktop))
+  if (/"(?:environment|secrets)":|"id-token":"write"|"permissions":"write-all"|\bsecrets\s*(?:\.|\[)/i.test(packaging))
+    return false
+
+  const fixture = Bun.YAML.parse(smoke)
+  const release = Bun.YAML.parse(publish)
+  for (const workflow of [fixture, release]) {
+    if (Object.keys(workflow?.on ?? {}).join() !== "workflow_dispatch") return false
+    if (workflow.permissions?.contents !== "read" || Object.keys(workflow.permissions).length !== 1) return false
+  }
+
+  const guard = "github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2'"
+  const windows = release.jobs?.["sign-cli-windows"]
+  const mac = release.jobs?.["sign-desktop-macos"]
+  if (Object.keys(fixture.jobs ?? {}).join() !== "signing") return false
+  for (const job of [fixture.jobs.signing, windows, mac]) {
+    if (job?.environment !== "fork-release" || job["continue-on-error"]) return false
+    if (job.permissions?.contents !== "read") return false
+    if (job === mac) {
+      if (job["runs-on"] !== "macos-15" || Object.keys(job.permissions).length !== 1) return false
+      if (job.if !== `${guard} && needs.build-desktop.outputs.enabled == 'true'`) return false
+      continue
+    }
+    if (job.if !== guard || job["runs-on"] !== "windows-2025") return false
+    if (job.permissions["id-token"] !== "write" || Object.keys(job.permissions).length !== 2) return false
+  }
+  if (
+    !Array.isArray(windows.needs) ||
+    !windows.needs.includes("build-cli") ||
+    !windows.needs.includes("build-node-cli")
+  )
+    return false
+  if (!Array.isArray(mac.needs) || !mac.needs.includes("build-desktop")) return false
+  return ["stage-npm", "publish"].every((name) => {
+    const needs = release.jobs[name]?.needs
+    return Array.isArray(needs) && needs.includes("sign-cli-windows") && needs.includes("sign-desktop-macos")
+  })
+}
+
 async function gate(since: string) {
   const failures: string[] = []
   for (const file of ["Cargo.toml", "Cargo.lock", "apps/desktop/Cargo.toml", "scripts/guardrails/run.mjs"]) {
@@ -751,13 +791,18 @@ async function gate(since: string) {
       failures.push(`packages/desktop/${file}: missing Rune workspace marker`)
     }
   }
-  const desktop = Bun.file(join(root, ".github/workflows/desktop.yml"))
-  const publish = Bun.file(join(root, ".github/workflows/publish.yml"))
-  const desktopWired =
-    (await desktop.exists()) &&
-    (await publish.exists()) &&
-    desktopReleaseWired(await desktop.text(), await publish.text())
-  if (!desktopWired) failures.push(".github/workflows: fork Desktop packaging and staging must gate stable publishing")
+  const [desktop, smoke, publish] = await Promise.all(
+    ["desktop", "windows-signing-smoke", "publish"].map(async (name) => {
+      const file = Bun.file(join(root, `.github/workflows/${name}.yml`))
+      return (await file.exists()) ? file.text() : ""
+    }),
+  )
+  if (!desktop || !publish || !desktopReleaseWired(desktop, publish))
+    failures.push(".github/workflows: fork Desktop packaging and staging must gate stable publishing")
+  if (!desktop || !smoke || !publish || !signingBoundaryWired(desktop, smoke, publish))
+    failures.push(
+      ".github/workflows: keep Desktop PRs unprivileged and require fork-only manual signing before publishing",
+    )
   failures.push(...(await desktopBoundary()))
   for (const path of new Set(fileChecks.map(([path]) => path))) {
     const file = Bun.file(join(root, path))

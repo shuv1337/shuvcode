@@ -14,6 +14,7 @@ import {
   parseWeaveWarnings,
   pinnedTarget,
   resolveIdentityHunks,
+  signingBoundaryWired,
 } from "./sync-preflight"
 
 function fixtureGit(cwd: string) {
@@ -67,6 +68,86 @@ describe("sync preflight", () => {
     expect(desktopReleaseWired(text, publish.replace("- build-desktop", ""))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("--verify=", "--unused="))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace(/(  publish:[\s\S]+?)--verify=/, "$1--unused="))).toBe(false)
+  })
+
+  test("only manual, fork-guarded jobs can sign releases", async () => {
+    const [desktop, smoke, publish] = await Promise.all(
+      ["desktop", "windows-signing-smoke", "publish"].map((name) =>
+        Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text(),
+      ),
+    )
+    expect(signingBoundaryWired(desktop, smoke, publish)).toBe(true)
+    for (const line of [
+      "environment: fork-release",
+      "secrets: inherit",
+      "env: { KEY: '${{ secrets.CSC_LINK }}' }",
+      "permissions: { id-token: write }",
+    ]) {
+      expect(signingBoundaryWired(desktop.replace("  plan:", `  plan:\n    ${line}`), smoke, publish)).toBe(false)
+    }
+    for (const changed of [
+      smoke.replace("workflow_dispatch:", "workflow_dispatch:\n  pull_request:"),
+      smoke.replace("fork-release", "other"),
+      smoke.replace("shuv1337/shuvcode", "anomalyco/opencode"),
+      smoke.replace("refs/heads/integration-v2", "refs/heads/dev"),
+      smoke.replace("id-token: write", "id-token: none"),
+      smoke.replace("contents: read", "contents: write"),
+      smoke.replace("      contents: read", "      contents: write"),
+    ]) {
+      expect(signingBoundaryWired(desktop, changed, publish)).toBe(false)
+    }
+    for (const changed of [
+      publish.replace("workflow_dispatch:", "push:\n  workflow_dispatch:"),
+      publish.replace("contents: read", "contents: write"),
+      publish.replace("contents: read", "contents: read\n  id-token: write"),
+      publish.replace("windows-2025", "ubuntu-latest"),
+      publish.replace("fork-release", "other"),
+      publish.replace("id-token: write", "id-token: none"),
+      publish.replace("[build-cli, build-node-cli]", "[build-cli]"),
+      publish.replace("refs/heads/integration-v2", "refs/heads/dev"),
+      publish.replace("macos-15", "macos-14"),
+      publish.replace("[build-desktop]", "[build-cli]"),
+      publish.replace("timeout-minutes: 45\n    outputs:", "  id-token: write\n    outputs:"),
+      publish.replace("- sign-cli-windows", "- test"),
+      publish.replace(/(  publish:[\s\S]+?)- sign-desktop-macos/, "$1- test"),
+    ]) {
+      expect(signingBoundaryWired(desktop, smoke, changed)).toBe(false)
+    }
+  })
+
+  test("macOS signing validates credentials without accessing a keychain", () => {
+    const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
+    mkdirSync(temporary, { recursive: true })
+    const script = fileURLToPath(new URL("../.github/scripts/sign-desktop-macos.sh", import.meta.url))
+    const env = {
+      CSC_LINK: Buffer.from("fixture").toString("base64"),
+      CSC_KEY_PASSWORD: "fixture",
+      APPLE_API_KEY: ["BEGIN", "END"].map((part) => `-----${part} PRIVATE KEY-----`).join("\nfixture\n"),
+      APPLE_API_KEY_ID: "fixture",
+      APPLE_API_ISSUER: "fixture",
+      APPLE_TEAM_ID: "AB12345678",
+      OPENCODE_VERSION: "2.0.3-shuv.1",
+    }
+    const check = (override: Partial<typeof env>) =>
+      Bun.spawnSync(["bash", script, "--check-env-only"], {
+        env: { PATH: process.env.PATH, TMPDIR: temporary, ...env, ...override },
+      })
+    for (const key of Object.keys(env)) {
+      const result = check({ [key]: "" })
+      expect(result.exitCode).not.toBe(0)
+      expect(result.stderr.toString()).toContain(key)
+    }
+    expect(check({ APPLE_TEAM_ID: "ab12345678" }).exitCode).not.toBe(0)
+    expect(check({ CSC_LINK: "!!!" }).exitCode).not.toBe(0)
+    expect(check({ CSC_LINK: "data:application/x-pkcs12;base64, " }).exitCode).not.toBe(0)
+    expect(check({ APPLE_API_KEY: Buffer.from("wrong header").toString("base64") }).exitCode).not.toBe(0)
+    expect(check({}).exitCode).toBe(0)
+    expect(
+      check({
+        CSC_LINK: `data:application/x-pkcs12;base64,\n${env.CSC_LINK} `,
+        APPLE_API_KEY: Buffer.from(env.APPLE_API_KEY).toString("base64"),
+      }).exitCode,
+    ).toBe(0)
   })
 
   test("resolves the exact private tag by name or full ref", () => {
