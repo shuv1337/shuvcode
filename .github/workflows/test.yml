@@ -164,7 +164,7 @@ jobs:
       - name: Build Rune Web
         env:
           OPENCODE_WEB_FAST: ${{ github.event_name == 'pull_request' && '1' || '0' }}
-        run: pwsh scripts/web.ps1 -NoServe -Out "$env:RUNNER_TEMP/web"
+        run: scripts/web.ps1 -NoServe -Out "$env:RUNNER_TEMP/web"
         shell: pwsh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

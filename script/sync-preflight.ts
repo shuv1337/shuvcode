@@ -379,6 +379,16 @@ async function apply(mergeHead: string) {
 }
 
 const fileChecks = [
+  [
+    "package.json",
+    /"@opentunnel\/client@0\.6\.2":"patches\/@opentunnel%2Fclient@0\.6\.2\.patch"/,
+    "retain the ShuvTunnel client patch in patchedDependencies",
+  ],
+  [
+    "package.json",
+    /"@opentunnel\/protocol@0\.6\.2":"patches\/@opentunnel%2Fprotocol@0\.6\.2\.patch"/,
+    "retain the ShuvTunnel protocol patch in patchedDependencies",
+  ],
   ["packages/util/src/global.ts", /^export const app\s*=\s*["']shuvcode["']/m, "Global.app must be shuvcode"],
   ["packages/cli/src/services/service-config.ts", /\breturn 0x1337\b/, "default service port must be 0x1337"],
   [
@@ -523,7 +533,10 @@ function normalized(node: Node) {
 export function invariantViolations(path: string, text: string) {
   const patterns = fileChecks.filter(([file]) => file === path)
   if (!patterns.length) return []
-  const code = commentFree.printFile(parseSource(path, text))
+  const code =
+    path === "package.json" && text
+      ? JSON.stringify(JSON.parse(text).patchedDependencies ?? {})
+      : commentFree.printFile(parseSource(path, text))
   return patterns.flatMap(([, pattern, reason]) => (text && pattern.test(code) ? [] : [reason]))
 }
 
