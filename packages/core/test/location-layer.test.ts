@@ -39,7 +39,9 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { Workspace } from "@opencode/core/workspace"
 import { SessionEvent } from "@opencode/core/session/event"
+import { SessionMessage } from "@opencode/core/session/message"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
+import { SessionStore } from "@opencode/core/session/store"
 import { tmpdir, tmpdirScoped } from "./fixture/tmpdir"
 import { tempGlobalLayer } from "./fixture/global"
 import { offlineModels } from "./fixture/models"
@@ -52,7 +54,7 @@ import { Tool } from "../src/tool"
 import { makeLocationServiceMap } from "./fixture/location-service-map"
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node]), [
+  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, LocationServiceMap.node, SessionStore.node]), [
     Global.node.replace(tempGlobalLayer),
     offlineModels,
   ]),
@@ -711,6 +713,72 @@ describe("LocationServiceMap", () => {
         }),
       ),
     ),
+  )
+
+  it.live("reports retired Daybreak models selected by a Session, agent, or last step", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped()
+      const location = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+      const locations = yield* LocationServiceMap.Service
+      const bus = yield* Bus.Service
+      const store = yield* SessionStore.Service
+      yield* Effect.gen(function* () {
+        const placement = yield* Location.Service
+        const plugins = yield* Plugin.Service
+        yield* plugins.awaitActivation
+        const modelState = yield* Model.Service
+        const providers = yield* Provider.Service
+        const agents = yield* Agent.Service
+        const models = yield* SessionRunnerModel.Service
+        const agent = Agent.ID.make("build")
+        const fallback = Model.Ref.parse("fallback/current")
+        yield* providers.transform((editor) => {
+          editor.update(fallback.providerID, (provider) => {
+            provider.package = "@opencode/ai/providers/openai"
+          })
+          editor.models.update(fallback.providerID, fallback.id, () => {})
+        })
+        yield* modelState.transform((editor) => editor.default.set(fallback.providerID, fallback.id))
+        for (const [id, program] of [
+          ["gpt-daybreak-blue-latest", "daybreak_blue"],
+          ["gpt-daybreak-red-latest", "daybreak_red"],
+          ["gpt-daybreak-blue-latest-fast", "daybreak_blue"],
+        ]) {
+          const model = Model.Ref.parse(`openai/${id}`)
+          const sessionID = Session.ID.create()
+          yield* bus.publish(SessionEvent.Created, {
+            sessionID,
+            location,
+            projectID: placement.project.id,
+            slug: "retired-model",
+            version: "test",
+          })
+          const session = yield* store.get(sessionID)
+          if (!session) return yield* Effect.die("Expected a projected Session")
+          const setAgent = (model?: Model.Ref) =>
+            agents.transform((editor) => editor.update(agent, (info) => (info.model = model)))
+          expect((yield* models.select(session, modelState.available)).info.id).toBe(fallback.id)
+          yield* setAgent(model)
+          const selected = yield* models.select({ ...session, model }, modelState.available).pipe(Effect.flip)
+          const preferred = yield* models.select(session, modelState.available).pipe(Effect.flip)
+          yield* setAgent()
+          yield* bus.publish(SessionEvent.Step.Started, {
+            sessionID,
+            assistantMessageID: SessionMessage.ID.create(),
+            agent,
+            model,
+            started: 1,
+          })
+          expect(yield* store.lastModel(sessionID)).toEqual(model)
+          const previous = yield* models.select(session, modelState.available).pipe(Effect.flip)
+          for (const error of [selected, preferred, previous]) {
+            expect(error).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+            expect(error.message).toContain(`OpenAI retired openai/${id}.`)
+            expect(error.message).toContain(`settings.accessPrograms.cyber: "${program}"`)
+          }
+        }
+      }).pipe(Effect.provide(locations.get(location)))
+    }),
   )
 
   it.live("lets plugins serve a request with another model from the same provider", () =>

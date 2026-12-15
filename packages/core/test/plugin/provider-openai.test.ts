@@ -5,7 +5,9 @@ import { ai } from "@opencode/ai/effect"
 import { compileRequest } from "@opencode/ai/testing"
 import { openai } from "@opencode/ai/providers/openai"
 import { describe, expect } from "bun:test"
-import { Context, DateTime, Effect } from "effect"
+import { Context, DateTime, Effect, Option } from "effect"
+import { Config } from "@opencode/core/config"
+import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { Location } from "@opencode/core/location"
@@ -18,6 +20,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { GithubCopilotPlugin } from "@opencode/core/plugin/provider/github-copilot"
 import { OpenAIPlugin } from "@opencode/core/plugin/provider/openai"
+import { OpenAISubscriptionModels } from "@opencode/core/plugin/provider/openai-subscription-models"
 import { Project } from "@opencode/core/project"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -268,6 +271,20 @@ describe("OpenAIPlugin", () => {
       const plugin = yield* Plugin.Service
       const host = yield* PluginHost.make(plugin, "test")
       yield* OpenAIPlugin.effect(host).pipe(Effect.provideService(ModelsDev.Service, subscriptionCatalog(lists)))
+      const alias = "gpt-6-sol-daybreak-blue"
+      const document = Option.getOrThrow(
+        Config.parseInline(
+          JSON.stringify({
+            providers: {
+              openai: {
+                models: { [alias]: { modelID: "gpt-6-sol", settings: { accessPrograms: { cyber: "daybreak_blue" } } } },
+              },
+            },
+          }),
+        ),
+      )
+      yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer([document])))
+      yield* OpenAISubscriptionModels.AccessProgramsPlugin.effect(host)
       const enabled = (id: string) =>
         models.get(Provider.ID.openai, Model.ID.make(id)).pipe(Effect.map((model) => required(model).enabled))
 
@@ -276,6 +293,8 @@ describe("OpenAIPlugin", () => {
       expect(yield* enabled("gpt-6-sol-fast")).toBe(true)
       expect(yield* enabled("gpt-6-sol-pro")).toBe(false)
       expect(yield* enabled("gpt-7")).toBe(false)
+      expect(yield* enabled("gpt-6-sol")).toBe(true)
+      expect(yield* enabled(alias)).toBe(false)
       const images = (yield* models.available(["image"])).filter((model) => model.providerID === Provider.ID.openai)
       expect(images.map((model) => model.id)).toEqual([Model.ID.make("gpt-image-2")])
       expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-6-sol"))).cost).toEqual([])
@@ -285,6 +304,13 @@ describe("OpenAIPlugin", () => {
       yield* drain
       expect(yield* enabled("gpt-7")).toBe(true)
       expect(yield* enabled("gpt-5.5")).toBe(false)
+
+      yield* credentials.create({
+        integrationID: Integration.ID.make("openai"),
+        value: Credential.Key.make({ type: "key", key: "fixture" }),
+      })
+      yield* drain
+      expect(yield* enabled(alias)).toBe(true)
     }),
   )
 

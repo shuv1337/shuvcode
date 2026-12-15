@@ -11,7 +11,13 @@ import catalog from "./catalog/openai.json" with { type: "json" }
 import { statelessResponses } from "./open-responses-options.js"
 import { openAIDefaultOptions, type OpenAINativeOptionsInput } from "./openai-options.js"
 
-export type { OpenAIOptionsInput, OpenAIResponseIncludable, OpenAIServiceTier } from "./openai-options.js"
+export type {
+  AccessPrograms,
+  CyberAccessProgram,
+  OpenAIOptionsInput,
+  OpenAIResponseIncludable,
+  OpenAIServiceTier,
+} from "./openai-options.js"
 export type { OpenAIImageOptions } from "../protocols/openai-images.js"
 export type { OpenAISpeechOptions } from "../protocols/openai-speech.js"
 export type { OpenAITranscriptionOptions } from "../protocols/openai-transcription.js"

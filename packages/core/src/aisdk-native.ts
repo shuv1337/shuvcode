@@ -346,6 +346,7 @@ type Mapping = (value: unknown) => NativeOptions
  */
 const OPTIONS: Readonly<Record<string, string | Mapping | { readonly wire: Mapping } | null>> = {
   // OpenAI, Azure and the OpenAI-compatible hosts
+  accessPrograms: "accessPrograms",
   reasoningEffort: "reasoningEffort",
   reasoningSummary: "reasoningSummary",
   textVerbosity: "textVerbosity",

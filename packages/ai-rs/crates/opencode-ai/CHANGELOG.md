@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 Initial `0.1.0` release of `opencode-ai`, the async Rust port of `@opencode/ai` (Rust 2024 edition, MSRV 1.85). It shares wire formats, defaults, error classification, and recorded replay cassettes with `@opencode/ai`.
 
+The bundled OpenAI catalog drops the retired Daybreak Blue and Red aliases. The Responses API accepts `access_programs` via the existing `HttpOptions::body` wire override.
+
 ### Added
 
 - **Core client and modalities:** `Client` (and top-level `opencode_ai::ai` helpers) covering text (`text`, `generate`, `stream`, `agent_loop`, provider compaction), images (inline, streaming previews, queued jobs, Google Interactions `interactions-images`), video (queued jobs), speech (including xAI and OpenCode), transcription (streaming, timestamps, diarization, queued jobs), decisions, embeddings, and experimental extraction.

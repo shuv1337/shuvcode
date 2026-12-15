@@ -80,6 +80,10 @@ testEffect(
       model: languageModel({ id: "fixture", provider: "openai", api }),
       prompt: "hello",
       system: "system instructions",
+      native: {
+        accessPrograms: { cyber: "daybreak_blue" },
+        access_programs: { cyber: "daybreak_blue" },
+      },
       http: {
         headers: { "x-override": "request" },
         query: { trace: "request" },
@@ -87,6 +91,7 @@ testEffect(
           model: "overlaid",
           instructions: "request instructions",
           previous_response_id: "resp_previous",
+          access_programs: { cyber: "daybreak_red" },
           store: false,
           stream: true,
         },

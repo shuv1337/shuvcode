@@ -646,7 +646,7 @@ describe("ModelsDevPlugin", () => {
     }),
   )
 
-  it.effect("omits deprecated and non-text model definitions", () =>
+  it.effect("omits deprecated, non-text, and retired OpenAI model definitions", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
       const providers = yield* Provider.Service
@@ -656,6 +656,10 @@ describe("ModelsDevPlugin", () => {
       const deprecatedID = Model.ID.make("legacy")
       const videoID = Model.ID.make("video-gen")
       const sttID = Model.ID.make("transcribe")
+      const retiredIDs = ["gpt-daybreak-blue-latest", "gpt-daybreak-red-latest"].map((id) => Model.ID.make(id))
+      const retired = retiredIDs.flatMap((modelID) =>
+        [modelID, Model.ID.make(`${modelID}-fast`), Model.ID.make(`${modelID}-flex`)].map((id) => ({ id, modelID })),
+      )
       const model = {
         modelID: activeID,
         providerID,
@@ -679,6 +683,7 @@ describe("ModelsDevPlugin", () => {
           environment: [],
           models: [
             { id: activeID, ...model },
+            ...retired.map((entry) => ({ ...model, ...entry })),
             {
               id: deprecatedID,
               ...model,
@@ -703,6 +708,19 @@ describe("ModelsDevPlugin", () => {
             },
           ],
         },
+        {
+          info: {
+            id: Provider.ID.openai,
+            name: "OpenAI",
+            activation: "auto",
+            package: "@opencode/ai/providers/openai",
+          },
+          environment: [],
+          models: [
+            { id: activeID, ...model, providerID: Provider.ID.openai },
+            ...retired.map((entry) => ({ ...model, ...entry, providerID: Provider.ID.openai })),
+          ],
+        },
       ] satisfies readonly ModelsDev.Snapshot[]
 
       yield* ModelsDevPlugin.effect(
@@ -725,6 +743,11 @@ describe("ModelsDevPlugin", () => {
       expect(yield* modelState.get(providerID, deprecatedID)).toBeUndefined()
       expect(yield* modelState.get(providerID, videoID)).toBeUndefined()
       expect(yield* modelState.get(providerID, sttID)).toBeUndefined()
+      expect(yield* modelState.get(Provider.ID.openai, activeID)).toBeDefined()
+      for (const entry of retired) {
+        expect(yield* modelState.get(providerID, entry.id)).toBeDefined()
+        expect(yield* modelState.get(Provider.ID.openai, entry.id)).toBeUndefined()
+      }
     }),
   )
 

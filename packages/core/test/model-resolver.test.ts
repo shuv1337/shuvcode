@@ -2,10 +2,12 @@ import { describe, expect } from "bun:test"
 import { AI, ai, type LanguageModel, Message } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { compileRequest } from "@opencode/ai/testing"
-import { ConfigProvider, Effect, Exit, Layer } from "effect"
+import { ConfigProvider, Effect, Exit, Layer, Option } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { AISDKNative } from "@opencode/core/aisdk-native"
+import { Config } from "@opencode/core/config"
+import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
 import { Credential } from "@opencode/core/credential"
 import { Identity } from "@opencode/core/identity"
 import { Integration } from "@opencode/core/integration"
@@ -15,9 +17,12 @@ import { Variant } from "@opencode/core/variant"
 import { ModelResolver } from "@opencode/core/model-resolver"
 import { AISDK } from "@opencode/core/aisdk"
 import { Npm } from "@opencode/util/npm"
+import { Plugin } from "@opencode/core/plugin"
+import { PluginHost } from "@opencode/core/plugin/host"
 import { withEnv } from "./fixture/env"
 import { noIdentities } from "./fixture/identity"
-import { it } from "./lib/effect"
+import { it, testEffect } from "./lib/effect"
+import { PluginTestLayer } from "./plugin/fixture"
 import { languageModel } from "../../ai/test/lib/model"
 
 // The request a model sends, captured before it leaves; fails when the request fails before it is sent.
@@ -963,6 +968,53 @@ describe("ModelResolver", () => {
         reasoning: { effort: "xhigh", summary: "auto" },
       })
     }),
+  )
+
+  testEffect(PluginTestLayer).effect("resolves a configured Daybreak alias with its inherited effort variant", () =>
+    Effect.gen(function* () {
+      const providers = yield* Provider.Service
+      const resolver = yield* ModelResolver.Service
+      const plugin = yield* Plugin.Service
+      const baseID = ID.make("gpt-6-sol")
+      yield* providers.transform((editor) => {
+        editor.update(Provider.ID.openai, (provider) => {
+          provider.package = "@opencode/ai/providers/openai"
+        })
+        editor.models.update(Provider.ID.openai, baseID, (model) => {
+          model.variants = [{ id: VariantID.make("high"), settings: { reasoningEffort: "high" } }]
+        })
+      })
+      const document = Option.getOrThrow(
+        Config.parseInline(
+          JSON.stringify({
+            providers: {
+              openai: {
+                settings: { apiKey: "fixture" },
+                models: {
+                  "gpt-6-sol-daybreak-blue": {
+                    modelID: baseID,
+                    settings: { accessPrograms: { cyber: "daybreak_blue" } },
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      )
+      yield* ConfigProviderPlugin.Plugin.effect(yield* PluginHost.make(plugin, ConfigProviderPlugin.Plugin.id)).pipe(
+        Effect.provide(Config.testLayer([document])),
+      )
+      const ref = Model.Ref.parse("openai/gpt-6-sol-daybreak-blue#high")
+      const resolved = yield* resolver.resolve(ref)
+      if (!resolved) return yield* Effect.die("Expected configured model alias")
+      expect(resolved.ref).toEqual(ref)
+      const prepared = yield* compileRequest(ai.request({ model: resolved.model, prompt: "Hello" }))
+      expect(prepared.body).toMatchObject({
+        model: "gpt-6-sol",
+        reasoning: { effort: "high" },
+        access_programs: { cyber: "daybreak_blue" },
+      })
+    }).pipe(Effect.provide(ModelResolver.layer)),
   )
 
   it.effect("sends xAI Responses effort variants with reasoning summaries", () =>

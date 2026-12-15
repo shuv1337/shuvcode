@@ -113,7 +113,12 @@ export const make = (
       prompt_cache_key: generation.prompt_cache_key,
       ...openAIRequestTTL(requestTTL(request)),
     })
-    const body = Protocol.withNative(api.protocol, request, decoded)
+    // Consume both spellings so even raw native fields cannot send access programs to `/compact`.
+    const body = Protocol.withNative(
+      { ...api.protocol, nativeKeys: [...api.protocol.nativeKeys, "accessPrograms", "access_programs"] },
+      request,
+      decoded,
+    )
     const url = yield* Endpoint.render(endpoint(api), { request, body: native })
     url.pathname = `${url.pathname.replace(/\/$/, "")}/compact`
     const parts = yield* HttpTransport.jsonRequestParts({
@@ -161,10 +166,12 @@ export const make = (
     })
   })
 
-// Shared generation/compaction requests often carry `stream` or `store` in `http.body`, which `/compact` rejects.
+// Shared generation/compaction overlays can carry generation-only keys outside the `/compact` contract.
 const compactOverlay = (body: Record<string, unknown> | undefined) => {
   if (body === undefined) return undefined
-  const entries = Object.entries(body).filter(([key]) => key !== "stream" && key !== "store")
+  const entries = Object.entries(body).filter(
+    ([key]) => key !== "stream" && key !== "store" && key !== "access_programs",
+  )
   return entries.length === 0 ? undefined : Object.fromEntries(entries)
 }
 

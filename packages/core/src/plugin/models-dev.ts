@@ -30,6 +30,7 @@ const BEDROCK_PROFILE_ONLY_IDS = [
   "writer.palmyra-x4-v1:0",
   "writer.palmyra-x5-v1:0",
 ]
+const OPENAI_RETIRED_DAYBREAK_IDS = new Set(["gpt-daybreak-blue-latest", "gpt-daybreak-red-latest"])
 
 export const ModelsDevPlugin = define({
   id: "opencode.models.dev",
@@ -107,6 +108,7 @@ function snapshots(data: readonly ModelsDev.Snapshot[]) {
       models: provider.models.filter(
         (model) =>
           model.status !== "deprecated" &&
+          !(provider.info.id === Provider.ID.openai && OPENAI_RETIRED_DAYBREAK_IDS.has(model.modelID ?? model.id)) &&
           // Non-chat models are kept for lookups; the Model service never offers them for sessions.
           ((model.type ?? "chat") !== "chat" || Model.supportsText(model)) &&
           !(

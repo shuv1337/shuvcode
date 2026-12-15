@@ -1,6 +1,6 @@
 export * as OpenAISubscriptionModels from "./openai-subscription-models.js"
 
-import type { Context } from "@opencode/plugin/effect/plugin"
+import { define, type Context } from "@opencode/plugin/effect/plugin"
 import { Effect, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { App } from "../../app.js"
@@ -148,3 +148,35 @@ export function allowed(listed: Readonly<Record<string, readonly string[]>>, mod
   const tier = speeds[model.id.slice(base.length + 1)]
   return model.id.startsWith(`${base}-`) && tier !== undefined && tiers.includes(tier)
 }
+
+const subscriptionMethods = new Set(["chatgpt-browser", "chatgpt-headless", "chatgpt-token-sharing"])
+export const isSubscription = (credential: Credential.Value | undefined) =>
+  credential?.type === "oauth" && subscriptionMethods.has(credential.methodID)
+
+const hasCyberProgram = Schema.is(Schema.Struct({ cyber: Schema.String }))
+
+// Apply after model config so a configured alias does not inherit the base model's subscription eligibility.
+export const AccessProgramsPlugin = define({
+  id: "opencode.provider.openai-access-programs",
+  effect: Effect.fn(function* (ctx) {
+    const integrationID = "openai"
+    let signedIn = false
+    const load = Effect.fn("OpenAIAccessProgramsPlugin.load")(function* () {
+      const { credential } = yield* storedCredential(ctx, integrationID)
+      const previous = signedIn
+      signedIn = isSubscription(credential)
+      return signedIn !== previous
+    })
+    yield* load()
+    yield* ctx.model.transform((models) => {
+      if (!signedIn) return
+      for (const model of models.list(Provider.ID.openai)) {
+        if (hasCyberProgram(model.settings?.accessPrograms) || hasCyberProgram(model.body?.access_programs))
+          models.update(model.providerID, model.id, (draft) => {
+            draft.enabled = false
+          })
+      }
+    })
+    yield* ProviderRefresh.onSwitch(integrationID, ProviderRefresh.reloadIfChanged(load(), ctx.model.reload()))
+  }),
+})

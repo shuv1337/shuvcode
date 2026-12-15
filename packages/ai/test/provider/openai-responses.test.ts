@@ -124,6 +124,57 @@ const expectToolOutput = (body: OpenAIResponses.OpenAIResponsesBody): OpenAITool
 }
 
 describe("OpenAI Responses route", () => {
+  it.effect("omits retired Daybreak aliases from the bundled model catalog", () =>
+    Effect.sync(() => {
+      const models = OpenAI.openai().models
+      expect(models).not.toContain("gpt-daybreak-blue-latest")
+      expect(models).not.toContain("gpt-daybreak-red-latest")
+    }),
+  )
+
+  it.effect("omits an empty access program object and rejects malformed options", () =>
+    Effect.gen(function* () {
+      for (const accessPrograms of [undefined, {}, { cyber: undefined, future: undefined }]) {
+        const prepared = yield* compileRequest({ ...request, native: { accessPrograms } })
+        expect(prepared.body).not.toHaveProperty("access_programs")
+        expect(prepared.body).not.toHaveProperty("accessPrograms")
+      }
+      for (const accessPrograms of ["daybreak_blue", { cyber: 123 }, { future: () => true }]) {
+        const error = yield* compileRequest({ ...request, native: { accessPrograms } }).pipe(Effect.flip)
+        expect(error.reason._tag).toBe("InvalidRequest")
+      }
+    }),
+  )
+
+  it.effect("keeps access programs on matching continuations and rebuilds when they change", () =>
+    Effect.gen(function* () {
+      const body = {
+        type: "response.create",
+        model: "gpt-6-sol",
+        input: [{ role: "user", content: "Hello" }],
+        access_programs: { cyber: "daybreak_blue" },
+      }
+      const first = continuationDriver(body)
+      const saved = checkpoint(
+        yield* first.observe(
+          yield* first.create(undefined),
+          ProviderShared.encodeJson({ type: "response.completed", response: { id: "resp_1" } }),
+        ),
+      )
+      const next = { ...body, input: [...body.input, { role: "user", content: "Continue" }] }
+      const matching = yield* continuationDriver(next).create(saved)
+      expect(matching.mode).toBe("incremental")
+      expect(ProviderShared.decodeJson(matching.message)).toMatchObject({
+        previous_response_id: "resp_1",
+        access_programs: body.access_programs,
+      })
+      const changed = { ...next, access_programs: { cyber: "daybreak_red" } }
+      const rebuilt = yield* continuationDriver(changed).create(saved)
+      expect(rebuilt.mode).toBe("full")
+      expect(ProviderShared.decodeJson(rebuilt.message)).toEqual(changed)
+    }),
+  )
+
   it.effect("prepares OpenAI Responses target", () =>
     Effect.gen(function* () {
       const prepared = yield* compileRequest(request)
@@ -1150,76 +1201,87 @@ describe("OpenAI Responses route", () => {
     }),
   )
 
-  it.effect("builds WebSocket and HTTP fallback from the same final request", () =>
-    Effect.gen(function* () {
-      const attempts = yield* Ref.make(0)
-      const message = yield* Ref.make("")
-      const body = yield* Ref.make("")
-      const response = yield* ai
-        .generate(
-          ai.request({
-            model: OpenAI.openai({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).model("gpt-4.1-mini"),
-            prompt: "Say hello.",
-            http: {
-              headers: { "x-request": "request" },
-              body: {
-                model: "overlaid-model",
-                metadata: { source: "overlay" },
-                stream_options: { include_usage: true },
-                background: true,
+  for (const [cyber, overlay] of [
+    ["daybreak_blue", undefined],
+    ["daybreak_red", undefined],
+    ["future_program", undefined],
+    ["daybreak_blue", { cyber: "daybreak_red" }],
+  ] as const) {
+    it.effect(`builds WebSocket and HTTP fallback from the same final request (${overlay ? "overlay" : cyber})`, () =>
+      Effect.gen(function* () {
+        const attempts = yield* Ref.make(0)
+        const message = yield* Ref.make("")
+        const body = yield* Ref.make("")
+        const response = yield* ai
+          .generate(
+            ai.request({
+              model: OpenAI.openai({ baseURL: "https://api.openai.test/v1/", apiKey: "test" }).model("gpt-4.1-mini"),
+              prompt: "Say hello.",
+              native: { accessPrograms: { cyber, future: { enabled: true }, unused: undefined } },
+              http: {
+                headers: { "x-request": "request" },
+                body: {
+                  model: "overlaid-model",
+                  metadata: { source: "overlay" },
+                  stream_options: { include_usage: true },
+                  background: true,
+                  ...(overlay ? { access_programs: overlay } : {}),
+                },
+                query: { mode: "test" },
               },
-              query: { mode: "test" },
-            },
-          }),
-          {
-            webSocket: session,
-          },
-        )
-        .pipe(
-          Effect.provideContext(
-            through({
-              execute: (exchange) =>
-                Effect.gen(function* () {
-                  expect(exchange.connect.rotateAfterMs).toBe(55 * 60 * 1000)
-                  expect(exchange.connect.headers["openai-beta"]).toBe("responses_websockets=2026-02-06")
-                  expect(exchange.connect.headers["content-length"]).toBeUndefined()
-                  yield* exchange.driver
-                    .create(undefined)
-                    .pipe(Effect.flatMap((create) => Ref.set(message, create.message)))
-                  return { frames: exchange.fallback(), complete: Effect.void }
-                }),
             }),
-          ),
-          Effect.provide(
-            dynamicResponse((input) =>
-              Effect.gen(function* () {
-                yield* Ref.update(attempts, (value) => value + 1)
-                yield* Ref.set(body, input.text)
-                expect(input.request.url).toBe("https://api.openai.test/v1/responses?mode=test")
-                expect(input.request.headers.authorization).toBe("Bearer test")
-                expect(input.request.headers["x-request"]).toBe("request")
-                return input.respond(sseEvents({ type: "response.completed", response: {} }), {
-                  headers: { "content-type": "text/event-stream" },
-                })
+            {
+              webSocket: session,
+            },
+          )
+          .pipe(
+            Effect.provideContext(
+              through({
+                execute: (exchange) =>
+                  Effect.gen(function* () {
+                    expect(exchange.connect.rotateAfterMs).toBe(55 * 60 * 1000)
+                    expect(exchange.connect.headers["openai-beta"]).toBe("responses_websockets=2026-02-06")
+                    expect(exchange.connect.headers["content-length"]).toBeUndefined()
+                    yield* exchange.driver
+                      .create(undefined)
+                      .pipe(Effect.flatMap((create) => Ref.set(message, create.message)))
+                    return { frames: exchange.fallback(), complete: Effect.void }
+                  }),
               }),
             ),
-          ),
-        )
+            Effect.provide(
+              dynamicResponse((input) =>
+                Effect.gen(function* () {
+                  yield* Ref.update(attempts, (value) => value + 1)
+                  yield* Ref.set(body, input.text)
+                  expect(input.request.url).toBe("https://api.openai.test/v1/responses?mode=test")
+                  expect(input.request.headers.authorization).toBe("Bearer test")
+                  expect(input.request.headers["x-request"]).toBe("request")
+                  return input.respond(sseEvents({ type: "response.completed", response: {} }), {
+                    headers: { "content-type": "text/event-stream" },
+                  })
+                }),
+              ),
+            ),
+          )
 
-      const httpBody = JSON.parse(yield* Ref.get(body))
-      const { stream: _stream, stream_options: _streamOptions, background: _background, ...shared } = httpBody
-      expect(response.finish?.reason).toBe("stop")
-      expect(yield* Ref.get(attempts)).toBe(1)
-      expect(JSON.parse(yield* Ref.get(message))).toEqual({ type: "response.create", ...shared })
-      expect(httpBody).toMatchObject({
-        model: "overlaid-model",
-        metadata: { source: "overlay" },
-        stream: true,
-        stream_options: { include_usage: true },
-        background: true,
-      })
-    }),
-  )
+        const httpBody = JSON.parse(yield* Ref.get(body))
+        const { stream: _stream, stream_options: _streamOptions, background: _background, ...shared } = httpBody
+        expect(response.finish?.reason).toBe("stop")
+        expect(yield* Ref.get(attempts)).toBe(1)
+        expect(JSON.parse(yield* Ref.get(message))).toEqual({ type: "response.create", ...shared })
+        expect(httpBody).toMatchObject({
+          model: "overlaid-model",
+          metadata: { source: "overlay" },
+          stream: true,
+          stream_options: { include_usage: true },
+          background: true,
+          access_programs: { cyber: overlay?.cyber ?? cyber, future: { enabled: true } },
+        })
+        expect(httpBody).not.toHaveProperty("accessPrograms")
+      }),
+    )
+  }
 
   it.effect("sanitizes outbound WebSocket requests and HTTP fallback bodies", () =>
     Effect.gen(function* () {
