@@ -16,7 +16,7 @@ const unix = process.platform === "win32" ? it.live.skip : it.live
 const version = "2.5.1-shuv.1"
 const older = "2.4.4-shuv.1"
 const download = (release: string) => `https://github.com/shuv1337/shuvcode/releases/download/v${release}`
-const linux = (release = version) => `shuvcode-desktop-${release}-linux-x64.AppImage`
+const linux = (release = version, arch = "x64") => `shuvcode-desktop-${release}-linux-${arch}.AppImage`
 const mac = `shuvcode-desktop-${version}-darwin-arm64.app.tar.gz`
 const production = "dev.shuv.shuvcode.desktop"
 const sha256 = (content: string | Uint8Array) => createHash("sha256").update(content).digest("hex")
@@ -31,7 +31,7 @@ const installed = (content = "old app", release = older) => published(linux(rele
 type Files = Record<string, string | Blob | number>
 
 // A production bundle as electron-builder lays it out, reduced to what tells one release from another.
-const bundleFiles = (bundled: string, id = production): Record<string, string> => ({
+const bundleFiles = (bundled: string, id = production, short = "2.4.4"): Record<string, string> => ({
   "Shuvcode.app/Contents/Info.plist": `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
@@ -39,6 +39,8 @@ const bundleFiles = (bundled: string, id = production): Record<string, string> =
   <string>Shuvcode</string>
   <key>CFBundleIdentifier</key>
   <string>${id}</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${short}</string>
 </dict>
 </plist>
 `,
@@ -105,12 +107,16 @@ describe("desktop release assets", () => {
       url: `${download(version)}/${linux()}`,
       checksum: `${download(version)}/${linux()}.sha256`,
     })
+    expect(DesktopUpdate.asset(version, "linux", "arm64")).toEqual({
+      name: linux(version, "arm64"),
+      url: `${download(version)}/${linux(version, "arm64")}`,
+      checksum: `${download(version)}/${linux(version, "arm64")}.sha256`,
+    })
     expect(DesktopUpdate.asset(version, "darwin", "arm64")).toEqual({
       name: mac,
       url: `${download(version)}/${mac}`,
       checksum: `${download(version)}/${mac}.sha256`,
     })
-    expect(DesktopUpdate.asset(version, "linux", "arm64")).toBeUndefined()
     expect(DesktopUpdate.asset(version, "darwin", "x64")).toBeUndefined()
     expect(DesktopUpdate.asset(version, "win32", "x64")).toBeUndefined()
   })
@@ -211,6 +217,23 @@ describe("desktop install detection", () => {
     }),
   )
 
+  it.live("ignores AppImages named for another architecture", () =>
+    Effect.gen(function* () {
+      for (const [arch, other] of [
+        ["arm64", "x64"],
+        ["x64", "arm64"],
+      ]) {
+        const test = yield* fixture({ platform: "linux", arch })
+        yield* test.fs.writeFileString(path.join(test.applications, linux(older, other)), "other architecture")
+        expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
+
+        const image = path.join(test.applications, linux(older, arch))
+        yield* test.fs.writeFileString(image, "native architecture")
+        expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "appimage", path: image, version: older })
+      }
+    }),
+  )
+
   unix("does not follow a link found in the applications directory", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "linux" })
@@ -244,6 +267,19 @@ describe("desktop install detection", () => {
       expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "bundle", path: user, version: older })
       yield* test.bundle(test.system, older)
       expect((yield* DesktopUpdate.locate(test.host))?.type).toBe("unsupported")
+    }),
+  )
+
+  it.live("prefers the Rune plist version and accepts legacy Electron's marker", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({ platform: "darwin" })
+      const app = yield* test.bundle(test.applications, older)
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "bundle", path: app, version: older })
+
+      yield* test.write(test.applications, bundleFiles(older, production, version))
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "bundle", path: app, version })
+      yield* test.fs.remove(path.join(app, "Contents", "Resources", "shuvcode-cli.version"))
+      expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "bundle", path: app, version })
     }),
   )
 
@@ -567,15 +603,33 @@ describe("desktop refresh on Linux", () => {
 
   it.live("skips an install on an architecture without a published build", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "linux", arch: "arm64", files: published(linux(), "new app") })
+      const test = yield* fixture({ platform: "linux", arch: "riscv64", files: published(linux(), "new app") })
       const image = path.join(test.applications, `shuvcode-desktop-${older}.AppImage`)
       yield* test.fs.writeFileString(image, "old app")
 
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({
         type: "skipped",
-        message: `Shuvcode publishes no Desktop build for linux arm64, so ${image} was left as it is.`,
+        message: `Shuvcode publishes no Desktop build for linux riscv64, so ${image} was left as it is.`,
       })
       expect(test.events.filter((event) => event.startsWith("https://"))).toEqual([])
+    }),
+  )
+
+  it.live("updates a Linux arm64 AppImage integrated by AppImageLauncher", () =>
+    Effect.gen(function* () {
+      const test = yield* fixture({
+        platform: "linux",
+        arch: "arm64",
+        files: {
+          ...published(linux(version, "arm64"), "new arm64 app"),
+          ...published(linux(older, "arm64"), "old arm64 app", older),
+        },
+      })
+      const filename = linux(older, "arm64").replace(".AppImage", "_0123456789abcdef0123456789abcdef.AppImage")
+      const image = path.join(test.applications, filename)
+      yield* test.fs.writeFileString(image, "old arm64 app")
+      expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "updated", path: image })
+      expect(yield* test.fs.readFileString(image)).toBe("new arm64 app")
     }),
   )
 
@@ -772,7 +826,7 @@ describe("desktop refresh on macOS", () => {
       const appProcess = yield* AppProcess.Service
       const source = path.join(test.root, "source")
       yield* test.write(source, {
-        ...bundleFiles(version),
+        ...bundleFiles(version, production, version),
         "Shuvcode.app/Contents/MacOS/Shuvcode": "executable",
         "Shuvcode.app/Contents/Frameworks/Electron.framework/Versions/A/Electron": "framework",
       })

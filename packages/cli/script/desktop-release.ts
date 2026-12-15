@@ -3,7 +3,7 @@
 import { $ } from "bun"
 import { createHash } from "node:crypto"
 import { createReadStream, createWriteStream } from "node:fs"
-import { mkdir, readdir, stat } from "node:fs/promises"
+import { copyFile, mkdir, readdir, stat } from "node:fs/promises"
 import path from "node:path"
 import { pipeline } from "node:stream/promises"
 import { createGzip } from "node:zlib"
@@ -39,7 +39,7 @@ export function desktopAssets(release: Release) {
 }
 
 /**
- * Turns what `bun run pack` left in `packed` into the Desktop release asset for `target` and its `.sha256` file,
+ * Turns the Rune package in `packed` into the Desktop release asset for `target` and its `.sha256` file,
  * under the names `shuvcode upgrade` downloads them by.
  */
 export async function stageDesktopAsset(
@@ -48,25 +48,25 @@ export async function stageDesktopAsset(
   const asset = desktopAssets(input).find((item) => item.target === input.target)
   if (!asset)
     throw new Error(`No Desktop release asset is defined for target ${input.target} on the ${input.channel} channel`)
-  // macOS packs the app as an uncompressed tarball; the release asset is that tarball gzipped.
-  const suffix = asset.platform === "darwin" ? ".app.tar" : path.extname(asset.name)
-  const packed = (await readdir(input.packed)).filter((file) => file.endsWith(suffix)).sort()
+  const suffixes = asset.platform === "darwin" ? [".app.tar.gz", ".app.tar"] : [".AppImage"]
+  const packed = (await readdir(input.packed)).filter((file) => suffixes.some((suffix) => file.endsWith(suffix))).sort()
   if (packed.length !== 1)
-    throw new Error(`Expected one ${suffix} file in ${input.packed}, found ${packed.join(", ") || "none"}`)
+    throw new Error(
+      `Expected one ${suffixes.join(" or ")} file in ${input.packed}, found ${packed.join(", ") || "none"}`,
+    )
   const file = path.join(input.outdir, asset.name)
   const source = path.join(input.packed, packed[0])
+  const plainTar = source.endsWith(".app.tar")
+  if (asset.platform === "darwin") await verifyMacArchive(source, input.version, !plainTar)
   await mkdir(input.outdir, { recursive: true })
-  await pipeline([
-    createReadStream(source),
-    ...(asset.platform === "darwin" ? [createGzip()] : []),
-    createWriteStream(file),
-  ])
+  if (plainTar) await pipeline(createReadStream(source), createGzip(), createWriteStream(file))
+  else await copyFile(source, file)
   const sha256 = await digest(file)
   await Bun.write(`${file}.sha256`, `${sha256}  ${asset.name}\n`)
   return { name: asset.name, file, sha256, source }
 }
 
-/** Checks that `directory` holds every Desktop asset of the release, each matching its `.sha256` file. */
+/** Checks every Desktop asset's checksum and the macOS bundle's release identity. */
 export async function verifyDesktopAssets(input: Release & { readonly directory: string }) {
   const assets = desktopAssets(input)
   const problems = (
@@ -87,12 +87,33 @@ export async function verifyDesktopAssets(input: Release & { readonly directory:
         if (!expected) return `${asset.name}.sha256 is missing or does not name ${asset.name}`
         const actual = await digest(file)
         if (actual !== expected) return `${asset.name} is ${actual}, but its .sha256 file says ${expected}`
+        if (asset.platform === "darwin") {
+          return verifyMacArchive(file, input.version, true).catch((cause: Error) => cause.message)
+        }
         return undefined
       }),
     )
   ).filter((problem) => problem !== undefined)
   if (problems.length > 0) throw new Error(`Desktop release assets failed verification:\n${problems.join("\n")}`)
   return assets.map((asset) => asset.name)
+}
+
+async function verifyMacArchive(archive: string, expected: string, gzipped: boolean) {
+  const member = async (name: string) => {
+    const entry = `${DesktopUpdate.bundle}/${name}`
+    const result = await $`tar ${gzipped ? "-xzOf" : "-xOf"} ${archive} ${entry}`.quiet().nothrow()
+    if (result.exitCode !== 0) throw new Error(`${archive}: could not read ${entry} from the macOS archive`)
+    return result.text()
+  }
+  const plist = await member("Contents/Info.plist")
+  const id = DesktopUpdate.bundleIdentifier(plist)
+  if (id !== DesktopUpdate.bundleID)
+    throw new Error(`${archive}: macOS bundle identifier is ${id ?? "missing"}, expected ${DesktopUpdate.bundleID}`)
+  const version = DesktopUpdate.bundleVersion(plist)
+  if (version !== expected)
+    throw new Error(`${archive}: CFBundleShortVersionString is ${version ?? "missing"}, expected ${expected}`)
+  const marker = await member(DesktopUpdate.bundledVersion.replaceAll(path.sep, "/"))
+  if (marker.trim() !== expected) throw new Error(`${archive}: shuvcode-cli.version does not match ${expected}`)
 }
 
 async function digest(file: string) {
@@ -106,10 +127,8 @@ if (import.meta.main) {
   const list = process.argv.includes("--list")
   const directory = option("verify")
 
-  // --list prints only asset names, so these two modes read the release from the environment: importing
-  // @opencode/script announces itself on stdout.
+  const release = readRelease(process.env)
   if (list || directory) {
-    const release = readRelease(process.env)
     const names = desktopAssets(release).map((asset) => asset.name)
     if (list && names.length > 0) console.log(names.join("\n"))
     if (directory) {
@@ -124,40 +143,15 @@ if (import.meta.main) {
 
   if (!list && !directory) {
     requireForkRepository(process.env.GITHUB_REPOSITORY ?? process.env.GH_REPO)
-    const { Script } = await import("@opencode/script")
-    const root = path.resolve(import.meta.dirname, "../../..")
     const outdir = option("outdir")
-    const target = process.env.OPENCODE_TARGET
-    if (!outdir || !target)
+    const target = option("target")
+    const packed = option("packed")
+    if (!outdir || !target || !packed)
       throw new Error(
-        "Usage: OPENCODE_TARGET=<target> bun script/desktop-release.ts --outdir=<directory> | --list | --verify=<directory>",
+        "Usage: bun script/desktop-release.ts --target=<target> --packed=<directory> --outdir=<directory> | --list | --verify=<directory>",
       )
 
-    // The app must carry the CLI this release publishes, not whichever build was lying around.
-    const bundled = (await Bun.file(path.join(root, "packages/desktop/resources/shuvcode-cli.version")).text()).trim()
-    if (bundled !== Script.version)
-      throw new Error(`Desktop bundles Shuvcode CLI ${bundled}, but this release is ${Script.version}`)
-
-    const staged = await stageDesktopAsset({
-      version: Script.version,
-      channel: Script.channel,
-      target,
-      packed: path.join(root, "dist/desktop"),
-      outdir: path.resolve(outdir),
-    })
-    // `shuvcode upgrade` only accepts a bundle with the production identifier that records its release, so a
-    // renamed bundle or a changed app id must fail here, not on someone's machine.
-    if (target.startsWith("darwin-")) {
-      const contents = `${DesktopUpdate.bundle}/Contents`
-      const recorded = `${DesktopUpdate.bundle}/${DesktopUpdate.bundledVersion.replaceAll(path.sep, "/")}`
-      if (!(await $`tar -tf ${staged.source}`.quiet().text()).split("\n").includes(recorded))
-        throw new Error(`The packed macOS app has no ${recorded}`)
-      const id = DesktopUpdate.bundleIdentifier(
-        await $`tar -xOf ${staged.source} ${contents}/Info.plist`.quiet().text(),
-      )
-      if (id !== DesktopUpdate.bundleID)
-        throw new Error(`The packed macOS app is ${id ?? "unidentified"}, not ${DesktopUpdate.bundleID}`)
-    }
+    const staged = await stageDesktopAsset({ ...release, target, packed, outdir })
     console.log(`Staged ${staged.name} (sha256 ${staged.sha256})`)
   }
 }

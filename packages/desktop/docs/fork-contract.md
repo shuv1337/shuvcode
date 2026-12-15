@@ -22,8 +22,8 @@ compatibility surfaces. None grants ownership of upstream installs.
 
 CLI bundling is opt-in. There is no Squirrel bridge or legacy executable trampoline.
 The Anomaly updater is disabled, including manual checks and staged applies;
-ordinary Rune handoff still works. Stable desktop publishing stays blocked before
-npm staging until the separate release cutover.
+ordinary Rune handoff still works. Stable publishing builds and verifies the Linux
+x64, Linux arm64 and macOS arm64 Desktop release assets before npm staging.
 
 ## Runtime
 

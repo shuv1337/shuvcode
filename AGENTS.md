@@ -43,10 +43,10 @@ identity facts when merging or refactoring:
   release workflow from `dev`.
 - During the Rune cutover `packages/desktop` carries the fork deltas over `9898e5b273`.
   Keep its `scripts/guardrails/fork-boundary.mjs` passing on every sync.
-  Stable releases with Desktop enabled fail in `.github/workflows/desktop.yml`
-  before npm staging until fork packaging lands. Keep the default enabled and
-  reserve `desktop=false` for emergency CLI releases. Both CLI runtimes embed
-  the Rune Web artifact verified by `test.yml`.
+  Stable releases with Desktop enabled run the native packaging matrix in
+  `.github/workflows/desktop.yml` and verify its assets before npm staging.
+  Keep the default enabled and reserve `desktop=false` for emergency CLI
+  releases. Both CLI runtimes embed the Rune Web artifact verified by `test.yml`.
 - Host deploys from a jj merge or other detached working copy must set
   `OPENCODE_CHANNEL=integration-v2` before `bun run --cwd packages/cli build`.
   `git branch --show-current` is empty there, and a merge working copy has no

@@ -1,4 +1,5 @@
 import { NodeServices } from "@effect/platform-node"
+import { $ } from "bun"
 import { expect, test } from "bun:test"
 import { Effect, FileSystem } from "effect"
 import { createHash } from "node:crypto"
@@ -13,16 +14,39 @@ const version = "2.5.1-shuv.1"
 const release = { version, channel: "latest" }
 const names = [
   "shuvcode-desktop-2.5.1-shuv.1-linux-x64.AppImage",
+  "shuvcode-desktop-2.5.1-shuv.1-linux-arm64.AppImage",
   "shuvcode-desktop-2.5.1-shuv.1-darwin-arm64.app.tar.gz",
 ]
 
 const workspace = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "opencode-desktop-release-" }))
-  const packed = path.join(root, "dist", "desktop")
+  const packed = path.join(root, "packed")
   yield* fs.makeDirectory(packed, { recursive: true })
   return { fs, root, packed, outdir: path.join(root, "assets") }
 })
+
+async function packMac(
+  packed: string,
+  extension: ".app.tar" | ".app.tar.gz",
+  options: { id?: string; short?: string; marker?: string | null; bundle?: string } = {},
+) {
+  const bundle = options.bundle ?? "Shuvcode.app"
+  const contents = path.join(packed, bundle, "Contents")
+  await Bun.write(
+    path.join(contents, "Info.plist"),
+    `<plist version="1.0"><dict>
+      <key>CFBundleIdentifier</key><string>${options.id ?? "dev.shuv.shuvcode.desktop"}</string>
+      <key>CFBundleShortVersionString</key><string>${options.short ?? version}</string>
+    </dict></plist>`,
+  )
+  if (options.marker !== null) {
+    await Bun.write(path.join(contents, "Resources", "shuvcode-cli.version"), `${options.marker ?? version}\n`)
+  }
+  const archive = path.join(packed, `Shuvcode${extension}`)
+  await $`tar ${extension === ".app.tar" ? "-cf" : "-czf"} ${archive} -C ${packed} ${bundle}`.quiet()
+  return archive
+}
 
 it.live("stages the AppImage under the name and checksum the upgrade command downloads", () =>
   Effect.gen(function* () {
@@ -78,22 +102,46 @@ it.live("stages the AppImage under the name and checksum the upgrade command dow
   }),
 )
 
-it.live("stages the macOS app tarball gzipped, with the checksum of the gzipped asset", () =>
+it.live("stages a Rune app archive without double-gzipping, and gzips a plain tarball", () =>
   Effect.gen(function* () {
     const test = yield* workspace
-    yield* test.fs.writeFileString(path.join(test.packed, "shuvcode-desktop-mac-arm64.app.tar"), "app tarball")
-
-    const staged = yield* Effect.promise(() =>
-      stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
+    const stage = () =>
+      stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir })
+    const gzipped = yield* Effect.promise(() => packMac(test.packed, ".app.tar.gz"))
+    const staged = yield* Effect.promise(stage)
+    expect(staged.name).toBe(names[2])
+    expect(yield* test.fs.readFile(staged.file)).toEqual(yield* test.fs.readFile(gzipped))
+    expect(yield* test.fs.readFileString(`${staged.file}.sha256`)).toBe(
+      `${createHash("sha256")
+        .update(yield* test.fs.readFile(gzipped))
+        .digest("hex")}  ${staged.name}\n`,
     )
-
-    expect(staged.name).toBe("shuvcode-desktop-2.5.1-shuv.1-darwin-arm64.app.tar.gz")
-    const asset = yield* test.fs.readFile(staged.file)
-    expect(gunzipSync(asset).toString()).toBe("app tarball")
-    expect(DesktopUpdate.parseChecksum(yield* test.fs.readFileString(`${staged.file}.sha256`), staged.name)).toBe(
-      createHash("sha256").update(asset).digest("hex"),
-    )
+    yield* test.fs.remove(gzipped)
+    const plain = yield* Effect.promise(() => packMac(test.packed, ".app.tar"))
+    yield* Effect.promise(stage)
+    expect(gunzipSync(yield* test.fs.readFile(staged.file))).toEqual(Buffer.from(yield* test.fs.readFile(plain)))
   }),
+)
+
+test.each([
+  [{ bundle: "Other.app" }, "could not read Shuvcode.app/Contents/Info.plist"],
+  [{ id: "dev.shuv.shuvcode.desktop.dev" }, "macOS bundle identifier is dev.shuv.shuvcode.desktop.dev"],
+  [{ short: "2.5.1" }, "CFBundleShortVersionString is 2.5.1"],
+  [{ marker: null }, "could not read Shuvcode.app/Contents/Resources/shuvcode-cli.version"],
+  [{ marker: "2.4.4-shuv.1" }, "shuvcode-cli.version does not match"],
+] as const)("rejects a macOS archive with mismatched release contents: %j", (options, message) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const test = yield* workspace
+      yield* Effect.promise(() => packMac(test.packed, ".app.tar.gz", options))
+      yield* Effect.promise(async () => {
+        await expect(
+          stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
+        ).rejects.toThrow(message)
+      })
+      expect(yield* test.fs.exists(test.outdir)).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  ),
 )
 
 it.live("refuses a target without a release asset and an ambiguous pack output", () =>
@@ -163,23 +211,40 @@ it.live("verifies that a directory holds every asset of the release, intact", ()
         try: () => verifyDesktopAssets({ version, channel, directory: test.outdir }),
         catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
       })
-    const stage = (target: string, file: string) =>
+    const stageImage = (arch: string) =>
       Effect.gen(function* () {
-        yield* test.fs.remove(test.packed, { recursive: true })
-        yield* test.fs.makeDirectory(test.packed)
-        yield* test.fs.writeFileString(path.join(test.packed, file), `packed ${target}`)
-        yield* Effect.promise(() => stageDesktopAsset({ ...release, target, packed: test.packed, outdir: test.outdir }))
+        const source = path.join(test.packed, `Shuvcode-Rune-${version}-linux-${arch}.AppImage`)
+        const bytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0xff])
+        yield* test.fs.writeFile(source, bytes)
+        const staged = yield* Effect.promise(() =>
+          stageDesktopAsset({ ...release, target: `linux-${arch}`, packed: test.packed, outdir: test.outdir }),
+        )
+        expect(yield* test.fs.readFile(staged.file)).toEqual(bytes)
+        yield* test.fs.remove(source)
       })
 
     // Nothing was downloaded at all: the directory does not exist.
     expect(yield* verify().pipe(Effect.flip)).toContain(`${names[0]} is missing or empty`)
 
     // A leg of the build matrix that produced nothing is caught before anything is published.
-    yield* stage("linux-x64", "shuvcode-desktop-linux-x86_64.AppImage")
+    yield* stageImage("x64")
     expect(yield* verify().pipe(Effect.flip)).toContain(`${names[1]} is missing or empty`)
-
-    yield* stage("darwin-arm64", "shuvcode-desktop-mac-arm64.app.tar")
+    yield* stageImage("arm64")
+    expect(yield* verify().pipe(Effect.flip)).toContain(`${names[2]} is missing or empty`)
+    yield* Effect.promise(() => packMac(test.packed, ".app.tar.gz"))
+    yield* Effect.promise(() =>
+      stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
+    )
     expect(yield* verify()).toEqual(names)
+
+    // A matching checksum does not make an invalid archive publishable.
+    const invalid = "not a macOS archive"
+    yield* test.fs.writeFileString(path.join(test.outdir, names[2]), invalid)
+    yield* test.fs.writeFileString(
+      path.join(test.outdir, `${names[2]}.sha256`),
+      `${createHash("sha256").update(invalid).digest("hex")}  ${names[2]}\n`,
+    )
+    expect(yield* verify().pipe(Effect.flip)).toContain("could not read Shuvcode.app/Contents/Info.plist")
 
     yield* test.fs.writeFileString(path.join(test.outdir, names[0]), "damaged in transit")
     expect(yield* verify().pipe(Effect.flip)).toContain(`${names[0]} is `)
@@ -189,4 +254,122 @@ it.live("verifies that a directory holds every asset of the release, intact", ()
     // Another channel has no Desktop assets to hold up its release.
     expect(yield* verify("canary")).toEqual([])
   }),
+)
+
+// Only the Linux release build uses this Bash/jq resolver.
+test.skipIf(process.platform !== "linux").each([
+  ["exact stable archive coordinates", (url: string) => url, true],
+  ["dev archive URLs in the stable feed", (url: string) => url.replace("/latest-", "/dev-"), false],
+  ["a different release directory", (url: string) => url.replace(/(-\d+)-123-1\//, "-99-123-1/"), false],
+  ["a different archive version", (url: string) => url.replace(/\.\d+-linux-arm64/, ".99-linux-arm64"), false],
+  ["a different archive architecture", (url: string) => url.replace("linux-arm64.tar.zst", "linux-x64.tar.zst"), false],
+] as const)("resolves Linux engine pins from %s", (_description, archive, trusted) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const test = yield* workspace
+      yield* Effect.promise(async () => {
+        const write = (name: string, data: string) => Bun.write(path.join(test.root, name), data)
+        const feed = (name: string, version: string, targets: Record<string, { url: string; sha256: string }>) =>
+          JSON.stringify({
+            name,
+            version,
+            channel: "latest",
+            distribution: "opencode",
+            active: true,
+            metadata: {
+              targets: Object.fromEntries(
+                Object.entries(targets).map(([key, entry]) => [key, { ...entry, size: 4096 }]),
+              ),
+            },
+          })
+        const browserPin = "1".repeat(64)
+        const cefPin = "2".repeat(64)
+        const officePin = "3".repeat(64)
+        await Promise.all([
+          write("apps/browser-engine/Cargo.lock", 'name = "cef-dll-sys"\nversion = "158.1.0+158.0.7"\n'),
+          write("apps/office-engine/Cargo.lock", 'name = "betteroffice-opc"\nversion = "0.5.1"\n'),
+          write("crates/browser-pane/src/installer.rs", "pub const ENGINE_REVISION: u32 = 63;\n"),
+          write("features/office/src/engine/installer.rs", "pub const OFFICE_ENGINE_REVISION: u32 = 11;\n"),
+          write(
+            "browser-engine.json",
+            feed("browser-engine", "158.0.7-63", {
+              "linux-arm64-wrapper": {
+                url: archive(
+                  "https://opencode.ai/files/bin/latest-158.0.7-63-123-1/OpenCode-Browser-Engine-Wrapper-158.0.7.63-linux-arm64.tar.zst",
+                ),
+                sha256: browserPin,
+              },
+              "linux-arm64-cef": {
+                url: "https://opencode.ai/files/bin/latest-158.0.7-62-123-1/OpenCode-Browser-CEF-158.0.7-linux-arm64.tar.zst",
+                sha256: cefPin,
+              },
+            }),
+          ),
+          write(
+            "office-engine.json",
+            feed("office-engine", "0.5.1-11", {
+              "linux-arm64": {
+                url: archive(
+                  "https://opencode.ai/files/bin/latest-0.5.1-11-123-1/OpenCode-Office-Engine-0.5.1.11-linux-arm64.tar.zst",
+                ),
+                sha256: officePin,
+              },
+            }),
+          ),
+        ])
+        const resolver = path.resolve(
+          import.meta.dir,
+          "../../desktop/apps/desktop/scripts/resolve-linux-engine-pins.sh",
+        )
+        const child = Bun.spawn(
+          [
+            "bash",
+            "-c",
+            `
+            curl() {
+              local output
+              while [ "$#" -gt 1 ]; do
+                if [ "$1" = -o ]; then output="$2"; shift; fi
+                shift
+              done
+              case "$1" in
+                https://opencode.ai/update/api/latest/browser-engine/opencode) cat browser-engine.json > "$output" ;;
+                https://opencode.ai/update/api/latest/office-engine/opencode) cat office-engine.json > "$output" ;;
+                *) return 1 ;;
+              esac
+              printf 200
+            }
+            source "$1" arm64
+          `,
+            "desktop-engine-fixture",
+            resolver,
+          ],
+          {
+            cwd: test.root,
+            env: { ...process.env, GITHUB_ENV: undefined, GITHUB_STEP_SUMMARY: undefined },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        )
+        const [pins, summary, code] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ])
+        if (code !== 0) throw new Error(`Engine resolver exited ${code}: ${summary}`)
+        expect(pins).toBe(
+          `OPENCODE_BROWSER_ENGINE_TRUST=${trusted ? `sha256:${browserPin}` : ""}
+OPENCODE_BROWSER_CEF_TRUST=${trusted ? `sha256:${cefPin}` : ""}
+OPENCODE_OFFICE_ENGINE_TRUST=${trusted ? `sha256:${officePin}` : ""}
+`,
+        )
+        if (trusted) {
+          expect(summary).toBe("")
+          return
+        }
+        expect(summary).toContain("no trusted pins for browser-engine 158.0.7-63")
+        expect(summary).toContain("no trusted pins for office-engine 0.5.1-11")
+      })
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  ),
 )
