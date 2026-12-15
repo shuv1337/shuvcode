@@ -795,6 +795,7 @@ const detectZaiToolStream = (provider: string, baseURL: string | undefined, mode
 export const nativeKeys = [
   ...Object.keys(OpenResponsesOptions.Options.fields),
   "contextManagement",
+  "accessPrograms",
   "reasoningMode",
   "reasoningContext",
 ]

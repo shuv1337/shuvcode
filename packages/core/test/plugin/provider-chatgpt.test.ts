@@ -937,6 +937,19 @@ describe("ChatGPTPlugin", () => {
           .map((model) => model.id)
           .sort(),
       ).toEqual([Model.ID.make("gpt-6-sol"), Model.ID.make("gpt-7")])
+
+      const program = { cyber: "daybreak_blue" }
+      for (const openai of [
+        { settings: { accessPrograms: program } },
+        { settings: { access_programs: program } },
+        { body: { access_programs: program } },
+      ]) {
+        yield* Effect.gen(function* () {
+          const document = Option.getOrThrow(Config.parseInline(JSON.stringify({ providers: { openai } })))
+          yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer([document])))
+          expect((yield* models.available()).filter((model) => model.providerID === Provider.ID.openai)).toEqual([])
+        }).pipe(Effect.scoped)
+      }
     }),
   )
 

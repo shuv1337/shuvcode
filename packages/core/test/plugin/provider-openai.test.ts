@@ -272,12 +272,26 @@ describe("OpenAIPlugin", () => {
       const host = yield* PluginHost.make(plugin, "test")
       yield* OpenAIPlugin.effect(host).pipe(Effect.provideService(ModelsDev.Service, subscriptionCatalog(lists)))
       const alias = "gpt-6-sol-daybreak-blue"
+      const rawAlias = "gpt-6-sol-daybreak-raw"
+      const sol = Model.ID.make("gpt-6-sol")
+      const program = { cyber: "daybreak_blue" }
       const document = Option.getOrThrow(
         Config.parseInline(
           JSON.stringify({
             providers: {
               openai: {
-                models: { [alias]: { modelID: "gpt-6-sol", settings: { accessPrograms: { cyber: "daybreak_blue" } } } },
+                models: {
+                  [alias]: { modelID: sol, settings: { accessPrograms: program } },
+                  [rawAlias]: { modelID: sol, settings: { access_programs: program } },
+                  [sol]: {
+                    variants: [
+                      { id: "high", settings: { reasoningEffort: "high" } },
+                      { id: "xhigh", settings: { accessPrograms: program } },
+                      { id: "max", settings: { access_programs: program } },
+                      { id: "medium", body: { access_programs: program } },
+                    ],
+                  },
+                },
               },
             },
           }),
@@ -287,6 +301,9 @@ describe("OpenAIPlugin", () => {
       yield* OpenAISubscriptionModels.AccessProgramsPlugin.effect(host)
       const enabled = (id: string) =>
         models.get(Provider.ID.openai, Model.ID.make(id)).pipe(Effect.map((model) => required(model).enabled))
+      const variants = models
+        .get(Provider.ID.openai, sol)
+        .pipe(Effect.map((model) => required(model).variants.map((variant) => String(variant.id))))
 
       // The list wins over the version rule: gpt-5.5 is listed and gpt-7 isn't.
       expect(yield* enabled("gpt-5.5")).toBe(true)
@@ -295,6 +312,8 @@ describe("OpenAIPlugin", () => {
       expect(yield* enabled("gpt-7")).toBe(false)
       expect(yield* enabled("gpt-6-sol")).toBe(true)
       expect(yield* enabled(alias)).toBe(false)
+      expect(yield* enabled(rawAlias)).toBe(false)
+      expect(yield* variants).toEqual(["high"])
       const images = (yield* models.available(["image"])).filter((model) => model.providerID === Provider.ID.openai)
       expect(images.map((model) => model.id)).toEqual([Model.ID.make("gpt-image-2")])
       expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-6-sol"))).cost).toEqual([])
@@ -311,6 +330,8 @@ describe("OpenAIPlugin", () => {
       })
       yield* drain
       expect(yield* enabled(alias)).toBe(true)
+      expect(yield* enabled(rawAlias)).toBe(true)
+      expect(yield* variants).toEqual(["high", "xhigh", "max", "medium"])
     }),
   )
 

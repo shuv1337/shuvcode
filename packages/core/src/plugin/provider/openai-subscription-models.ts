@@ -155,6 +155,14 @@ export const isSubscription = (credential: Credential.Value | undefined) =>
 
 const hasCyberProgram = Schema.is(Schema.Struct({ cyber: Schema.String }))
 
+function hasCyberAccess(input: Pick<Provider.Info, "settings" | "body"> | undefined) {
+  return (
+    hasCyberProgram(input?.settings?.accessPrograms) ||
+    hasCyberProgram(input?.settings?.access_programs) ||
+    hasCyberProgram(input?.body?.access_programs)
+  )
+}
+
 // Apply after model config so a configured alias does not inherit the base model's subscription eligibility.
 export const AccessProgramsPlugin = define({
   id: "opencode.provider.openai-access-programs",
@@ -170,10 +178,18 @@ export const AccessProgramsPlugin = define({
     yield* load()
     yield* ctx.model.transform((models) => {
       if (!signedIn) return
+      const inherited = hasCyberAccess(models.provider.get(Provider.ID.openai)?.provider)
       for (const model of models.list(Provider.ID.openai)) {
-        if (hasCyberProgram(model.settings?.accessPrograms) || hasCyberProgram(model.body?.access_programs))
+        if (inherited || hasCyberAccess(model)) {
           models.update(model.providerID, model.id, (draft) => {
             draft.enabled = false
+          })
+          continue
+        }
+        const variants = model.variants.filter((variant) => !hasCyberAccess(variant))
+        if (variants.length !== model.variants.length)
+          models.update(model.providerID, model.id, (draft) => {
+            draft.variants = variants
           })
       }
     })

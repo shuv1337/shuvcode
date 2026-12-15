@@ -134,15 +134,48 @@ describe("OpenAI Responses route", () => {
 
   it.effect("omits an empty access program object and rejects malformed options", () =>
     Effect.gen(function* () {
-      for (const accessPrograms of [undefined, {}, { cyber: undefined, future: undefined }]) {
+      const empty: ReadonlyArray<OpenAI.AccessPrograms | undefined> = [
+        undefined,
+        {},
+        { cyber: undefined, future: undefined },
+      ]
+      for (const accessPrograms of empty) {
         const prepared = yield* compileRequest({ ...request, native: { accessPrograms } })
         expect(prepared.body).not.toHaveProperty("access_programs")
         expect(prepared.body).not.toHaveProperty("accessPrograms")
       }
-      for (const accessPrograms of ["daybreak_blue", { cyber: 123 }, { future: () => true }]) {
+      for (const accessPrograms of [null, "daybreak_blue", ["daybreak_blue"], { cyber: 123 }, { future: () => true }]) {
         const error = yield* compileRequest({ ...request, native: { accessPrograms } }).pipe(Effect.flip)
         expect(error.reason._tag).toBe("InvalidRequest")
       }
+    }),
+  )
+
+  it.effect("prefers the typed access programs over raw native fields, then applies the HTTP overlay", () =>
+    Effect.gen(function* () {
+      const native = {
+        access_programs: { cyber: "raw_program", raw: true },
+        accessPrograms: { cyber: "daybreak_blue", future: { enabled: true }, unused: undefined },
+      } satisfies Partial<OpenAI.OpenAIOptionsInput>
+      const typed = yield* compileRequest({ ...request, native })
+      expect(typed.body.access_programs).toEqual({ cyber: "daybreak_blue", raw: true, future: { enabled: true } })
+
+      yield* generateResponse({
+        ...request,
+        native,
+        http: { body: { access_programs: { cyber: "daybreak_red" } } },
+      }).pipe(
+        Effect.provide(
+          dynamicResponse(({ text, respond }) =>
+            Effect.sync(() => {
+              expect(ProviderShared.decodeJson(text)).toMatchObject({
+                access_programs: { cyber: "daybreak_red", raw: true, future: { enabled: true } },
+              })
+              return respond(sseEvents({ type: "response.completed", response: { id: "resp_1" } }))
+            }),
+          ),
+        ),
+      )
     }),
   )
 

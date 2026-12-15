@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { OpenAIChat } from "../../ai/src/protocols/openai-chat"
-import { OpenAIResponses } from "../../ai/src/protocols/openai-responses"
-import { OpenResponses } from "../../ai/src/protocols/open-responses"
+import { openai } from "@opencode/ai/providers/openai"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { AISDKNative } from "@opencode/core/aisdk-native"
 import { Provider } from "@opencode/core/provider"
 
@@ -27,9 +26,10 @@ function map(
 describe("AISDKNative", () => {
   test("keeps access programs only on the protocol that types them", () => {
     const options = { accessPrograms: { cyber: "daybreak_blue" } }
-    expect(AISDKNative.nativeOptions(options, OpenAIResponses.protocol.nativeKeys)).toEqual(options)
-    expect(AISDKNative.nativeOptions(options, OpenAIChat.protocol.nativeKeys)).toEqual({})
-    expect(AISDKNative.nativeOptions(options, OpenResponses.protocol.nativeKeys)).toEqual({})
+    const responses = openai().model("fixture", { api: "responses" })
+    const compatible = openaiCompatible({ baseURL: "https://example.invalid" }).model("fixture", { api: "responses" })
+    expect(AISDKNative.nativeOptions(options, responses.api.nativeKeys ?? [])).toEqual(options)
+    expect(AISDKNative.nativeOptions(options, compatible.api.nativeKeys ?? [])).toEqual({})
   })
 
   test.each([

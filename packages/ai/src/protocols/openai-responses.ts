@@ -43,7 +43,7 @@ export type CyberAccessProgram = typeof CyberAccessProgram.Type
 // Keep the JSON value type on the Promise-facing provider options independent of Effect.
 const AccessProgramValue: Schema.Codec<Json> = Schema.Json
 export const AccessPrograms = Schema.StructWithRest(Schema.Struct({ cyber: Schema.optional(CyberAccessProgram) }), [
-  Schema.Record(Schema.String, AccessProgramValue),
+  Schema.Record(Schema.String, Schema.UndefinedOr(AccessProgramValue)),
 ])
 export type AccessPrograms = typeof AccessPrograms.Type
 
