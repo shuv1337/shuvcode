@@ -1,5 +1,5 @@
 //! Desktop's app menu off macOS (`windows-menu.tsx`): ≡ at the titlebar row's start opens
-//! "OpenCode" and its File, Edit, View, Go, Window and Help submenus (`desktop-menu.ts`, the
+//! "Shuvcode" and its File, Edit, View, Go, Window and Help submenus (`desktop-menu.ts`, the
 //! entries Windows shows), drawn in the window in menu-v2's standard look. An item shows its
 //! command's keys or the menu's own accelerator, and runs what Desktop's does.
 
@@ -22,9 +22,9 @@ const W: f32 = 160.0;
 /// Help › Share feedback and Report a bug (`packages/app/src/shell/commands/desktop-menu.ts`,
 /// pointing at `anomalyco/opencode`'s `feature-request.yml` and `bug-report.yml` templates).
 pub(crate) const FEEDBACK_URL: &str =
-    "https://github.com/anomalyco/opencode/issues/new?template=feature-request.yml";
+    "https://github.com/shuv1337/shuvcode/issues/new?template=feature-request.yml";
 pub(crate) const BUG_URL: &str =
-    "https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml";
+    "https://github.com/shuv1337/shuvcode/issues/new?template=bug-report.yml";
 
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -43,5 +43,6 @@ fn main() {
     #[cfg(target_os = "windows")]
     std::process::exit(install::run());
     #[cfg(not(target_os = "windows"))]
-    eprintln!("opencode-rune-setup installs OpenCode (Rune) on Windows; other systems use their own packages.");
+    // shuv1337 fork: the product name.
+    eprintln!("opencode-rune-setup installs Shuvcode on Windows; other systems use their own packages.");
 }

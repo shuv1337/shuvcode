@@ -144,7 +144,7 @@ pub(super) fn model_items(pk: &Pickers, current: &str) -> Vec<Item> {
 
 /// Desktop's `popularProviders` (`providers/catalog/order.ts`), which lead the list in this order.
 // `packages/app/src/providers/catalog/order.ts` (`opencode#66736`).
-const POPULAR: [&str; 10] = ["opencode-go", "opencode", "google-ai-plan", "openai", "anthropic", "claude-agent", "github-copilot", "google", "openrouter", "vercel"];
+const POPULAR: [&str; 9] = ["opencode-go", "opencode", "google-ai-plan", "openai", "anthropic", "github-copilot", "google", "openrouter", "vercel"];
 
 fn cmp_fold(a: &str, b: &str) -> std::cmp::Ordering {
     if a.is_ascii() && b.is_ascii() {

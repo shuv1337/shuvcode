@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Downloads the official @opencode/cli-<os>-<cpu> binary and writes opencode-cli[.exe] plus
+// Downloads the fork shuvcode-<os>-<cpu> binary and writes opencode-cli[.exe] plus
 // opencode-cli.version into --dest, matching packages/desktop/script/utils.ts (CLI_BINARIES,
 // downloadCliToResources, copyCliToResources).
 //
@@ -31,12 +31,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 // Exact target-to-npm-package table from packages/desktop/script/utils.ts:17-54.
 const CLI_BINARIES = {
-  "darwin-arm64": { pkg: "@opencode/cli-darwin-arm64", os: "darwin", bin: "opencode", lipo: "arm64" },
-  "darwin-x64": { pkg: "@opencode/cli-darwin-x64-baseline", os: "darwin", bin: "opencode", lipo: "x86_64" },
-  "windows-x64": { pkg: "@opencode/cli-windows-x64-baseline", os: "win32", bin: "opencode.exe" },
-  "windows-arm64": { pkg: "@opencode/cli-windows-arm64", os: "win32", bin: "opencode.exe" },
-  "linux-x64": { pkg: "@opencode/cli-linux-x64-baseline", os: "linux", bin: "opencode" },
-  "linux-arm64": { pkg: "@opencode/cli-linux-arm64", os: "linux", bin: "opencode" },
+  "darwin-arm64": { pkg: "shuvcode-darwin-arm64", os: "darwin", bin: "shuvcode", lipo: "arm64" },
+  "darwin-x64": { pkg: "shuvcode-darwin-x64-baseline", os: "darwin", bin: "shuvcode", lipo: "x86_64" },
+  "windows-x64": { pkg: "shuvcode-windows-x64-baseline", os: "win32", bin: "shuvcode.exe" },
+  "windows-arm64": { pkg: "shuvcode-windows-arm64", os: "win32", bin: "shuvcode.exe" },
+  "linux-x64": { pkg: "shuvcode-linux-x64-baseline", os: "linux", bin: "shuvcode" },
+  "linux-arm64": { pkg: "shuvcode-linux-arm64", os: "linux", bin: "shuvcode" },
 };
 
 function parseArgs(argv) {

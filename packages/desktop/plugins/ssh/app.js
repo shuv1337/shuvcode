@@ -405,14 +405,7 @@ module.exports = plugin.defineApp((ctx) => {
         if (!latestVersion || latestVersion === "local" || !command.validVersion(latestVersion)) {
             return null;
         }
-        const tarball =
-            body.dist && typeof body.dist.tarball === "string" ? body.dist.tarball.trim() : "";
-        const url =
-            /^https:\/\/registry\.npmjs\.org\/@opencode\/cli-[A-Za-z0-9-]+\/-\/cli-[A-Za-z0-9.+-]+\.tgz$/.test(
-                tarball
-            )
-                ? tarball
-                : command.archiveUrl(platform, latestVersion);
+        const url = command.archiveUrl(platform, latestVersion);
         return url ? { version: latestVersion, url } : null;
     }
 

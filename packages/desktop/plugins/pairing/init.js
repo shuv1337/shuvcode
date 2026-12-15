@@ -1,6 +1,6 @@
 // Desktop's built-in Pairing plugin (`packages/gui-plugins/src/pairing`), the window half
 // (`renderer.tsx`, `page.tsx`): Settings > Pairing (Pair a device, Remote access, Keep screen
-// active) and the Pair device command. Pair a device turns remote access on, waits for this
+// active) and the Pair device command. Pair a device waits for this
 // machine's server to advertise its tunnel, then shows a code from it (`POST /api/pair`) as a QR
 // code and a link, replaced as it expires. Remote access and the display setting go through the
 // app half (`app.js`) and its `pairing` contract; codes come from the local server itself.
@@ -243,18 +243,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 attempt,
                 enabled: r.error ? null : r.value === true,
             }));
-        } else if (t === "set-remote") {
-            timer(attempt, effect.timeout, { type: "change.done", attempt, ok: false });
-            ask(
-                attempt,
-                "setRemote",
-                { enabled: effect.enabled, restart: effect.restart },
-                (r) => ({
-                    type: "change.done",
-                    attempt,
-                    ok: r.error == null,
-                })
-            );
         } else if (t === "read-screen") {
             const a = api();
             dispatch({
@@ -467,9 +455,6 @@ module.exports = plugin.defineWindow((ctx) => {
                         label: I18n.T("remote.title"),
                         checked: view.remoteChecked,
                         disabled: view.remoteDisabled,
-                        onChange: (event) => {
-                            dispatch({ type: "toggled", enabled: event.checked === true });
-                        },
                     })
                 )
             );
@@ -722,10 +707,12 @@ module.exports = plugin.defineWindow((ctx) => {
                 );
             }
             body.push(frame({ role: "status" }, inner));
-        } else if (d.status === "failed") {
+        } else if (d.status === "refused" || d.status === "failed") {
+            // The fork never changes remote access. Only transient failures can be retried.
+            const refused = d.status === "refused";
             body.push(
                 frame({ gap: 12 }, [
-                    ui.text(I18n.T("setup.error"), ALERT_CENTER),
+                    ui.text(refused ? "Enable remote access in Shuvcode or use an existing address." : I18n.T("setup.error"), ALERT_CENTER),
                     // Remote access failed, so an address that already reaches this computer is the other way to pair.
                     ui.row({ gap: 8, align: "center", wrap: true }, [
                         ui.button({
@@ -735,14 +722,14 @@ module.exports = plugin.defineWindow((ctx) => {
                             disabled: editing,
                             onPress: openEditor,
                         }),
-                        ui.button({
+                        ...(refused ? [] : [ui.button({
                             key: "pairing-retry",
                             text: I18n.T("retry"),
                             variant: "neutral",
                             onPress: () => {
                                 dispatch({ type: "retry" });
                             },
-                        }),
+                        })]),
                     ]),
                 ])
             );

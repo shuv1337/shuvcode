@@ -28,6 +28,7 @@ pub mod portal;
 pub mod prompt_history;
 pub mod readability;
 pub mod provider_mark;
+pub mod wordmark;
 pub mod roll;
 pub mod scroller;
 pub mod secret_bar;

@@ -2,26 +2,26 @@
 //!
 //! | What | macOS | Windows |
 //! | --- | --- | --- |
-//! | The app's database (`opencode.sqlite`: settings, windows, tabs, drafts, prompt history) | `~/Library/Application Support/rune-opencode` | `%APPDATA%\rune-opencode` |
-//! | Caches (Office fonts, updates) | `~/Library/Caches/rune-opencode` | `%LOCALAPPDATA%\rune-opencode\Cache` |
-//! | Motion log, historical `perf/` logs | `~/Library/Logs/opencode-rune` (`opencode-rune.stable`, `.beta`, `.pr-<N>`, `.debug` on those channels) | `%LOCALAPPDATA%\rune-opencode\Logs` |
-//! | Update downloads and records | `~/Library/Caches/<team bundle id>/Updates` | `%LOCALAPPDATA%\rune-opencode\Cache\Updates` |
+//! | The app's database (`opencode.sqlite`: settings, windows, tabs, drafts, prompt history) | `~/Library/Application Support/shuvcode-rune` | `%APPDATA%\shuvcode-rune` |
+//! | Caches (Office fonts, updates) | `~/Library/Caches/shuvcode-rune` | `%LOCALAPPDATA%\shuvcode-rune\Cache` |
+//! | Motion log, historical `perf/` logs | `~/Library/Logs/shuvcode-rune` (`shuvcode-rune.stable`, `.beta`, `.pr-<N>`, `.debug` on those channels) | `%LOCALAPPDATA%\shuvcode-rune\Logs` |
+//! | Update downloads and records | `~/Library/Caches/<team bundle id>/Updates` | `%LOCALAPPDATA%\shuvcode-rune\Cache\Updates` |
 //! | Browser engine: installed versions, browser profiles (shared with every app with a browser pane) | `~/Library/Application Support/co.anomaly.opencode` | `%LOCALAPPDATA%\co.anomaly.opencode` |
 //!
 //! Linux follows XDG. The folder names differ from OpenCode Desktop's (`ai.opencode.desktop*`),
 //! so the two apps never share files. `RUNE_DIRS_ROOT=<root>` moves every folder this app writes
 //! under `<root>` for an isolated run.
 //!
-//! A debug build keeps its own folders, `rune-opencode.debug` in place of `rune-opencode`, unless
+//! A debug build keeps its own folders, `shuvcode-rune.debug` in place of `shuvcode-rune`, unless
 //! `RUNE_DIRS_ROOT` places them: a development or harness run never reads or writes the profile a
 //! release build keeps, as OpenCode Desktop's unpackaged runs keep `ai.opencode.desktop.dev`
 //! apart from the release's (`packages/desktop/src/main/constants.ts`, `APP_ID`). A pull
-//! request's build (`anomaly.opencode-rune.pr.<N>`) keeps `rune-opencode.pr-<N>`, as each of
+//! request's build (`dev.shuv.shuvcode.desktop.pr.<N>`) keeps `shuvcode-rune.pr-<N>`, as each of
 //! OpenCode Desktop's channels has its own `userData`: installing, running or uninstalling one
-//! never touches another's profile (a `RUNE_DIRS_ROOT` run, apart already, keeps `rune-opencode`
-//! under its root). Stable and beta builds keep `rune-opencode.stable` and `rune-opencode.beta`
+//! never touches another's profile (a `RUNE_DIRS_ROOT` run, apart already, keeps `shuvcode-rune`
+//! under its root). Stable and beta builds keep `shuvcode-rune.stable` and `shuvcode-rune.beta`
 //! (apps of their own beside dev's, as OpenCode Desktop's Dev, Beta and production apps are);
-//! dev keeps `rune-opencode`. The browser engine's folder stays shared.
+//! dev keeps `shuvcode-rune.dev`. The browser engine's folder stays shared.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -30,15 +30,15 @@ use rune::dirs::AppDirs;
 
 use crate::App;
 
-const APP_ID: &str = "rune-opencode";
-const DEBUG_APP_ID: &str = "rune-opencode.debug";
+const APP_ID: &str = "shuvcode-rune";
+const DEBUG_APP_ID: &str = "shuvcode-rune.debug";
 
 /// The app's folders, for code that removes them (`install`).
 pub(crate) fn app() -> Option<&'static AppDirs> {
     static DIRS: OnceLock<Option<AppDirs>> = OnceLock::new();
     DIRS.get_or_init(|| {
         let dirs = AppDirs::new(APP_ID)?;
-        // A `RUNE_DIRS_ROOT` run is apart already, and the harness seeds `rune-opencode` there.
+        // A `RUNE_DIRS_ROOT` run is apart already, and the harness seeds `shuvcode-rune` there.
         if dirs.is_rooted() {
             return Some(dirs);
         }
@@ -47,8 +47,8 @@ pub(crate) fn app() -> Option<&'static AppDirs> {
     .as_ref()
 }
 
-/// A release build's folders' name: `rune-opencode`, or a pull request's build's own
-/// `rune-opencode.pr-<N>` (its bundle id, `anomaly.opencode-rune.pr.<N>`, is set at build time).
+/// A release build's folders' name: `shuvcode-rune`, or a pull request's build's own
+/// `shuvcode-rune.pr-<N>` (its bundle id, `dev.shuv.shuvcode.desktop.pr.<N>`, is set at build time).
 fn release_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(pr_id)
@@ -56,15 +56,14 @@ fn release_id() -> &'static str {
 
 fn pr_id() -> String {
     let pr = option_env!("OPENCODE_RUNE_BUNDLE_ID").and_then(|id| {
-        id.strip_prefix("ai.opencode.desktop.pr.")
-            .or_else(|| id.strip_prefix("anomaly.opencode-rune.pr."))
+        id.strip_prefix("dev.shuv.shuvcode.desktop.pr.")
     });
     match pr {
         Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => format!("{APP_ID}.pr-{n}"),
         // Stable and beta are apps of their own beside dev's (`win_install::side_by_side`), each
-        // with its own `userData` as OpenCode Desktop's channels have; dev keeps `rune-opencode`.
+        // with its own `userData` as OpenCode Desktop's channels have; dev keeps `shuvcode-rune.dev`.
         _ => match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-            Some(c @ ("stable" | "beta")) => format!("{APP_ID}.{c}"),
+            Some(c @ ("stable" | "beta" | "dev")) => format!("{APP_ID}.{c}"),
             _ => APP_ID.to_owned(),
         },
     }
@@ -97,11 +96,8 @@ pub fn cache() -> Option<PathBuf> {
 /// never share one `motion.jsonl`.
 pub fn logs() -> Option<PathBuf> {
     let app = app()?;
-    #[cfg(target_os = "macos")]
-    let logs = app.sibling(&format!("opencode-rune{}", app.id().strip_prefix(APP_ID).unwrap_or_default())).logs().to_owned();
-    #[cfg(not(target_os = "macos"))]
-    let logs = app.logs().to_owned();
-    Some(logs)
+    // shuv1337 fork: the app ID is already the isolated log folder ID on all platforms.
+    Some(app.logs().to_owned())
 }
 
 /// The motion log (`motion.jsonl`).
@@ -117,9 +113,12 @@ pub fn updates() -> Option<PathBuf> {
     let app = app()?;
     #[cfg(target_os = "macos")]
     let cache = {
+        // shuv1337 fork: never share the upstream updater's cache.
         let bundle = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-            Some("beta") => "anomaly.opencode-rune.beta",
-            _ => opencode_feature_updater::mac::TEAM_BUNDLE_ID,
+            Some("stable") => "dev.shuv.shuvcode.desktop",
+            Some("beta") => "dev.shuv.shuvcode.desktop.beta",
+            Some("dev") => "dev.shuv.shuvcode.desktop.dev",
+            _ => "dev.shuv.shuvcode.desktop.local",
         };
         app.sibling(bundle).cache().join("Updates")
     };

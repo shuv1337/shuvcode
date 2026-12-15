@@ -288,7 +288,7 @@ refusal.externalTarget = function (value, source) {
     }
     const rawScheme = schemeMatch[1];
     const scheme = rawScheme.toLowerCase();
-    if (DENIED.has(scheme) || scheme.startsWith("opencode")) {
+    if (DENIED.has(scheme) || scheme.startsWith("opencode") || scheme.startsWith("shuvcode")) {
         return null;
     }
     if (hasCredentials(value, rawScheme.length)) {

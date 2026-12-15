@@ -114,17 +114,20 @@ impl Updater {
 }
 
 pub fn set_auto_check(enabled: bool) {
+    let enabled = enabled && config_os::fork_updater_enabled();
     AUTO_CHECK_PREF.store(enabled, Ordering::Release);
     with_shared(|svc| svc.borrow_mut().set_auto_check_enabled(enabled));
 }
 
 pub fn set_install_on_quit(enabled: bool) {
+    let enabled = enabled && config_os::fork_updater_enabled();
     INSTALL_ON_QUIT_PREF.store(enabled, Ordering::Release);
     with_shared(|svc| svc.borrow_mut().set_install_on_quit(enabled));
 }
 
 /// True only once passive install-on-quit has latched during teardown (never during normal runtime).
 pub fn installs_on_quit() -> bool {
+    if !config_os::fork_updater_enabled() { return false; }
     INSTALL_ON_QUIT_ACTIVE.load(Ordering::Acquire)
         || QUIT_INSTALL
             .lock()
@@ -133,6 +136,7 @@ pub fn installs_on_quit() -> bool {
 }
 
 pub fn supports_install_on_quit(s: &dyn UpdaterHost) -> bool {
+    if !config_os::fork_updater_enabled() { return false; }
     cfg!(any(target_os = "macos", windows))
         || s.updater()
             .service_ref()
@@ -140,12 +144,14 @@ pub fn supports_install_on_quit(s: &dyn UpdaterHost) -> bool {
 }
 
 pub fn handoff_quit() -> bool {
+    if !config_os::fork_updater_enabled() { return false; }
     HANDOFF_QUIT.load(Ordering::Acquire)
 }
 
 /// Arms passive install-on-quit relaunch coordination when a verified update is staged to apply
 /// on exit, so `App/Restart` lets the updater install and relaunch instead of racing it.
 pub fn arm_relaunch_on_quit() -> bool {
+    if !config_os::fork_updater_enabled() { return false; }
     if rune::session_ending() || opencode_storage::holds_profile() == Some(false) {
         RELAUNCH_ON_QUIT.store(false, Ordering::Release);
         return false;
@@ -186,6 +192,7 @@ pub fn shared_enabled() -> bool {
 }
 
 pub fn start_decision() -> Decision {
+    if !config_os::fork_updater_enabled() { return Decision::Headless; }
     static DECISION: OnceLock<Decision> = OnceLock::new();
     let Some(cfg) = crate::registered_config() else {
         return decide_now(config::env("RUNE_DIRS_ROOT").is_some(), false);
@@ -309,6 +316,7 @@ fn make_quit_requester() -> Option<QuitRequester> {
 }
 
 fn attach_service(s: &mut dyn UpdaterHost) {
+    if !config_os::fork_updater_enabled() { return; }
     let waker = s.waker();
     let shared = SHARED.with(|shared| shared.borrow().clone());
     let service = match shared {

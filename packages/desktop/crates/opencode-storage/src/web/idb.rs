@@ -23,7 +23,7 @@ use super::coalesce::{
 };
 use super::{Web, gc_event, idb_cmd, later, lock_cache, now_ms, offline};
 
-const DB: &str = "opencode-rune-storage";
+const DB: &str = "shuvcode-rune-storage";
 const STORES: [&str; 5] = ["documents", "blobs", "outbox", "previews", "caches"];
 /// Prefix inside `"blobs"` for persisted `touched_at` metadata (never collides with 64-hex SHA-256 IDs).
 const BLOB_META_PREFIX: &str = "meta:";

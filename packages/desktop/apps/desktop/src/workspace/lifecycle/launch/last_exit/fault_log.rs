@@ -119,7 +119,7 @@ pub(super) fn write_panic(info: &std::panic::PanicHookInfo<'_>) {
         "other"
     };
     let mut out = FixedBuf::new();
-    out.push_str("opencode-rune ");
+    out.push_str("shuvcode-rune ");
     out.push_str(crate::updater::build_version());
     out.push_str(": main panic at ");
     match info.location() {

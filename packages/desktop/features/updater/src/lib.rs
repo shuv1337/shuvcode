@@ -102,18 +102,14 @@ pub trait UpdaterHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback {
 }
 
 static CONFIG: OnceLock<UpdaterConfig> = OnceLock::new();
-pub(crate) static AUTO_CHECK_PREF: AtomicBool = AtomicBool::new(true);
+pub(crate) static AUTO_CHECK_PREF: AtomicBool = AtomicBool::new(false);
 pub(crate) static INSTALL_ON_QUIT_PREF: AtomicBool = AtomicBool::new(false);
 
 const DEFAULT_BUILD: BuildInfo = BuildInfo {
     channel: "local",
     version: "0.0.0",
     commit: None,
-    product_name: match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some(ch) if matches!(ch.as_bytes(), b"stable") => "OpenCode",
-        Some(ch) if matches!(ch.as_bytes(), b"beta") => "OpenCode (Rune) Beta",
-        _ => "OpenCode Dev",
-    },
+    product_name: "Shuvcode",
 };
 
 /// Registers the host build identity, updates directory, error formatter, and quit-consent hook.

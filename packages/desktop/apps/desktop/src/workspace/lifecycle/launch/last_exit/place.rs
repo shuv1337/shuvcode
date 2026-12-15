@@ -286,7 +286,7 @@ unsafe fn describe(record: *const c_void, first_chance: bool) {
     // SAFETY: the caller's contract: a valid `EXCEPTION_RECORD`.
     let record = unsafe { &*record.cast::<Record>() };
     let mut out = Out { buf: &mut text[..], len: 0 };
-    out.str("opencode-rune ");
+    out.str("shuvcode-rune ");
     out.str(crate::updater::build_version());
     out.str(if first_chance { ": first chance: exception 0x" } else { ": fatal exception 0x" });
     out.hex(u64::from(record.code), 8);

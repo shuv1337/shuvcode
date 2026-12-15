@@ -25,7 +25,8 @@ fn setup(s: &mut App) {
     let v = *s.fixture_run.variant;
     s.settings.readability = Some(v % 2 == 1);
     s.settings.smooth_timeline = Some(false);
-    s.settings.theme = if v >= 2 { "tokyonight" } else { crate::themes::DEFAULT }.into();
+    // shuv1337 fork: this story compares OpenCode's oc-2, which is BASE here.
+    s.settings.theme = if v >= 2 { "tokyonight" } else { crate::themes::BASE }.into();
 
     let id = sid(s);
     let prompt = "Can we audit why staring at a long session timeline gets tiring? Check the contrast between primary text, muted labels, faint placeholders, inline code chips, and prose line width on both dark and light mode.";

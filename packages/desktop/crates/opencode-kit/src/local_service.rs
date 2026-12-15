@@ -1,13 +1,9 @@
-//! Discovers the local OpenCode background service when `OPENCODE_SERVER_PASSWORD` is unset, where
-//! OpenCode's own clients look (`@opencode/client` `service-probe.ts`, Desktop's
-//! `background-service.ts`): the service's registration `<state>/opencode/service.json` (`url`,
-//! `password`), with `<state>` = `XDG_STATE_HOME`, else `<home>/.local/state` on every platform
-//! and `<home>` = `USERPROFILE` on Windows; `service-local.json` there for Desktop's local channel
-//! (`OPENCODE_DESKTOP_SERVER_CHANNEL=local`). The CLI's own config (`hostname`, `port`,
-//! `password` in `OPENCODE_CONFIG_DIR`, else `<config>/opencode/service.json`) comes after, for a
-//! service that hasn't registered.
+//! Read the Shuvcode registration in XDG_STATE_HOME/shuvcode first, then the CLI config
+//! in XDG_CONFIG_HOME/shuvcode. Only then try compatibility registrations/configs.
+//! The state and config roots default to ~/.local/state and ~/.config respectively.
 
 use std::ffi::OsString;
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -33,22 +29,34 @@ impl std::fmt::Debug for LocalService {
     }
 }
 
-/// Parses a `service.json` written by `opencode serve --service`: the registration (`url`) or the
+/// Parses a `service.json` written by Shuvcode: the registration (`url`) or the
 /// CLI's config (`hostname`, `port`).
 pub fn parse_service_json(text: &str) -> Option<LocalService> {
     let v: Value = serde_json::from_str(text).ok()?;
-    let (raw_host, port) = match v.get("url").and_then(Value::as_str) {
+    let (raw_host, port) = match v.get("url") {
         Some(url) => {
-            let authority = url.trim().strip_prefix("http://")?.split('/').next()?;
+            let authority = url.as_str()?.strip_prefix("http://")?;
             let (host, port) = authority.rsplit_once(':')?;
+            if host.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
             (host, port.parse::<u64>().ok()?)
         }
-        None => (v.get("hostname").and_then(Value::as_str).unwrap_or("127.0.0.1"), v.get("port")?.as_u64()?),
+        None => (v.get("hostname").map_or(Some("127.0.0.1"), Value::as_str)?, v.get("port")?.as_u64()?),
     };
     let port = u16::try_from(port).ok().filter(|p| *p > 0)?;
-    let host = match raw_host.trim() {
-        "" | "0.0.0.0" | "localhost" | "127.0.0.1" => "127.0.0.1",
-        "::" | "[::]" | "::1" | "[::1]" => "[::1]",
+    // shuv1337 fork: our shuvcode service binds the machine's Tailscale address, not loopback, so
+    // any host its own `service.json` names is accepted (the file is the user's, mode 0600).
+    let host = match raw_host {
+        "0.0.0.0" | "localhost" | "127.0.0.1" => "127.0.0.1".to_owned(),
+        h if h.contains([':', '[', ']']) => {
+            let literal = h.strip_prefix('[').and_then(|v| v.strip_suffix(']')).unwrap_or(h);
+            let ip = literal.parse::<Ipv6Addr>().ok()?;
+            format!("[{}]", if ip.is_unspecified() { Ipv6Addr::LOCALHOST } else { ip })
+        }
+        h if h.strip_suffix('.').unwrap_or(h).split('.').all(|label| {
+            !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        }) => h.to_owned(),
         _ => return None,
     };
     let password = v
@@ -66,7 +74,10 @@ fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));
     let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local");
     let registration = if local { "service-local.json" } else { "service.json" };
+    // shuv1337 fork: our local shuvcode service registers under `shuvcode/`, ahead of OpenCode's.
     [
+        xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("shuvcode").join(registration)),
+        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("shuvcode").join("service.json")),
         xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration)),
         set("OPENCODE_CONFIG_DIR").map(|d| d.join("service.json")),
         xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join("service.json")),
@@ -95,9 +106,8 @@ fn local_port(base: &str) -> Option<u16> {
     if scheme != "http" {
         return None;
     }
-    let host_port = rest.split('/').next()?;
-    let (host, port) = host_port.rsplit_once(':')?;
-    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+    let (host, port) = rest.rsplit_once(':')?;
+    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") || !port.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     port.parse::<u16>().ok()
@@ -109,9 +119,16 @@ pub fn password_for_base(base: &str) -> Option<String> {
     if let Some(password) = page_password(base) {
         return Some(password);
     }
-    let port = local_port(base)?;
     let svc = read_local_service()?;
-    (svc.port == port).then_some(svc.password).flatten()
+    // shuv1337 fork: the registered service may be on a non-loopback (Tailscale) address.
+    if svc.base == base.trim_end_matches('/') {
+        return svc.password;
+    }
+    // shuv1337 fork: a port alias only matches when both bases are loopback, so a Tailscale
+    // registration's password never goes to `DEFAULT_SERVER` on fallback.
+    let port = local_port(base)?;
+    let svc_port = local_port(&svc.base)?;
+    (svc_port == port).then_some(svc.password).flatten()
 }
 
 /// The passwords a page was handed for its servers (`?password=` in its address), by base: a
@@ -166,7 +183,7 @@ fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<L
     // Official Desktop resolves its own server from `<state>/opencode/service.json`
     // (`packages/desktop/src/main/service/background-service.ts:48-86,130-153`,
     // `packages/client/src/service-probe.ts:39-90`), never preferring an unauthenticated or 401
-    // server on `:4096` ahead of a registered service that answers with its credentials.
+    // server on `:4919` ahead of a registered service that answers with its credentials.
     let reg = svc.as_ref().map(|s| candidate_for_service(s, default.media_refs));
     // Each address is tried once. Where nothing listens a try costs its whole 250 ms on Windows
     // (`Server::reachable`), and each address was tried twice here and once more by the caller:
@@ -208,7 +225,7 @@ pub fn registered(default: &Server) -> Option<Server> {
 
 /// Resolves the app's own local OpenCode server when `--server` was not passed: prefers a
 /// registered background service in `service.json` when it answers `/api/info`, falls back to
-/// `http://127.0.0.1:4096` (with `OPENCODE_SERVER_PASSWORD` if set) only when no registration
+/// `http://127.0.0.1:4919` (with `OPENCODE_SERVER_PASSWORD` if set) only when no registration
 /// answers, and re-reads `service.json` even if an earlier probe moved to another port.
 pub fn discover_local_server(default: &Server) -> Server {
     discover_local_reach(default, None).0

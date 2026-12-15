@@ -393,7 +393,7 @@ command.failureDetail = function failureDetail(code, stdout, stderr) {
 };
 
 const DUMP_REGISTRATIONS =
-    'for file in "${XDG_STATE_HOME:-$HOME/.local/state}"/opencode/service*.json; do\n' +
+    'for file in "${XDG_STATE_HOME:-$HOME/.local/state}"/shuvcode/service*.json; do\n' +
     '  if [ ! -f "$file" ]; then continue; fi\n' +
     "  alive=unknown\n" +
     '  pid=$(sed -n \'s/.*"pid"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p\' "$file" 2>/dev/null | head -n 1 || true)\n' +
@@ -420,10 +420,10 @@ const REGISTRATION =
 command.discoverScript = function discoverScript() {
     return (
         'set -eu\n' +
-        'cli=$(command -v opencode || true)\n' +
-        'if [ -z "$cli" ] && [ -x "$HOME/.opencode/bin/opencode" ]; then cli="$HOME/.opencode/bin/opencode"; fi\n' +
+        'cli=$(command -v shuvcode || true)\n' +
+        'if [ -z "$cli" ] && [ -x "$HOME/.local/bin/shuvcode" ]; then cli="$HOME/.local/bin/shuvcode"; fi\n' +
         'if [ -z "$cli" ]; then\n' +
-        '  for binary in "$HOME"/\'.opencode/desktop-ssh\'/*/opencode; do\n' +
+        '  for binary in "$HOME"/\'.local/share/shuvcode/desktop-ssh\'/*/shuvcode; do\n' +
         '    if [ -x "$binary" ]; then cli="$binary"; fi\n' +
         "  done\n" +
         "fi\n" +
@@ -451,7 +451,7 @@ command.validVersion = function validVersion(version) {
 };
 
 command.binaryPath = function binaryPath(version) {
-    return `$HOME/.opencode/desktop-ssh/${version}/opencode`;
+    return `$HOME/.local/share/shuvcode/desktop-ssh/${version}/shuvcode`;
 };
 
 command.startCliScript = function startCliScript(cliPath) {
@@ -482,25 +482,25 @@ command.archiveUrl = function archiveUrl(target, version) {
     if (!hasOwn(ARCHIVES, target)) {
         return null;
     }
-    return `https://registry.npmjs.org/@opencode/cli-${target}/-/cli-${target}-${version}.tgz`;
+    return `https://registry.npmjs.org/shuvcode-${target}/-/shuvcode-${target}-${version}.tgz`;
 };
 
 command.latestMetadataUrl = function latestMetadataUrl(target) {
     if (!hasOwn(ARCHIVES, target)) {
         return null;
     }
-    return `https://registry.npmjs.org/@opencode/cli-${target}/latest`;
+    return `https://registry.npmjs.org/shuvcode-${target}/latest`;
 };
 
 // Installs the CLI from `url` into this app's own folder on the host, checking that it runs.
 command.installScript = function installScript(version, url) {
-    const destination = command.quote(`.opencode/desktop-ssh/${version}/opencode`);
+    const destination = command.quote(`.local/share/shuvcode/desktop-ssh/${version}/shuvcode`);
     return (
         'set -eu\numask 077\ndestination="$HOME"/' +
         destination +
         '\nmkdir -p "$(dirname "$destination")"\nstage=$(mktemp -d "$(dirname "$destination")/.install-XXXXXX")\ntrap \'rm -rf "$stage"\' EXIT\nurl=' +
         command.quote(url) +
-        '\nif command -v curl >/dev/null 2>&1; then\n  curl -fsSL --connect-timeout 15 --max-time 180 "$url" -o "$stage/archive.tgz"\nelse\n  wget -T 180 -O "$stage/archive.tgz" "$url"\nfi\ntar -xzf "$stage/archive.tgz" -C "$stage"\nchmod 755 "$stage/package/bin/opencode"\n"$stage/package/bin/opencode" --version >/dev/null\nmv "$stage/package/bin/opencode" "$destination"\n'
+        '\nif command -v curl >/dev/null 2>&1; then\n  curl -fsSL --connect-timeout 15 --max-time 180 "$url" -o "$stage/archive.tgz"\nelse\n  wget -T 180 -O "$stage/archive.tgz" "$url"\nfi\ntar -xzf "$stage/archive.tgz" -C "$stage"\nchmod 755 "$stage/package/bin/shuvcode"\n"$stage/package/bin/shuvcode" --version >/dev/null\nmv "$stage/package/bin/shuvcode" "$destination"\n'
     );
 };
 

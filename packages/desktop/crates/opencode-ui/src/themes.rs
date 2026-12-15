@@ -1,6 +1,6 @@
 //! Desktop's colour themes (Settings › Appearance › Theme). `assets/themes.json` holds each
 //! of Desktop's theme files resolved as Desktop resolves them (`tools/themes.ts`), so a theme
-//! here paints what it paints there. The default, OpenCode, keeps `assets/theme.json` and
+//! here paints what it paints there. The base, OpenCode, keeps `assets/theme.json` and
 //! takes only its code colours from there.
 //!
 //! The chosen theme is per thread, like Rune's blend mode: the view reads it through
@@ -17,9 +17,13 @@ use serde_json::{Map, Value};
 
 #[cfg(not(target_arch = "wasm32"))]
 const THEMES: &str = include_str!("../../../apps/desktop/assets/themes.json");
+// shuv1337 fork: our default must be available even before the web catalog fetches.
+const FORK_THEMES: &str = include_str!("../../../apps/desktop/assets/shuvcode-themes.json");
 
-/// Desktop's id for its default theme.
-pub const DEFAULT: &str = "oc-2";
+/// OpenCode's theme stays first in the picker and supplies overlay tokens.
+pub const BASE: &str = "oc-2";
+/// shuv1337 fork: S2Code Dark is the fresh-profile and unknown-theme fallback.
+pub const DEFAULT: &str = "s2-dark";
 
 pub struct Info {
     pub id: String,
@@ -165,32 +169,38 @@ struct Head {
 
 static DESKTOP: OnceLock<Vec<Arc<Info>>> = OnceLock::new();
 
+fn static_entries(src: &'static str) -> impl Iterator<Item = Arc<Info>> {
+    let mut rest = src.trim_start().strip_prefix('[').expect("theme catalog is not a list");
+    std::iter::from_fn(move || {
+        rest = rest.trim_start().trim_start_matches(',').trim_start();
+        if rest.starts_with(']') {
+            return None;
+        }
+        let mut one = serde_json::Deserializer::from_str(rest).into_iter::<Head>();
+        let head = one.next().expect("theme catalog ended before ]").expect("invalid embedded theme");
+        let (json, after) = rest.split_at(one.byte_offset());
+        rest = after;
+        #[cfg(target_arch = "wasm32")]
+        let json = AssetJson::Static(json);
+        Some(Arc::new(Info {
+            id: head.id,
+            name: head.name,
+            plugin_owned: false,
+            tokens: Tokens::Asset { json, read: RwLock::new(None) },
+        }))
+    })
+}
+
+fn picker_order(list: &mut [Arc<Info>]) {
+    list.sort_by(|a, b| (a.id != BASE, a.id.as_str()).cmp(&(b.id != BASE, b.id.as_str())));
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn desktop() -> &'static [Arc<Info>] {
     DESKTOP.get_or_init(|| {
-        // Each element's own text, so one theme can be read alone later.
-        let mut rest = THEMES.trim_start().strip_prefix('[').unwrap_or_else(|| panic!("themes.json: not a list"));
-        let mut list: Vec<(Head, &'static str)> = Vec::new();
-        loop {
-            rest = rest.trim_start().trim_start_matches(',').trim_start();
-            if rest.is_empty() || rest.starts_with(']') {
-                break;
-            }
-            let mut one = serde_json::Deserializer::from_str(rest).into_iter::<Head>();
-            let head = match one.next() {
-                Some(Ok(head)) => head,
-                Some(Err(e)) => panic!("themes.json: {e}"),
-                None => break,
-            };
-            let (json, after) = rest.split_at(one.byte_offset());
-            list.push((head, json));
-            rest = after;
-        }
-        let asset = |json| Tokens::Asset { json, read: RwLock::new(None) };
-        let default = list.iter().find(|(h, _)| h.id == DEFAULT).map_or_else(|| Tokens::Given(Default::default()), |(_, json)| asset(*json));
-        std::iter::once(Arc::new(Info { id: DEFAULT.into(), name: "OpenCode".into(), plugin_owned: false, tokens: default }))
-            .chain(list.into_iter().filter(|(h, _)| h.id != DEFAULT).map(|(h, json)| Arc::new(Info { id: h.id, name: h.name, plugin_owned: false, tokens: asset(json) })))
-            .collect()
+        let mut list: Vec<_> = static_entries(THEMES).chain(static_entries(FORK_THEMES)).collect();
+        picker_order(&mut list);
+        list
     })
 }
 
@@ -342,9 +352,14 @@ pub fn retry_load() {
 #[cfg(target_arch = "wasm32")]
 pub fn register_waker(waker: rune::Waker) { web::register_waker(waker); }
 
-/// The index of `id` in [`all`], or the default's (0) for an unknown id.
+fn default_index() -> usize {
+    static INDEX: OnceLock<usize> = OnceLock::new();
+    *INDEX.get_or_init(|| desktop().iter().position(|t| t.id == DEFAULT).expect("missing fork default"))
+}
+
+/// The index of `id` in [`all`], or S2Code Dark's for an unknown id.
 pub fn index(id: &str) -> usize {
-    if id.is_empty() || id == DEFAULT { return 0; }
+    if id.is_empty() || id == DEFAULT { return default_index(); }
     let list = all();
     let found = list.iter().position(|t| t.id == id);
     #[cfg(target_arch = "wasm32")]
@@ -353,11 +368,11 @@ pub fn index(id: &str) -> usize {
         None if !id.contains(':') => web::ensure_loaded(),
         _ => {}
     }
-    found.unwrap_or(0)
+    found.unwrap_or_else(default_index)
 }
 
 thread_local! {
-    static ACTIVE: Cell<usize> = const { Cell::new(0) };
+    static ACTIVE: Cell<Option<usize>> = const { Cell::new(None) };
     static REST_HOOK: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -420,7 +435,7 @@ pub fn prune_except(active_theme_id: &str) {
 
 /// Releases cached parsed JSON token maps for all bundled themes except this thread's active theme.
 pub(crate) fn prune_except_active() {
-    let idx = ACTIVE.with(Cell::get);
+    let idx = ACTIVE.with(Cell::get).unwrap_or_else(default_index);
     let list = {
         let guard = LIST.read().unwrap_or_else(|e| e.into_inner());
         guard.as_ref().map(Arc::clone)
@@ -436,23 +451,23 @@ pub(crate) fn prune_except_active() {
 }
 
 /// The theme `palette::pal` paints with on this thread, as an index into [`all`].
-/// Falls back to the default theme (0) if the previously active plugin theme was removed.
+/// Falls back to S2Code Dark if no theme is selected or the active index is out of range.
 pub fn active() -> usize {
-    let idx = ACTIVE.with(Cell::get);
-    if idx == 0 {
-        return 0;
+    match ACTIVE.with(Cell::get) {
+        Some(0) => 0,
+        Some(idx) if idx < all().len() => idx,
+        _ => default_index(),
     }
-    if idx < all().len() { idx } else { 0 }
 }
 
 pub fn set_active(id: &str) {
     let next = index(id);
     #[cfg(not(target_arch = "wasm32"))]
-    ACTIVE.with(|a| a.set(next));
+    ACTIVE.with(|a| a.set(Some(next)));
     #[cfg(target_arch = "wasm32")]
     {
-        let prev = ACTIVE.with(|a| a.replace(next));
-        if next != prev && next != 0 && all().get(next).is_some_and(|info| info.is_pending()) {
+        let prev = ACTIVE.with(|a| a.replace(Some(next)));
+        if Some(next) != prev && next != 0 && all().get(next).is_some_and(|info| info.is_pending()) {
             web::retry_load();
         }
     }

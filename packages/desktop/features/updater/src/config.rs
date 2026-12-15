@@ -19,22 +19,23 @@ use crate::config_os::{linux_package_name, linux_wm_class};
 
 /// Channel bundle IDs eligible for macOS team updates (`packages/desktop/src/main/identity.ts`).
 pub const TEAM_BUNDLE_ID: &str = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-    Some(ch) if matches!(ch.as_bytes(), b"stable") => "ai.opencode.desktop",
-    Some(ch) if matches!(ch.as_bytes(), b"beta") => "anomaly.opencode-rune.beta",
-    _ => "ai.opencode.desktop.dev",
+    Some(ch) if matches!(ch.as_bytes(), b"stable") => "dev.shuv.shuvcode.desktop",
+    Some(ch) if matches!(ch.as_bytes(), b"beta") => "dev.shuv.shuvcode.desktop.beta",
+    Some(ch) if matches!(ch.as_bytes(), b"dev") => "dev.shuv.shuvcode.desktop.dev",
+    _ => "dev.shuv.shuvcode.desktop.local",
 };
 
 const MAC_SIGNING_TEAM: &str = "5NZ4Q7NXJ4";
 pub(crate) const LEGACY_ENV_PREFIX: &str = "OPENCODE_UPDATE";
-const HELPER_PREFIX: &str = "opencode-update-helper-";
+const HELPER_PREFIX: &str = "shuvcode-update-helper-";
 
 pub(crate) const GUI_EXE_NAMES: &[&str] = &[
-    "OpenCode",
-    "OpenCode Dev",
+    "Shuvcode",
+    "Shuvcode Dev",
     "opencode-desktop",
-    "opencode-dev",
-    "opencode-dev-local",
-    "opencode-rune",
+    "shuvcode-rune-dev",
+    "shuvcode-rune-local",
+    "shuvcode-rune",
 ];
 
 pub(crate) const EXCLUDED_SIBLING_BINARIES: &[&str] = &[
@@ -203,13 +204,14 @@ pub(crate) fn build_updater_config() -> RuneUpdaterConfig {
         .with_user_agent(user_agent)
         .with_manifest_timeout(manifest_timeout());
 
-    cfg.app_slug = "opencode-rune".to_owned();
+    cfg.app_slug = "shuvcode-rune".to_owned();
     cfg.bundle_id = bundle_id_for_os();
     cfg.initial_delay = initial_delay();
     cfg.check_interval = DEFAULT_CHECK_INTERVAL;
-    cfg.auto_check = crate::auto_check_enabled();
-    cfg.auto_install_on_ready = env("OPENCODE_RUNE_AUTO_INSTALL_ON_READY").as_deref() == Some("1");
-    cfg.install_on_quit = crate::install_on_quit_enabled();
+    let enabled = crate::config_os::fork_updater_enabled();
+    cfg.auto_check = enabled && crate::auto_check_enabled();
+    cfg.auto_install_on_ready = enabled && env("OPENCODE_RUNE_AUTO_INSTALL_ON_READY").as_deref() == Some("1");
+    cfg.install_on_quit = enabled && crate::install_on_quit_enabled();
     cfg.updates_dir = crate::updates_dir();
     cfg.gui_exe_names = GUI_EXE_NAMES.iter().map(|s| (*s).to_owned()).collect();
     cfg.excluded_sibling_binaries = EXCLUDED_SIBLING_BINARIES

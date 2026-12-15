@@ -72,7 +72,7 @@ pub fn warm_gpu_if_asked() {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn print_version_if_asked() {
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        let banner = format!("opencode-rune {} ({})", crate::updater::build_version(), crate::updater::build_channel());
+        let banner = format!("shuvcode-rune {} ({})", crate::updater::build_version(), crate::updater::build_channel());
         #[cfg(target_os = "linux")]
         rune::handoff::stage_warm_linux_on_version_if_asked(&banner);
         // A reader that went away (a GUI-subsystem exe captured by a shell that stopped waiting) is
@@ -119,12 +119,12 @@ pub fn unwind_check_if_asked() {
     std::process::exit(if caught && alone && dropped == 34 { 0 } else { 1 });
 }
 
-/// Window title (`"OpenCode"` on stable, `"OpenCode Dev"` on dev/local, or `OPENCODE_RUNE_WINDOW_TITLE`).
+/// Window title (`"Shuvcode"` on stable, `"Shuvcode Dev"` on dev/local, or `OPENCODE_RUNE_WINDOW_TITLE`).
 pub fn window_title() -> &'static str {
     #[cfg(not(target_arch = "wasm32"))]
     let fallback = win_install::default_name(option_env!("OPENCODE_RUNE_BUILD_CHANNEL"));
     #[cfg(target_arch = "wasm32")]
-    let fallback = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") { Some("stable") => "OpenCode", Some("beta") => "OpenCode (Rune) Beta", _ => "OpenCode Dev" };
+    let fallback = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") { Some("stable") => "Shuvcode", Some("beta") => "Shuvcode Beta", _ => "Shuvcode Dev" };
     option_env!("OPENCODE_RUNE_WINDOW_TITLE").unwrap_or(fallback)
 }
 
@@ -198,7 +198,7 @@ pub fn apply_app_icon() {
     }
 }
 
-/// Initial server target: `--server` if passed, otherwise `:4096` (plus `service.json` discovery
+/// Initial server target: `--server` if passed, otherwise `:4919` (plus `service.json` discovery
 /// immediately when `on_ready` won't run, such as `--live --snap`).
 pub fn initial_server() -> Server {
     let explicit = crate::arg("--server");

@@ -17,6 +17,7 @@
 
 mod model;
 
+use opencode_kit::integration::hidden_provider;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -416,6 +417,7 @@ fn write_slim_config(raw: &Value, out: &mut Vec<u8>) -> JsonResult {
 }
 
 pub(crate) fn write_slim_provider_item(arr: &mut ArrWriter<'_>, id: &str, name: Option<&str>, integration: Option<&str>) -> JsonResult {
+    if hidden_provider(id) || integration.is_some_and(hidden_provider) { return Ok(()); }
     arr.item(|buf| {
         write_obj(buf, |m| {
             m.str("id", id)?;

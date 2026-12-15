@@ -41,7 +41,8 @@ identity facts when merging or refactoring:
   `gh workflow run` command without dispatching. Keep this fork version of the
   script when merging `upstream/dev`; upstream's version dispatches upstream's
   release workflow from `dev`.
-- During the Rune cutover `packages/desktop` is pinned verbatim to `9898e5b273`.
+- During the Rune cutover `packages/desktop` carries the fork deltas over `9898e5b273`.
+  Keep its `scripts/guardrails/fork-boundary.mjs` passing on every sync.
   Stable releases with Desktop enabled fail in `.github/workflows/desktop.yml`
   before npm staging until fork packaging lands. Keep the default enabled and
   reserve `desktop=false` for emergency CLI releases. Both CLI runtimes embed

@@ -78,11 +78,11 @@ pub use voice::{
 pub use wire::{DeltaKind, EventLocation, FlagsOutcome, Incoming, PartLifecycleKind, PreparedToolEvent, Request, StreamDelta, StreamPartLifecycle, StreamStep, StreamUsageUpdated, Ticket, TicketKind, Write};
 pub use worker::{SESSION_INDEX_LIMIT, SESSION_INDEX_PATH, connect, connect_with_idle};
 
-pub const DEFAULT_SERVER: &str = "http://127.0.0.1:4096";
+// shuv1337 fork: Shuvcode's default service port is 0x1337 (4919).
+pub const DEFAULT_SERVER: &str = "http://127.0.0.1:4919";
 
-/// The server to use when no `--server` was passed: `OPENCODE_SERVER_URL` when set (a Mac that
-/// reaches another Mac's server through a tunnel sets it with `launchctl setenv`, so opening the
-/// app from Spotlight or a launcher still finds it), else [`DEFAULT_SERVER`].
+/// The server to use when no `--server` was passed: `OPENCODE_SERVER_URL` when set (on macOS,
+/// `launchctl setenv` makes it visible to Spotlight and launchers), else [`DEFAULT_SERVER`].
 pub fn default_server() -> String {
     // Public standalone client API; opencode-kit has no app config.rs layer.
     #[allow(clippy::disallowed_methods)]

@@ -205,8 +205,9 @@ pub trait PickerHost: ComposerHost {
                 super::presets::ordered_speeds(&pk.speeds_for(&selection.model.key()))
                     .into_iter()
                     .map(|sp| match sp {
-                        None => Item::new("standard", opencode_i18n::t!("composer.speed.standard")),
-                        Some(id) => Item::new(id.clone(), id),
+                        // shuv1337 fork: match the toolbar's Standard, Fast and Ultrafast labels.
+                        None => Item::new("standard", capitalize(opencode_i18n::t!("composer.speed.standard"))),
+                        Some(id) => Item::new(id.clone(), capitalize(&id)),
                     })
                     .collect(),
             ),

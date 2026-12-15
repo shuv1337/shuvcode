@@ -1,46 +1,13 @@
-<p align="center">
-  <a href="https://opencode.ai">
-    <picture>
-      <source srcset="https://opencode.ai/brand/files/opencode-wordmark-transparent-dark.svg" media="(prefers-color-scheme: dark)">
-      <source srcset="https://opencode.ai/brand/files/opencode-wordmark-transparent-light.svg" media="(prefers-color-scheme: light)">
-      <img src="https://opencode.ai/brand/files/opencode-wordmark-transparent-light.svg" alt="OpenCode" height="44">
-    </picture>
-  </a>
-</p>
+# Shuvcode Desktop
 
-<h3 align="center">OpenCode (Rune)</h3>
+The native and web clients for [Shuvcode](https://github.com/shuv1337/shuvcode),
+based on [OpenCode](https://github.com/anomalyco/opencode), formerly
+[anomalyco/opencode-rune](https://github.com/anomalyco/opencode-rune), and
+built with [Rune](https://github.com/anomalyco/rune).
 
-<p align="center">
-  OpenCode Desktop, rewritten from scratch in Rust on <a href="https://github.com/anomalyco/rune">Rune</a>.<br>
-  10–100× faster and lighter. Native on macOS, Windows, and Linux — and the same app in the browser over WebGPU.
-</p>
-
-<p align="center">
-  <a href="https://opencode.ai"><picture><source srcset="https://opencode.ai/brand/badges/opencode-built-with-a-dark-20.svg" media="(prefers-color-scheme: dark)"><source srcset="https://opencode.ai/brand/badges/opencode-built-with-a-light-20.svg" media="(prefers-color-scheme: light)"><img src="https://opencode.ai/brand/badges/opencode-built-with-a-light-20.svg" alt="Built with OpenCode" height="20"></picture></a>
-  <img src="https://img.shields.io/badge/engine-Rune-242424?style=flat-square&labelColor=161616" alt="Engine: Rune" height="20">
-  <img src="https://img.shields.io/badge/backends-Metal%20%C2%B7%20DX12%20%C2%B7%20Vulkan%20%C2%B7%20WebGPU-242424?style=flat-square&labelColor=161616" alt="Backends: Metal, DX12, Vulkan, WebGPU" height="20">
-</p>
-
-<p align="center">
-  <picture>
-    <source srcset="docs/assets/app-hero-dark.png" media="(prefers-color-scheme: dark)">
-    <source srcset="docs/assets/app-hero-light.png" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/app-hero-light.png" alt="OpenCode (Rune) session with native GPU generative UI, vector flowchart, and split diff review" width="100%">
-  </picture>
-</p>
-
-## Try the `dev` build
-
-No Electron, no DOM, no Chromium at startup. Download the latest `dev` build:
-
-| Platform | Download (`dev`) |
-| --- | --- |
-| **macOS** | [Apple Silicon (`.dmg`)](https://anoma.ly/release/opencode/desktop-rune/dev/macos-arm64-dmg) · [Intel (`.dmg`)](https://anoma.ly/release/opencode/desktop-rune/dev/macos-x64-dmg) |
-| **Windows** | [x64 setup](https://anoma.ly/release/opencode/desktop-rune/dev/windows-x64-setup) · [arm64 setup](https://anoma.ly/release/opencode/desktop-rune/dev/windows-arm64-setup) |
-| **Linux x64** | [AppImage](https://anoma.ly/release/opencode/desktop-rune/dev/linux-x64-appimage) · [DEB](https://anoma.ly/release/opencode/desktop-rune/dev/linux-x64-deb) · [RPM](https://anoma.ly/release/opencode/desktop-rune/dev/linux-x64-rpm) |
-| **Linux arm64** | [AppImage](https://anoma.ly/release/opencode/desktop-rune/dev/linux-arm64-appimage) · [DEB](https://anoma.ly/release/opencode/desktop-rune/dev/linux-arm64-deb) · [RPM](https://anoma.ly/release/opencode/desktop-rune/dev/linux-arm64-rpm) |
-
-<sub>Set <code>chmod +x</code> on Linux AppImage files. macOS and Windows <code>dev</code> builds auto-update in the background. Want to test a pull request alongside <code>dev</code>? See <a href="docs/trying-opencode-rune.md">docs/trying-opencode-rune.md</a>. Release channels and signing: <a href="docs/releasing.md">docs/releasing.md</a>.</sub>
+Desktop connects to an existing service. Start Shuvcode separately or pass `--server`.
+On Linux, `scripts/install-local.sh` builds the client and adds a user launcher.
+See the [fork contract](docs/fork-contract.md) for identity, service discovery and sync checks.
 
 ## What's inside
 
@@ -83,7 +50,7 @@ To scaffold a new Psychoscript JS plugin (`plugins/<id>/`) or decoupled Rust fea
 | Target | Command |
 | --- | --- |
 | **Standalone `session-view` playground** (no server) | `cargo run -p session-view --example read_only` |
-| **Local macOS `.app`** (`~/Applications/OpenCode (Rune).app`) | `apps/desktop/scripts/dev.sh` (or `--release`) |
+| **Local macOS `.app`** (`~/Applications/Shuvcode Local.app`) | `apps/desktop/scripts/dev.sh` (or `--release`) |
 | **Browser `wasm32`/WebGPU** (`apps/web`) | `pwsh scripts/web.ps1` |
 
 > **Release builds:** `--profile release` is what ships — fat LTO, one codegen unit, plus the PGO profiles in `apps/desktop/pgo/` via `pwsh apps/desktop/scripts/release.ps1` (Windows x64) and `apps/desktop/scripts/build-app.sh` (Apple Silicon macOS). A plain `cargo build --release` omits the PGO profile and takes 25–60 minutes and ~10 GB RAM for one `rustc`. Use `--profile release-quick` or `--profile release-thin` for fast optimized iteration ([docs/fast-builds.md](docs/fast-builds.md)).

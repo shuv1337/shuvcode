@@ -1,5 +1,5 @@
 //! Links opened with the app (`App::on_open_url`) use `launch::product`'s scheme:
-//! `opencode://` on stable and `opencode-rune://` on dev.
+//! `shuvcode://` (with a channel suffix where applicable).
 //!
 //! - `open-project?directory=<folder>` (and the older `open?project=<folder>`) asks the user to
 //!   confirm opening `<folder>` before adding it as a project (`opencode#65803`,
@@ -280,7 +280,7 @@ pub fn open(s: &mut App, url: &str, tx: &mut Tx) {
                 .step(DeepLinkEvent::Received(DeepLink::Folder(Queued { server, dir, prompt })), |server| ready.iter().any(|r| r == server));
             run(s, effects, tx);
         }
-        _ => eprintln!("opencode-rune: ignored a link it doesn't open: {}", redact_for_log(url)),
+        _ => eprintln!("shuvcode-rune: ignored a link it doesn't open: {}", redact_for_log(url)),
     }
 }
 

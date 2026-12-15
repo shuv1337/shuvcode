@@ -105,7 +105,7 @@ pub(crate) fn prompt_preview(raw: Option<&str>) -> Option<String> {
 }
 
 /// `DialogOpenDeepLink` (`packages/app/src/shell/deep-links/deep-links.tsx:96-153`, `opencode#65803`, `#67170`):
-/// asks before opening a folder from an `opencode-rune://` link, showing any pre-filled prompt
+/// asks before opening a folder from a `shuvcode://` link, showing any pre-filled prompt
 /// preview with Cancel focused by default so a stray Enter can never open an untrusted folder.
 pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some((attempt, link)) = s.services.deep_links.asking() else {

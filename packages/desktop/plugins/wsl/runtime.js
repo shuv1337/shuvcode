@@ -1,6 +1,6 @@
 // WSL's commands and what they print (Desktop's `runtime.ts`, `remote-cli.ts`): `wsl.exe`'s
 // arguments, the scripts run inside a distro, and the parsers for `--list --verbose`,
-// `--list --online` and `opencode --version`.
+// `--list --online` and `shuvcode --version`.
 
 const runtime = {};
 
@@ -32,29 +32,16 @@ runtime.quote = function quote(value) {
     return "'" + value.replace(/'/g, "'\"'\"'") + "'";
 };
 
-// The managed CLI's path, when installed.
-runtime.DISCOVER_SCRIPT =
-    'cli=""\nif [ -z "$cli" ] && [ -x "$HOME/.opencode/bin/opencode" ]; then cli="$HOME/.opencode/bin/opencode"; fi\nif [ -n "$cli" ]; then printf \'%s\\n\' "$cli"; fi\n';
+// Resolve Shuvcode inside the distro; never fall back to the upstream CLI.
+runtime.DISCOVER_SCRIPT = 'command -v shuvcode || true\n';
 
 runtime.versionScript = function versionScript(command) {
     return `if [ -x ${command} ]; then ${command} --version 2>/dev/null || true; fi\n`;
 };
 
-function validVersion(version) {
-    return version === "local" || (/^\d/.test(version) && /^[A-Za-z0-9.+-]+$/.test(version));
-}
-
-// The managed CLI installer, which also puts it on the shell's PATH, then a check that what it
-// installed runs.
-runtime.installScript = function installScript(version) {
-    if (!validVersion(version)) {
-        return null;
-    }
-    return (
-        "set -eu\ncurl -fsSL https://raw.githubusercontent.com/anomalyco/opencode/v2/install | bash -s -- --version " +
-        runtime.quote(version) +
-        '\n"$HOME/.opencode/bin/opencode" --version >/dev/null\n'
-    );
+// User-requested installs go through the fork's npm dist-tag.
+runtime.installScript = function installScript() {
+    return "set -eu\nnpm install -g shuvcode@latest\nshuvcode --version >/dev/null\n";
 };
 
 // The server's script: off the Windows PATH, a password, no file watcher, `serve` on `port`.
@@ -99,7 +86,7 @@ runtime.firstLine = function firstLine(value) {
     return null;
 };
 
-// `opencode --version`'s version: the word after its last ` v`, or the line.
+// `shuvcode --version`'s version: the word after its last ` v`, or the line.
 // Reject error text that wsl.exe prints to stdout when a distro is missing.
 runtime.parseVersion = function parseVersion(output) {
     const line = runtime.firstLine(output);

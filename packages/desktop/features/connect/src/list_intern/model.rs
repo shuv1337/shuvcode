@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use opencode_kit::integration::hidden_provider;
 use opencode_kit::model::ModelInputs;
 use serde_json::{Number, Value};
 
@@ -43,6 +44,8 @@ pub(crate) struct RawModel<'a> {
     pub(crate) provider: Option<Cow<'a, str>>,
     pub(crate) name: Option<Cow<'a, str>>,
     pub(crate) family: Option<Cow<'a, str>>,
+    pub(crate) upstream_model_id: Option<Cow<'a, str>>,
+    pub(crate) service_tier: Option<Cow<'a, str>>,
     pub(crate) context: Option<u64>,
     pub(crate) released: Option<Number>,
     pub(crate) cost: Option<RawCost>,
@@ -57,7 +60,7 @@ pub(crate) struct RawModel<'a> {
 impl Default for RawModel<'_> {
     fn default() -> Self {
         Self {
-            enabled: true, deprecated: false, id: None, provider_id: None, provider: None,
+            enabled: true, deprecated: false, id: None, upstream_model_id: None, service_tier: None, provider_id: None, provider: None,
             name: None, family: None, context: None, released: None, cost: None,
             tools: false, inputs: ModelInputs::EMPTY, package: None, variants: Vec::new(), speed: None, promotion: None,
         }
@@ -150,6 +153,7 @@ fn write_raw_experimental(m: &mut ObjWriter<'_>, speed: Option<&RawSpeed<'_>>, p
 
 /// Writes one slimmed model entry in fixed key order, shared by `&Value` and zero-DOM encoders.
 pub(crate) fn write_slim_model_item(arr: &mut ArrWriter<'_>, raw: &RawModel<'_>) -> JsonResult {
+    if raw.provider_id.as_deref().is_some_and(hidden_provider) || raw.provider.as_deref().is_some_and(hidden_provider) { return Ok(()); }
     let family = raw.family.as_deref().filter(|s| !s.is_empty());
     if !raw.enabled || raw.deprecated {
         let Some(id) = raw.id.as_deref() else { return Ok(()) };
@@ -174,6 +178,11 @@ pub(crate) fn write_slim_model_item(arr: &mut ArrWriter<'_>, raw: &RawModel<'_>)
             write_raw_provider(m, raw)?;
             m.opt_str("name", raw.name.as_deref().filter(|s| !s.is_empty()))?;
             m.opt_str("family", family)?;
+            // shuv1337 fork: keep just the evidence used to infer tiers without explicit speeds.
+            m.opt_str("modelID", raw.upstream_model_id.as_deref().filter(|id| Some(*id) != raw.id.as_deref()))?;
+            if let Some(tier) = raw.service_tier.as_deref().filter(|s| !s.is_empty()) {
+                m.obj("body", |body| body.str("service_tier", tier))?;
+            }
             if let Some(rel) = raw.released.as_ref().filter(|n| n.as_f64().is_some_and(|r| r != 0.0)) {
                 m.obj("time", |tm| tm.number("released", rel))?;
             }
@@ -233,6 +242,8 @@ pub(super) fn write_slim_models(raw: &Value, out: &mut Vec<u8>) -> JsonResult {
             provider: v["provider"].as_str().map(Cow::Borrowed),
             name: v["name"].as_str().map(Cow::Borrowed),
             family: v["family"].as_str().map(Cow::Borrowed),
+            upstream_model_id: v["modelID"].as_str().map(Cow::Borrowed),
+            service_tier: v["body"]["service_tier"].as_str().map(Cow::Borrowed),
             context: v["limit"]["context"].as_u64(),
             released: v["time"]["released"].as_number().cloned(),
             cost: cost_from_value(&v["cost"]),

@@ -7,7 +7,7 @@ use crate::plugin_host::cx;
 use crate::plugin_host::plugin::Half;
 use crate::plugin_host::vm::Vmx;
 
-/// Installs the desktop process resolver once so plugin child processes resolve bare `"opencode"`
+/// Resolve the legacy plugin command and the fork command through the same Shuvcode lookup
 /// through `servers::sidecar` (bundled/staged CLI + service env) and inherit the user's Unix
 /// login-shell environment on GUI launches.
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,14 +20,14 @@ pub fn init_resolver() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_program(program: &str) -> Option<opencode_plugin_runtime::process::Resolved> {
-    if is_bare_opencode(program) {
+    if is_bare_cli(program) {
         let (command, env) = crate::servers::sidecar::resolve_cli_command();
         let (resolved_program, prefix_args) = match command {
             Some(mut argv) if !argv.is_empty() => {
                 let first = argv.remove(0);
                 (first, argv)
             }
-            _ => (program.to_owned(), Vec::new()),
+            _ => ("shuvcode".to_owned(), Vec::new()),
         };
         return Some(opencode_plugin_runtime::process::Resolved {
             program: resolved_program,
@@ -62,14 +62,14 @@ fn resolve_wsl(program: &str) -> Option<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn is_bare_opencode(program: &str) -> bool {
+fn is_bare_cli(program: &str) -> bool {
     #[cfg(windows)]
     {
-        program.eq_ignore_ascii_case("opencode") || program.eq_ignore_ascii_case("opencode.exe")
+        ["shuvcode", "shuvcode.exe", "opencode", "opencode.exe"].iter().any(|name| program.eq_ignore_ascii_case(name))
     }
     #[cfg(not(windows))]
     {
-        program == "opencode"
+        matches!(program, "shuvcode" | "opencode")
     }
 }
 

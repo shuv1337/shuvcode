@@ -99,7 +99,6 @@ fn note(id: &str) -> Option<&'static str> {
     Some(match id {
         "opencode-go" => t!("dialog.provider.opencodeGo.tagline"),
         "anthropic" => t!("dialog.provider.anthropic.note"),
-        "claude-agent" => t!("dialog.provider.claudeAgent.note"),
         "openai" => t!("dialog.provider.openai.note"),
         "google" => t!("dialog.provider.google.note"),
         "openrouter" => t!("dialog.provider.openrouter.note"),
@@ -222,6 +221,7 @@ fn collect_provider_lists<'a>(
     let console_connected = integrations.iter().find(|i| i.id == "opencode").is_some_and(|i| !i.connections.is_empty());
     let paid = |id: &str| s.models().iter().any(|m| m.provider() == id && !m.free());
     let mut connected: Vec<&ProviderRow> = provider_rows.iter()
+        .filter(|pi| !opencode_kit::integration::hidden_provider(&pi.id) && !pi.integration.as_deref().is_some_and(opencode_kit::integration::hidden_provider))
         .filter(|pi| pi.id != "opencode" || managed.is_some() || console_connected || paid(&pi.id))
         .collect();
     if let Some(pos) = connected.iter().position(|pi| pi.id == "opencode-go") {
@@ -240,11 +240,6 @@ fn collect_provider_lists<'a>(
         .filter(|i| if i.id == "opencode" { i.connections.iter().find(|c| c.credential).is_none_or(|c| c.method != "oauth") } else { !ids.contains(&i.id.as_str()) })
         .enumerate().map(|(seq, i)| (seq, i.id.clone(), i.name.clone())).collect();
     popular.sort_unstable_by_key(|(seq, id, _)| (POPULAR.iter().position(|p| p == id), *seq));
-    // Claude Agent connects from Anthropic's row while both are still to connect (`providers.tsx`
-    // `popular`, `providers/catalog/order.ts` `listedUnder`, `opencode#70138`).
-    if popular.iter().any(|(_, id, _)| id == "anthropic") {
-        popular.retain(|(_, id, _)| id != "claude-agent");
-    }
     (displayed, popular.into_iter().map(|(_, id, name)| (id, name)).collect())
 }
 

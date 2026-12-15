@@ -381,7 +381,7 @@ fn write_signal_fault_log(sig: libc::c_int, addr: usize) {
         buf[len..len + take].copy_from_slice(&bytes[..take]);
         len += take;
     };
-    push(b"opencode-rune ");
+    push(b"shuvcode-rune ");
     push(crate::updater::build_version().as_bytes());
     push(b": fatal signal ");
     push(signal_name(sig));

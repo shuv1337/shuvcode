@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "OpenCode",
-  "short_name": "OpenCode",
+  "name": "Shuvcode",
+  "short_name": "Shuvcode",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -11,8 +11,8 @@
   "theme_color": "#fafafa",
   "user_preferences": {
     "color_scheme_dark": {
-      "background_color": "#080808",
-      "theme_color": "#080808"
+      "background_color": "#0c1119",
+      "theme_color": "#0c1119"
     }
   },
   "shortcuts": [

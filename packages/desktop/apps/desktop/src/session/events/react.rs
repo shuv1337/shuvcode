@@ -564,7 +564,7 @@ impl App {
                 }
                 false
             }
-            "permission.replied" | "form.replied" | "form.cancelled" => {
+            "permission.replied" | "permission.cancelled" | "form.replied" | "form.cancelled" => {
                 let rid = reply_request_id(ty, data);
                 self.kernel
                     .slots

@@ -205,7 +205,12 @@ pub(super) fn project_row(s: &App, p: &Pal, server: &ServerKey, proj: &model::Pr
         } else {
             nav.on_press(move |s: &mut App, tx: &mut Tx| {
                 tx.instant();
-                crate::projects::home::toggle(s, &click_server, &dir);
+                let all = super::all_hosts::shown(s);
+                super::all_hosts::leave(s);
+                let sel = crate::projects::home::selection(s);
+                if !all || sel.server.as_ref() != Some(&click_server) || !sel.directory.as_deref().is_some_and(|d| super::servers::same_dir(d, &dir)) {
+                    crate::projects::home::toggle(s, &click_server, &dir);
+                }
                 s.project_state.home_menu_open = false;
                 super::picked(s, tx);
             })
@@ -372,15 +377,18 @@ fn picker_label(selected: Option<&model::Project>, scoped: Option<&str>) -> Stri
 pub(super) fn dropdown_trigger(s: &App, p: &Pal, selected: Option<&model::Project>) -> El {
     let open = s.project_state.home_menu_open;
     let scoped = scoped_server(s, selected);
+    let all_hosts = super::all_hosts::shown(s);
     let lead = match selected {
+        _ if all_hosts => icon(&ic::GLOBE, 16.0).color(p.text),
         Some(proj) => crate::icons::badge(s, p, Some(proj), &proj.name),
         None => icon(if scoped.is_some() { &ic::SERVER } else { &ic::FOLDER }, 16.0).color(p.text),
     };
-    let label = picker_label(selected, scoped.as_deref());
+    // shuv1337 fork: the picker names All hosts while it's chosen.
+    let label = if all_hosts { t!("rune.home.allHosts").to_owned() } else { picker_label(selected, scoped.as_deref()) };
     // With several servers, the focused one's name under it, muted at 70%
     // (`leading-[var(--line-height-compact)]`); not when the first line already names it.
     let name = text(label).key("name").font(UI).color(p.text).truncate().dir(rune::Direction::Auto);
-    let server = (scoped.is_none() && s.kernel.slots.get(&crate::projects::HOME_STATE).servers.len() > 1).then(|| {
+    let server = (!all_hosts && scoped.is_none() && s.kernel.slots.get(&crate::projects::HOME_STATE).servers.len() > 1).then(|| {
         let key = crate::projects::home::server(s);
         s.kernel.slots.get(&crate::projects::HOME_STATE).servers.iter().find(|v| v.key == key).map(|v| text(v.label.clone()).key("server").font(UI).color(p.muted).opacity(0.7).truncate().dir(rune::Direction::Auto))
     });
@@ -421,8 +429,10 @@ pub(super) fn dropdown_trigger(s: &App, p: &Pal, selected: Option<&model::Projec
 pub(super) fn scope_trigger(s: &App, p: &Pal, selected: Option<&model::Project>) -> El {
     let open = s.project_state.home_menu_open;
     let scoped = scoped_server(s, selected);
-    let label = picker_label(selected, scoped.as_deref());
+    // shuv1337 fork: the picker names All hosts while it's chosen.
+    let label = if super::all_hosts::shown(s) { t!("rune.home.allHosts").to_owned() } else { picker_label(selected, scoped.as_deref()) };
     let lead = match selected {
+        _ if super::all_hosts::shown(s) => Some(icon(&ic::GLOBE, 16.0).color(p.icon_muted)),
         Some(proj) => Some(crate::icons::badge(s, p, Some(proj), &proj.name)),
         None => scoped.is_some().then(|| icon(&ic::SERVER, 16.0).color(p.icon_muted)),
     };

@@ -27,6 +27,7 @@ const checks = [
   { name: "text-clip", script: join(here, "text-clip.mjs") },
   { name: "private-strings", script: join(here, "private-strings.mjs") },
   { name: "motion-check", script: join(here, "motion-check.mjs") },
+  { name: "fork-boundary", script: join(here, "fork-boundary.mjs") },
 ];
 
 const started = Date.now();

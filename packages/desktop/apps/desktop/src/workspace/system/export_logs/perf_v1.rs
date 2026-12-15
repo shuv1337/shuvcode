@@ -135,7 +135,7 @@ fn build_meta_json(app: &App, viewport: [u32; 2], dark: bool, running_plugins: u
         .filter(|hz| hz.is_finite());
 
     json!({
-        "app": match channel { "prod" => "opencode", "beta" => "opencode-rune", _ => "opencode-dev" },
+        "app": "shuvcode-rune",
         "appVersion": crate::updater::build_version(),
         "channel": channel,
         "os": std::env::consts::OS,

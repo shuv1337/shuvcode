@@ -207,6 +207,15 @@ impl<'a> JsonScanner<'a> {
                     "provider" => m.provider = sc.read_opt_string(fd)?,
                     "name" => m.name = sc.read_opt_string(fd)?,
                     "family" => m.family = sc.read_opt_string(fd)?,
+                    // shuv1337 fork: retain the same tier evidence as the Value-based encoder.
+                    "modelID" => m.upstream_model_id = sc.read_opt_string(fd)?,
+                    "body" => {
+                        m.service_tier = None;
+                        sc.read_opt_object(fd, |sc, bk, bd| {
+                            if bk == "service_tier" { m.service_tier = sc.read_opt_string(bd)?; } else { sc.skip_value(bd)?; }
+                            Ok(())
+                        })?;
+                    }
                     "limit" => {
                         m.context = None;
                         sc.read_opt_object(fd, |sc, lk, ld| {

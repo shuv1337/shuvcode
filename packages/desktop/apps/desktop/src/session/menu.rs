@@ -178,10 +178,12 @@ impl SessionMenuHost for App {
     }
 
     fn open_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
-        crate::servers::runtime::with_server(self, server, |s| {
-            s.clear_home_search(false, tx);
-            s.open(id, tx);
-        });
+        // shuv1337 fork: switch for good, as the session search does, rather than `with_server`:
+        // the opened page's checks later in this turn (`location_missing`) must ask `server`, not
+        // the server the window was on (Home's All hosts rows open other servers' sessions).
+        crate::servers::runtime::switch(self, server);
+        self.clear_home_search(false, tx);
+        self.open(id, tx);
     }
 
     fn open_session_in_background(&mut self, server: &ServerKey, id: &str) {
