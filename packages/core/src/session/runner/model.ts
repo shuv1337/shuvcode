@@ -32,9 +32,22 @@ export class ModelUnavailableError extends Schema.TaggedError<ModelUnavailableEr
       return `Model unavailable: ${this.providerID}/${this.modelID}. This provider has been deprecated; use azure/${this.modelID} instead.`
     if (this.providerID === "google-vertex-anthropic")
       return `Model unavailable: ${this.providerID}/${this.modelID}. This provider has been deprecated; use google-vertex/${this.modelID} instead.`
+    const program = retiredDaybreak(this.providerID, this.modelID)
+    if (program) {
+      const replacement = program === "daybreak_blue" ? " (e.g. openai/gpt-6-sol)" : ""
+      return `OpenAI retired ${this.providerID}/${this.modelID}. Select a configured alias or an eligible concrete OpenAI model${replacement} with settings.accessPrograms.cyber: "${program}".`
+    }
     return `Model unavailable: ${this.providerID}/${this.modelID}`
   }
 }
+
+function retiredDaybreak(providerID: Provider.ID, modelID: Model.ID) {
+  if (providerID !== Provider.ID.openai) return undefined
+  const baseID = modelID.replace(/-(?:fast|flex|priority|ultrafast|standby)$/, "")
+  if (baseID === "gpt-daybreak-blue-latest") return "daybreak_blue"
+  if (baseID === "gpt-daybreak-red-latest") return "daybreak_red"
+}
+
 export type Error = ModelNotSelectedError | ModelUnavailableError | ModelResolver.Error
 export type Resolved = ModelResolver.Resolved
 
@@ -105,6 +118,8 @@ const layer = Layer.effect(
           Effect.map((models) => models.find((model) => model.providerID === ref.providerID && model.id === ref.id)),
         )
       if (session.model) {
+        if (retiredDaybreak(session.model.providerID, session.model.id))
+          return yield* new ModelUnavailableError({ providerID: session.model.providerID, modelID: session.model.id })
         const info = yield* find(session.model)
         if (info) return { info, variant: session.model.variant }
         // A provider that uses an identity has no models while it is signed out, so it asks for the sign-in, as chat does.
@@ -115,6 +130,8 @@ const layer = Layer.effect(
       }
       const agent = (yield* agents.select(session.agent)).info?.model
       if (agent) {
+        if (retiredDaybreak(agent.providerID, agent.id))
+          return yield* new ModelUnavailableError({ providerID: agent.providerID, modelID: agent.id })
         const preferred = yield* find(agent)
         if (preferred) return { info: preferred, variant: agent.variant }
         return yield* new ModelUnavailableError({ providerID: agent.providerID, modelID: agent.id })
@@ -122,6 +139,8 @@ const layer = Layer.effect(
       // The server default follows the latest Session used anywhere, so a Session without a model stays on the model
       // its last step ran on instead of moving to a newer default mid-conversation.
       const ran = yield* store.lastModel(session.id)
+      if (ran && retiredDaybreak(ran.providerID, ran.id))
+        return yield* new ModelUnavailableError({ providerID: ran.providerID, modelID: ran.id })
       const previous = ran && (yield* find(ran))
       if (previous) return { info: previous, variant: ran.variant }
       const info = yield* resolver.fallback()

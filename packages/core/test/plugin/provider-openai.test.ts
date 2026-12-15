@@ -5,7 +5,9 @@ import { ai } from "@opencode/ai/effect"
 import { compileRequest } from "@opencode/ai/testing"
 import { openai } from "@opencode/ai/providers/openai"
 import { describe, expect } from "bun:test"
-import { Context, DateTime, Effect } from "effect"
+import { Context, DateTime, Effect, Option } from "effect"
+import { Config } from "@opencode/core/config"
+import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { Location } from "@opencode/core/location"
@@ -18,6 +20,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { GithubCopilotPlugin } from "@opencode/core/plugin/provider/github-copilot"
 import { OpenAIPlugin } from "@opencode/core/plugin/provider/openai"
+import { OpenAISubscriptionModels } from "@opencode/core/plugin/provider/openai-subscription-models"
 import { Project } from "@opencode/core/project"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -268,14 +271,56 @@ describe("OpenAIPlugin", () => {
       const plugin = yield* Plugin.Service
       const host = yield* PluginHost.make(plugin, "test")
       yield* OpenAIPlugin.effect(host).pipe(Effect.provideService(ModelsDev.Service, subscriptionCatalog(lists)))
+      const sol = Model.ID.make("gpt-6-sol")
+      const program = { cyber: "daybreak_blue" }
+      const typed = { accessPrograms: program }
+      const raw = { access_programs: program }
+      const aliases = Object.entries({
+        blue: typed,
+        raw,
+        "extra-body": { extraBody: raw },
+        native: { native: typed },
+        "native-raw": { native: raw },
+        "provider-options": { providerOptions: typed },
+        "provider-options-raw": { providerOptions: raw },
+      }).map(([suffix, settings]) => [`${sol}-daybreak-${suffix}`, { modelID: sol, settings }] as const)
+      const document = Option.getOrThrow(
+        Config.parseInline(
+          JSON.stringify({
+            providers: {
+              openai: {
+                models: {
+                  ...Object.fromEntries(aliases),
+                  [sol]: {
+                    variants: [
+                      { id: "high", settings: { reasoningEffort: "high" } },
+                      { id: "xhigh", settings: { accessPrograms: program } },
+                      { id: "max", settings: { access_programs: program } },
+                      { id: "medium", body: { access_programs: program } },
+                    ],
+                  },
+                },
+              },
+            },
+          }),
+        ),
+      )
+      yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer([document])))
+      yield* OpenAISubscriptionModels.AccessProgramsPlugin.effect(host)
       const enabled = (id: string) =>
         models.get(Provider.ID.openai, Model.ID.make(id)).pipe(Effect.map((model) => required(model).enabled))
+      const variants = models
+        .get(Provider.ID.openai, sol)
+        .pipe(Effect.map((model) => required(model).variants.map((variant) => String(variant.id))))
 
       // The list wins over the version rule: gpt-5.5 is listed and gpt-7 isn't.
       expect(yield* enabled("gpt-5.5")).toBe(true)
       expect(yield* enabled("gpt-6-sol-fast")).toBe(true)
       expect(yield* enabled("gpt-6-sol-pro")).toBe(false)
       expect(yield* enabled("gpt-7")).toBe(false)
+      expect(yield* enabled("gpt-6-sol")).toBe(true)
+      for (const [id] of aliases) expect(yield* enabled(id)).toBe(false)
+      expect(yield* variants).toEqual(["high"])
       const images = (yield* models.available(["image"])).filter((model) => model.providerID === Provider.ID.openai)
       expect(images.map((model) => model.id)).toEqual([Model.ID.make("gpt-image-2")])
       expect(required(yield* models.get(Provider.ID.openai, Model.ID.make("gpt-6-sol"))).cost).toEqual([])
@@ -285,6 +330,14 @@ describe("OpenAIPlugin", () => {
       yield* drain
       expect(yield* enabled("gpt-7")).toBe(true)
       expect(yield* enabled("gpt-5.5")).toBe(false)
+
+      yield* credentials.create({
+        integrationID: Integration.ID.make("openai"),
+        value: Credential.Key.make({ type: "key", key: "fixture" }),
+      })
+      yield* drain
+      for (const [id] of aliases) expect(yield* enabled(id)).toBe(true)
+      expect(yield* variants).toEqual(["high", "xhigh", "max", "medium"])
     }),
   )
 

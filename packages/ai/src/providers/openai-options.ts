@@ -1,6 +1,13 @@
 import { mergeNativeOptions, type Capabilities, type NativeOptions } from "../schema/index.js"
 import type { Options, ResponseIncludable, ServiceTier } from "../protocols/utils/open-responses-options.js"
-import type { ContextManagement, ReasoningContext, ReasoningMode } from "../protocols/openai-responses.js"
+import type {
+  AccessPrograms,
+  ContextManagement,
+  ReasoningContext,
+  ReasoningMode,
+} from "../protocols/openai-responses.js"
+
+export type { AccessPrograms, CyberAccessProgram } from "../protocols/openai-responses.js"
 
 // Mirrors OpenAI's `ResponseIncludable` union from the official SDK. Keep this
 // in lockstep with `openai-node/src/resources/responses/responses.ts`.
@@ -9,6 +16,7 @@ export type OpenAIResponseIncludable = ResponseIncludable
 export type OpenAIServiceTier = ServiceTier | "scale" | "fast" | "ultrafast"
 
 export type OpenAIOptionsInput = Omit<Options, "serviceTier"> & {
+  readonly accessPrograms?: AccessPrograms
   /** Advanced in-band compaction. The caller owns checkpoint persistence and recovery. */
   readonly contextManagement?: ContextManagement
   readonly reasoningMode?: ReasoningMode

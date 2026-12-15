@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { openai } from "@opencode/ai/providers/openai"
+import { openaiCompatible } from "@opencode/ai/providers/openai-compatible"
 import { AISDKNative } from "@opencode/core/aisdk-native"
 import { Provider } from "@opencode/core/provider"
 
@@ -22,6 +24,14 @@ function map(
 }
 
 describe("AISDKNative", () => {
+  test("keeps access programs only on the protocol that types them", () => {
+    const options = { accessPrograms: { cyber: "daybreak_blue" } }
+    const responses = openai().model("fixture", { api: "responses" })
+    const compatible = openaiCompatible({ baseURL: "https://example.invalid" }).model("fixture", { api: "responses" })
+    expect(AISDKNative.nativeOptions(options, responses.api.nativeKeys ?? [])).toEqual(options)
+    expect(AISDKNative.nativeOptions(options, compatible.api.nativeKeys ?? [])).toEqual({})
+  })
+
   test.each([
     { specifier: "aisdk:constructor", providerID: "test-provider" },
     { specifier: "aisdk:toString", providerID: "test-provider" },

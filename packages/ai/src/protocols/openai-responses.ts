@@ -4,7 +4,7 @@ import { Headers } from "effect/http"
 import { Api } from "../api.js"
 import { Protocol } from "../route/protocol.js"
 import { HttpTransport } from "../route/transport/http.js"
-import type { AIError, LLMRequest, ToolChanges, ToolDefinition, ToolEntry } from "../schema/index.js"
+import type { AIError, Json, LLMRequest, ToolChanges, ToolDefinition, ToolEntry } from "../schema/index.js"
 import { requestTTL } from "../cache-policy.js"
 import { resolveEffortUpdates } from "../effort-updates.js"
 import { toolUpdateKinds, type ToolUpdateEncoding } from "../tool-updates.js"
@@ -37,6 +37,15 @@ export const ReasoningMode = ProviderShared.knownString<"standard" | "pro">()
 export type ReasoningMode = typeof ReasoningMode.Type
 export const ReasoningContext = ProviderShared.knownString<"auto" | "current_turn" | "all_turns">()
 export type ReasoningContext = typeof ReasoningContext.Type
+
+export const CyberAccessProgram = ProviderShared.knownString<"daybreak_blue" | "daybreak_red">()
+export type CyberAccessProgram = typeof CyberAccessProgram.Type
+// Keep the JSON value type on the Promise-facing provider options independent of Effect.
+const AccessProgramValue: Schema.Codec<Json> = Schema.Json
+export const AccessPrograms = Schema.StructWithRest(Schema.Struct({ cyber: Schema.optional(CyberAccessProgram) }), [
+  Schema.Record(Schema.String, Schema.UndefinedOr(AccessProgramValue)),
+])
+export type AccessPrograms = typeof AccessPrograms.Type
 
 const ReasoningOptions = Schema.Struct({
   reasoningMode: lenient(ReasoningMode),
@@ -119,6 +128,7 @@ export type OpenAIResponsesBody = Omit<OpenResponses.OpenResponsesBody, "tools" 
     readonly context?: ReasoningContext
   }
   readonly context_management?: ReadonlyArray<{ readonly type: "compaction"; readonly compact_threshold?: number }>
+  readonly access_programs?: AccessPrograms
 }
 
 const adapter = {
@@ -275,6 +285,12 @@ const fromRequest = Effect.fn("OpenAIResponses.fromRequest")(function* (
   const management = yield* ProviderShared.validateWith(
     Schema.decodeUnknownEffect(Schema.UndefinedOr(ContextManagement)),
   )(request.native?.contextManagement)
+  const accessPrograms = request.native?.accessPrograms
+  const programs = yield* ProviderShared.validateWith(Schema.decodeUnknownEffect(Schema.UndefinedOr(AccessPrograms)))(
+    ProviderShared.isRecord(accessPrograms)
+      ? Object.fromEntries(Object.entries(accessPrograms).filter(([, value]) => value !== undefined))
+      : accessPrograms,
+  )
   const options = OpenResponsesOptions.resolve(request)
   const reasoning = Schema.decodeUnknownSync(ReasoningOptions)(request.native ?? {})
   const updates = resolveEffortUpdates(request, options.reasoningEffort)
@@ -300,6 +316,7 @@ const fromRequest = Effect.fn("OpenAIResponses.fromRequest")(function* (
         }
       : {}),
     context_management: management?.map((edit) => ({ type: edit.type, compact_threshold: edit.compactThreshold })),
+    ...(programs && Object.keys(programs).length > 0 ? { access_programs: programs } : {}),
     tools: layout.tools,
     tool_choice: OpenResponses.lowerChoice(request, options, custom, (choice) =>
       lowerToolChoice(choice, request.tools, custom),
@@ -364,7 +381,12 @@ export const protocol = Protocol.make({
   body: {
     from: fromRequest,
   },
-  nativeKeys: [...OpenResponses.nativeKeys, ...Object.keys(ReasoningOptions.fields), "contextManagement"],
+  nativeKeys: [
+    ...OpenResponses.nativeKeys,
+    ...Object.keys(ReasoningOptions.fields),
+    "contextManagement",
+    "accessPrograms",
+  ],
   stream: ResponsesHostedTools.stream(adapter, HOSTED_TOOLS, (state, event) => {
     if (event.type !== "response.reasoning_text.delta") return undefined
     return event.item_id !== undefined

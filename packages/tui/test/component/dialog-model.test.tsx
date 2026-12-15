@@ -88,6 +88,36 @@ test("opens the free models list without a connection or a configured provider",
   expect(setup.captureCharFrame()).toContain("Free models")
 })
 
+test("omits deprecated favorites and recent models from the picker", async () => {
+  await using setup = await renderLocal({
+    models: [
+      model("Current Favorite"),
+      { ...model("Retired Favorite"), status: "deprecated" },
+      model("Current Recent"),
+      { ...model("Retired Recent"), status: "deprecated" },
+    ],
+    preferences: {
+      favorite: ["Current Favorite", "Retired Favorite"].map((modelID) => ({ providerID: "provider", modelID })),
+      recent: ["Current Recent", "Retired Recent"].map((modelID) => ({ providerID: "provider", modelID })),
+    },
+    fetch: (url) => {
+      if (url.pathname === "/api/provider")
+        return json({
+          location: { directory },
+          data: [{ id: "provider", name: "Provider", activation: "enabled", package: "openai-compatible" }],
+        })
+    },
+  })
+  setup.dialog.replace(() => <DialogModel />)
+  await setup.renderOnce()
+  const frame = setup.captureCharFrame()
+  expect(frame).toContain("Favorites")
+  expect(frame).toContain("Current Favorite")
+  expect(frame).toContain("Recent")
+  expect(frame).toContain("Current Recent")
+  expect(frame).not.toContain("Retired")
+})
+
 test("checks the connection in the session location instead of the launch directory", async () => {
   const sessionDirectory = `${directory}/session`
   await using setup = await renderLocal({

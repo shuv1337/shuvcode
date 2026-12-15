@@ -31,11 +31,13 @@ type Json = Record<string, any>
 
 const source = process.argv[2] ?? "https://models.dev/experimental/v2.0/api.json"
 const catalog: Json = source.startsWith("https://") ? await (await fetch(source)).json() : await Bun.file(source).json()
+const OPENAI_RETIRED_DAYBREAK_IDS = new Set(["gpt-daybreak-blue-latest", "gpt-daybreak-red-latest"])
 
 for (const [provider, entrypoints] of Object.entries(PROVIDERS)) {
   const groups = new Map<string, string[]>()
   for (const model of Object.values<Json>(catalog[provider].models).sort((a, b) => a.id.localeCompare(b.id))) {
     if (model.type !== "chat" && model.type !== "image") continue
+    if (provider === "openai" && OPENAI_RETIRED_DAYBREAK_IDS.has(model.id)) continue
     const served = Object.entries<Json>(model.api ?? {}).flatMap(([protocol, entry]) => {
       const api = entrypoints[entry.sdk?.opencodeai]
       return api && api[1] === entry.base_url ? [{ protocol, entry, name: api[0] }] : []

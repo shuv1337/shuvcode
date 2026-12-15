@@ -321,6 +321,20 @@ describe("request option precedence", () => {
     }),
   )
 
+  it.effect("omits Responses access programs from OpenAI Chat Completions requests", () =>
+    Effect.gen(function* () {
+      const prepared = yield* compileRequest(
+        ai.request({
+          model: languageModel({ id: "gpt-4o-mini", provider: "openai", api: openaiChat }),
+          prompt: "Hi",
+          native: { accessPrograms: { cyber: "daybreak_blue" } },
+        }),
+      )
+      expect(prepared.body).not.toHaveProperty("accessPrograms")
+      expect(prepared.body).not.toHaveProperty("access_programs")
+    }),
+  )
+
   it.effect("flattens a forced choice for a namespace a tool update adds", () =>
     Effect.gen(function* () {
       const prepared = yield* compileRequest(

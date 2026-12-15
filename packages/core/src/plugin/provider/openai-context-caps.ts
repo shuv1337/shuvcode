@@ -4,10 +4,10 @@ import { Integration } from "../../integration.js"
 import { Provider } from "../../provider.js"
 import type { PluginInternal } from "../internal.js"
 import { storedCredential } from "./credential-settings.js"
+import { OpenAISubscriptionModels } from "./openai-subscription-models.js"
 import { ProviderRefresh } from "./refresh.js"
 
 const integrationID = Integration.ID.make("openai")
-const methodIDs = new Set(["chatgpt-browser", "chatgpt-headless", "chatgpt-token-sharing"])
 
 // The backend accepts each model's full input window, but larger requests use more of the ChatGPT plan. OpenAI's
 // default windows for ChatGPT plans are 272k, and 500k from gpt-6.1 on; later models are assumed to keep 500k. Astra
@@ -23,7 +23,7 @@ export const OpenAIContextCapsPlugin = define({
     const load = Effect.fn("OpenAIContextCapsPlugin.load")(function* () {
       const { credential } = yield* storedCredential(ctx, integrationID)
       const previous = signedIn
-      signedIn = credential?.type === "oauth" && methodIDs.has(credential.methodID)
+      signedIn = OpenAISubscriptionModels.isSubscription(credential)
       return signedIn !== previous
     })
 

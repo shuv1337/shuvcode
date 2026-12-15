@@ -5,11 +5,13 @@ import { ai, AIError, HttpContext, Message } from "@opencode/ai/effect"
 import { compileRequest } from "@opencode/ai/testing"
 import { describe, expect } from "bun:test"
 // import { DateTime, Deferred, Effect, Schedule } from "effect"
-import { Effect, Schedule } from "effect"
+import { Effect, Option, Schedule } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import { App } from "@opencode/core/app"
+import { Config } from "@opencode/core/config"
+import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { KV } from "@opencode/core/kv"
@@ -22,6 +24,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { ChatGPTPlugin, refresh, revoke, verifyIDToken } from "@opencode/core/plugin/provider/chatgpt"
 import { OpenAIPlugin } from "@opencode/core/plugin/provider/openai"
+import { OpenAISubscriptionModels } from "@opencode/core/plugin/provider/openai-subscription-models"
 import { Provider } from "@opencode/core/provider"
 import { SessionRunnerRetry } from "@opencode/core/session/runner/retry"
 import { toSessionError } from "@opencode/core/session/to-session-error"
@@ -911,12 +914,42 @@ describe("ChatGPTPlugin", () => {
           subscriptionCatalog({ current: { "openai-chatgpt": ["gpt-6-sol", "gpt-7"] } }),
         ),
       )
+      const plugin = yield* Plugin.Service
+      const host = yield* PluginHost.make(plugin, "test")
+      const alias = "gpt-6-sol-daybreak-blue"
+      const document = Option.getOrThrow(
+        Config.parseInline(
+          JSON.stringify({
+            providers: {
+              openai: {
+                models: { [alias]: { modelID: "gpt-6-sol", settings: { accessPrograms: { cyber: "daybreak_blue" } } } },
+              },
+            },
+          }),
+        ),
+      )
+      yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer([document])))
+      yield* OpenAISubscriptionModels.AccessProgramsPlugin.effect(host)
+      expect(required(yield* models.get(Provider.ID.openai, Model.ID.make(alias))).enabled).toBe(false)
       expect(
         (yield* models.available())
           .filter((model) => model.providerID === Provider.ID.openai)
           .map((model) => model.id)
           .sort(),
       ).toEqual([Model.ID.make("gpt-6-sol"), Model.ID.make("gpt-7")])
+
+      const program = { cyber: "daybreak_blue" }
+      for (const openai of [
+        { settings: { accessPrograms: program } },
+        { settings: { access_programs: program } },
+        { body: { access_programs: program } },
+      ]) {
+        yield* Effect.gen(function* () {
+          const document = Option.getOrThrow(Config.parseInline(JSON.stringify({ providers: { openai } })))
+          yield* ConfigProviderPlugin.Plugin.effect(host).pipe(Effect.provide(Config.testLayer([document])))
+          expect((yield* models.available()).filter((model) => model.providerID === Provider.ID.openai)).toEqual([])
+        }).pipe(Effect.scoped)
+      }
     }),
   )
 
