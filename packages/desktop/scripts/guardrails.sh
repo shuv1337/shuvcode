@@ -11,6 +11,7 @@
 #   - scripts/guardrails/office-engine-revision.mjs (the office engine's inputs change only together with OFFICE_ENGINE_REVISION)
 #   - scripts/guardrails/cursor-allow.mjs (every cursor the app sets is in scripts/cursor-allow.txt with the official line that justifies it)
 #   - scripts/guardrails/private-strings.mjs (no private tailnet hosts, CGNAT IPs, personal home paths, or machine hostname guards in scripts/JSON/TS)
+#   - scripts/guardrails/fork-boundary.mjs (Shuvcode canonical identity, compatibility boundaries, and fork deltas)
 #
 # Slow compile/lint checks remain separate:
 #   - scripts/clippy.sh

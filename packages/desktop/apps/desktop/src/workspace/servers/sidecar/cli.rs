@@ -1,12 +1,4 @@
-//! Resolves, stages, and cleans up the opencode CLI executable used to run
-//! opencode serve --service (packages/desktop/src/main/service/desktop-cli.ts,
-//! desktop-cli-state.ts, cli-version.ts, cli-stages.ts).
-//!
-//! When a bundled opencode-cli is shipped alongside the app, it is resolved, version-checked,
-//! and atomically staged into <data>/cli/<version>-<arch>/ identically to official Desktop.
-//! Until release packaging bundles opencode-cli, resolution falls back cleanly to the user's
-//! installed opencode binary (on PATH / login-shell PATH, ~/.opencode/bin,
-//! ~/.bun/bin, ~/.local/bin) or official OpenCode Desktop's staged/bundled CLI.
+//! Resolve the Shuvcode CLI only, never another desktop’s staged or bundled CLI.
 
 #![forbid(unsafe_code)]
 
@@ -21,7 +13,7 @@ use opencode_servers::sidecar::ConnectMode;
 
 /// Canonical internal error returned when no OpenCode CLI executable can be resolved.
 pub(super) const ERR_CLI_NOT_FOUND: &str =
-    "OpenCode CLI executable not found. Install OpenCode or run opencode serve --service.";
+    "Shuvcode CLI not found. Install shuvcode from npm.";
 
 /// The first --version after an update can take several seconds while antivirus scans it
 /// (desktop-cli.ts:17).
@@ -118,7 +110,7 @@ pub(super) fn resolve_fast(env: &BTreeMap<String, String>, isolated: bool) -> Op
     if let Some(bundled) = find_bundled_cli(isolated) {
         return Some(vec![bundled.to_string_lossy().into_owned()]);
     }
-    find_system_or_official_cli(env)
+    find_system_cli(env)
 }
 
 /// Fast non-spawning CLI version lookup for `Server.Version()`: returns the cached resolved
@@ -168,7 +160,7 @@ fn dev_executable_name() -> &'static str {
 }
 
 fn cli_binary_name() -> &'static str {
-    if cfg!(windows) { "opencode.exe" } else { "opencode" }
+    if cfg!(windows) { "shuvcode.exe" } else { "shuvcode" }
 }
 
 fn current_arch() -> &'static str {
@@ -295,8 +287,8 @@ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<Re
         });
     }
 
-    // 3. System-installed opencode CLI or official OpenCode Desktop's CLI.
-    if let Some(command) = find_system_or_official_cli(env) {
+    // 3. System-installed Shuvcode CLI.
+    if let Some(command) = find_system_cli(env) {
         return Ok(ResolvedCli { version: None, command, staged_binary: None, bundled: false });
     }
 
@@ -312,19 +304,18 @@ fn find_bundled_cli(isolated: bool) -> Option<PathBuf> {
     if let Some(contents) = exe_dir.parent() {
         candidates.push(contents.join("Resources").join(name));
     }
-    candidates.push(exe_dir.join(name));
     #[cfg(target_os = "linux")]
     if let Some(prefix) = exe_dir.parent() {
-        if let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) {
-            candidates.push(prefix.join("share").join(stem).join(name));
-        }
-        if build_channel() == "stable" {
-            candidates.push(prefix.join("share").join("opencode").join(name));
-        } else {
-            candidates.push(prefix.join("share").join("opencode-dev").join(name));
-        }
-        candidates.push(prefix.join("share").join("opencode-rune").join(name));
+        let slug = match build_channel() {
+            "stable" => "shuvcode-rune",
+            "dev" => "shuvcode-rune-dev",
+            "beta" => "shuvcode-rune-beta",
+            _ => "shuvcode-rune-local",
+        };
+        candidates.push(prefix.join("share").join(slug).join(name));
     }
+    #[cfg(not(target_os = "linux"))]
+    candidates.push(exe_dir.join(name));
     candidates.into_iter().find(|p| p.is_file())
 }
 
@@ -417,9 +408,8 @@ fn stage_cli(source: &Path, version: &str) -> Result<PathBuf, String> {
     Ok(destination)
 }
 
-/// Looks up the user's installed opencode CLI (resolved PATH, standard install dirs, then
-/// official OpenCode Desktop's staged/bundled CLI).
-fn find_system_or_official_cli(env: &BTreeMap<String, String>) -> Option<Vec<String>> {
+/// Search PATH and standalone Shuvcode install locations.
+fn find_system_cli(env: &BTreeMap<String, String>) -> Option<Vec<String>> {
     let current_exe = std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok());
     let current_exe = current_exe.as_deref();
     // 1. Search PATH (using the login-shell PATH loaded on Unix).
@@ -433,31 +423,24 @@ fn find_system_or_official_cli(env: &BTreeMap<String, String>) -> Option<Vec<Str
     let bin_name = cli_binary_name();
     let mut candidates = Vec::new();
     if let Some(home) = rune::dirs::home_from(|k| std::env::var_os(k)) {
-        candidates.push(home.join(".opencode").join("bin").join(bin_name));
         candidates.push(home.join(".bun").join("bin").join(bin_name));
         candidates.push(home.join(".local").join("bin").join(bin_name));
     }
     #[cfg(target_os = "macos")]
     {
-        candidates.push(PathBuf::from("/opt/homebrew/bin/opencode"));
-        candidates.push(PathBuf::from("/usr/local/bin/opencode"));
+        candidates.push(PathBuf::from("/opt/homebrew/bin/shuvcode"));
+        candidates.push(PathBuf::from("/usr/local/bin/shuvcode"));
     }
     #[cfg(target_os = "linux")]
     {
-        candidates.push(PathBuf::from("/usr/local/bin/opencode"));
-        candidates.push(PathBuf::from("/usr/bin/opencode"));
+        candidates.push(PathBuf::from("/usr/local/bin/shuvcode"));
+        candidates.push(PathBuf::from("/usr/bin/shuvcode"));
     }
     if let Some(found) = candidates.into_iter().find(|p| p.is_file() && !is_desktop_self_or_packaged_gui(p, current_exe)) {
         return Some(command_for_path(&found));
     }
 
-    // 3. Official OpenCode Desktop's staged CLI (<official_userData>/cli/<newest>/opencode-cli).
-    if let Some(staged) = find_official_staged_cli() {
-        return Some(command_for_path(&staged));
-    }
-
-    // 4. Official OpenCode Desktop's bundled app resources.
-    find_official_app_cli().map(|p| command_for_path(&p))
+    None
 }
 
 /// The desktop app's own executable, or the packaged desktop's `<prefix>/bin/opencode` (the Linux
@@ -496,7 +479,7 @@ fn search_path(path_var: &str, current_exe: Option<&Path>) -> Option<Vec<String>
         }
         #[cfg(windows)]
         if fallback_cmd.is_none() {
-            for ext in ["opencode.cmd", "opencode.bat"] {
+            for ext in ["shuvcode.cmd", "shuvcode.bat"] {
                 let candidate = dir.join(ext);
                 if candidate.is_file() {
                     fallback_cmd = Some(candidate);
@@ -521,47 +504,4 @@ fn command_for_path(path: &Path) -> Vec<String> {
         }
     }
     vec![s]
-}
-
-fn find_official_staged_cli() -> Option<PathBuf> {
-    let exe_name = executable_name();
-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
-    for dir in crate::dirs::official() {
-        let cli_root = dir.join("cli");
-        let Ok(entries) = std::fs::read_dir(&cli_root) else { continue };
-        for entry in entries.flatten() {
-            let candidate = entry.path().join(exe_name);
-            let Ok(meta) = std::fs::metadata(&candidate) else { continue };
-            if !meta.is_file() {
-                continue;
-            }
-            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            if best.as_ref().is_none_or(|(prev, _)| modified > *prev) {
-                best = Some((modified, candidate));
-            }
-        }
-    }
-    best.map(|(_, path)| path)
-}
-
-fn find_official_app_cli() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    #[cfg(target_os = "macos")]
-    for app in ["OpenCode.app", "OpenCode Beta.app", "OpenCode Dev.app"] {
-        candidates.push(PathBuf::from("/Applications").join(app).join("Contents/Resources/opencode-cli"));
-        if let Some(home) = rune::dirs::home_from(|k| std::env::var_os(k)) {
-            candidates.push(home.join("Applications").join(app).join("Contents/Resources/opencode-cli"));
-        }
-    }
-    #[cfg(windows)]
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        for app in ["OpenCode", "OpenCode Beta", "OpenCode Dev"] {
-            candidates.push(local.join("Programs").join(app).join("resources").join("opencode-cli.exe"));
-        }
-    }
-    #[cfg(target_os = "linux")]
-    for dir in ["/opt/OpenCode", "/opt/OpenCode Beta", "/opt/OpenCode Dev"] {
-        candidates.push(PathBuf::from(dir).join("resources").join("opencode-cli"));
-    }
-    candidates.into_iter().find(|p| p.is_file())
 }

@@ -2,6 +2,8 @@ use super::*;
 use opencode_i18n::t;
 use rune_kit::{ButtonVariant, ScrollBar, ScrollBarStyle};
 
+// shuv1337 fork: Home's All hosts list.
+pub(crate) mod all_hosts;
 pub(crate) mod fold;
 pub(crate) mod browse;
 pub(crate) mod list;
@@ -156,7 +158,12 @@ pub(crate) fn home(s: &App, p: &Pal, [panel_w, panel_h]: [f32; 2], window: [f32;
     );
     let grid = rune::region_with("home-grid", grid_inputs, || {
         let selected = s.home_selected();
-        let sessions = sessions_column(s, p, selected, tier, scope, column_w, window_h);
+        // shuv1337 fork: read the tracked All hosts selection inside the grid region.
+        let sessions = if all_hosts::shown(s) {
+            all_hosts::sessions_column(s, p, tier, column_w, scope, selected)
+        } else {
+            sessions_column(s, p, selected, tier, scope, column_w, window_h)
+        };
         match tier {
             _ if scope => col().key("home-grid").w_full().max_w(SCOPED_MAX).px(pad).child(sessions),
             Tier::Wide => row().key("home-grid").w_full().max_w(GRID_MAX).px(pad).gap(GRID_GAP).child(projects::column(s, p, selected, true, panel_h)).child(sessions),
@@ -469,7 +476,7 @@ pub(crate) fn home_modifiers(s: &mut App, mods: rune::Mods, tx: &mut Tx) {
 
 /// `--service` writes the server's address and password to `service.json`, where the app finds them;
 /// a plain `opencode serve` (2.x) makes up a password the app can't know, and shows Signed out.
-const SERVE_CMD: &str = "opencode serve --service";
+const SERVE_CMD: &str = "shuvcode service start";
 
 fn no_server_home(s: &App, p: &Pal) -> El {
     let addr = match (&s.launch.story_addr, &*s.source) {

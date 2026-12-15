@@ -219,8 +219,13 @@ pub fn parse_integration(v: &Value) -> Integration {
     }
 }
 
+/// Keep the disabled Agent SDK out of every provider, integration and model list.
+pub fn hidden_provider(id: &str) -> bool {
+    matches!(id, "claude-agent" | "opencode.provider.claude-agent")
+}
+
 pub fn parse_integrations(v: &Value) -> Vec<Integration> {
-    list(v).iter().map(parse_integration).collect()
+    list(v).iter().filter(|v| !v["id"].as_str().is_some_and(hidden_provider)).map(parse_integration).collect()
 }
 
 fn parse_method(v: &Value) -> Option<Method> {

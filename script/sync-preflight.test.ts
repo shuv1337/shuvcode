@@ -6,11 +6,11 @@ import {
   brandViolations,
   catalogViolations,
   classifyConflict,
+  desktopBoundary,
   desktopQuarantined,
   hasUpstreamBrand,
   invariantViolations,
   manifestVersion,
-  matchesRuneTree,
   parseWeaveWarnings,
   pinnedTarget,
   resolveIdentityHunks,
@@ -39,26 +39,17 @@ function fixtureGit(cwd: string) {
 }
 
 describe("sync preflight", () => {
-  test("only the pinned Rune tree qualifies for installer quarantine", async () => {
+  test("the Rune boundary must exist and pass in the desktop workspace", async () => {
     const temporary = fileURLToPath(new URL("../tmp/", import.meta.url))
     mkdirSync(temporary, { recursive: true })
     const cwd = mkdtempSync(join(temporary, "sync-rune-"))
-    const git = fixtureGit(cwd)
     try {
-      git("init")
-      const path = join(cwd, "packages/desktop/Cargo.toml")
-      await Bun.write(path, "[workspace]\n")
-      git("add", ".")
-      git("commit", "-m", "baseline")
-      const tree = git("rev-parse", "HEAD:packages/desktop")
-      expect(matchesRuneTree(cwd, tree)).toBe(true)
-      await Bun.write(join(cwd, "packages/desktop/install"), "new installer")
-      expect(matchesRuneTree(cwd, tree)).toBe(false)
-      rmSync(join(cwd, "packages/desktop/install"))
-      await Bun.write(path, "changed")
-      expect(matchesRuneTree(cwd, tree)).toBe(false)
-      git("add", ".")
-      expect(matchesRuneTree(cwd, tree)).toBe(false)
+      const path = join(cwd, "packages/desktop/scripts/guardrails/fork-boundary.mjs")
+      expect((await desktopBoundary(cwd))[0]).toContain("missing fork boundary")
+      await Bun.write(path, 'console.error("identity mismatch"); process.exit(1)')
+      expect((await desktopBoundary(cwd))[0]).toContain("identity mismatch")
+      await Bun.write(path, 'if (!process.cwd().endsWith("desktop")) process.exit(1)')
+      expect(await desktopBoundary(cwd)).toEqual([])
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }

@@ -696,17 +696,12 @@ function grepFiles(pattern: string, scope: string[]) {
   return paths(run(["git", "grep", "--untracked", "-IlzE", "-e", pattern, "--", ...scope], { allow: [0, 1] }).stdout)
 }
 
-// Temporary until Rune has a fork boundary. Compare the index and working tree separately so
-// neither an unstaged edit nor a new file can ride along with the quarantined upstream installers.
-const runeTree = "77f0804ab5a074c0c2c8d25a73bc963f12aebe01" // 9898e5b273:packages/desktop
-export function matchesRuneTree(cwd: string, expected: string) {
-  // An unresolved merge or a deleted workspace has no tree to compare.
-  const tree = run(["git", "write-tree", "--prefix=packages/desktop/"], { cwd, allow: [0, 128] })
-  return (
-    tree.stdout.trim() === expected &&
-    !run(["git", "diff", "--name-only", "--", "packages/desktop"], { cwd }).stdout &&
-    !run(["git", "ls-files", "--others", "--exclude-standard", "--", "packages/desktop"], { cwd }).stdout
-  )
+export async function desktopBoundary(cwd = root) {
+  const workspace = join(cwd, "packages/desktop")
+  const script = "scripts/guardrails/fork-boundary.mjs"
+  if (!(await Bun.file(join(workspace, script)).exists())) return [`packages/desktop/${script}: missing fork boundary`]
+  const result = Bun.spawnSync([process.execPath, script], { cwd: workspace, stdin: "ignore" })
+  return result.exitCode === 0 ? [] : [`packages/desktop/${script}: fork boundary failed\n${result.stderr.toString().trim()}`]
 }
 
 export function desktopQuarantined(text: string, publish: string) {
@@ -744,8 +739,7 @@ async function gate(since: string) {
   const quarantined =
     (await desktop.exists()) && (await publish.exists()) && desktopQuarantined(await desktop.text(), await publish.text())
   if (!quarantined) failures.push(".github/workflows: stable Desktop packaging must fail closed before npm staging")
-  const baseline = matchesRuneTree(root, runeTree)
-  if (!baseline) failures.push("packages/desktop: expected the exact Rune baseline from 9898e5b273")
+  failures.push(...(await desktopBoundary()))
   for (const path of new Set(fileChecks.map(([path]) => path))) {
     const file = Bun.file(join(root, path))
     failures.push(
@@ -804,18 +798,16 @@ async function gate(since: string) {
     "packages/desktop",
     ...shipped,
   ])) {
-    if (baseline && quarantined && path.startsWith("packages/desktop/")) continue
     failures.push(`${path}: upstream curl installer`)
   }
   for (const path of grepFiles(
     String.raw`(~|\$\{?HOME\}?)/["']?\.opencode(/|["'])|["']\.opencode/(bin|desktop-ssh)|["']\.opencode["'],[[:space:]]*["'](bin|desktop-ssh)|homedir\(\),[[:space:]]*["']\.opencode["']`,
     ["packages/desktop", "packages/cli", ...shipped],
   )) {
-    if (baseline && quarantined && path.startsWith("packages/desktop/")) continue
     failures.push(`${path}: remote install uses the upstream home directory`)
   }
 
-  failures.push(...(await brandFailures(since, baseline && quarantined)))
+  failures.push(...(await brandFailures(since)))
   for (const args of [[], ["--cached"]]) {
     const diff = run(["git", "diff", "--no-color", "--check", ...args], { allow: [0, 2] })
     failures.push(...diff.stdout.split("\n").filter((line) => /^.+:\d+: /.test(line)))
@@ -825,10 +817,9 @@ async function gate(since: string) {
   return { since, failures: [...new Set(failures)].sort(), gitleaks: leaks.status }
 }
 
-async function brandFailures(since: string, baseline: boolean) {
+async function brandFailures(since: string) {
   const failures: string[] = []
   const copyPaths = [...brandPaths, ":(exclude,glob)**/*.test.*"]
-  if (baseline) copyPaths.push(":(exclude)packages/desktop")
   const linesByPath = new Map<string, Set<number>>()
   for (const line of addedLines(since, copyPaths)) {
     const lines = linesByPath.get(line.path) ?? new Set<number>()

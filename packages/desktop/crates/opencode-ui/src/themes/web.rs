@@ -1,7 +1,7 @@
 //! Lazy `wasm32` loader for `themes.json` (~332 KiB).
 //!
-//! Frame 1 paints the default `oc-2` theme immediately from `palette.rs`'s embedded `theme.json`
-//! plus `oc-2`'s compact overlay tokens below, while bundled non-default theme `(id, name)`
+//! Frame 1 can paint the embedded S2Code Dark default and OpenCode base immediately, while
+//! the other bundled theme `(id, name)`
 //! headers keep saved theme preferences and Settings › Appearance swatches intact. The full
 //! `themes.json` catalog is fetched asynchronously on demand via an explicit state machine and
 //! wakes the window once parsed.
@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use super::{AssetJson, DEFAULT, GENERATION, Head, Info, LIST, Tokens};
+use super::{AssetJson, BASE, FORK_THEMES, GENERATION, Head, Info, LIST, Tokens, picker_order, static_entries};
 
 const THEMES_URL: &str = "themes.json";
 /// Upper bound on fetched `themes.json` bytes (~332 KiB in practice).
@@ -161,8 +161,8 @@ fn default_oc2_tokens() -> Tokens {
 }
 
 pub(super) fn initial_desktop() -> Vec<Arc<Info>> {
-    std::iter::once(Arc::new(Info {
-        id: DEFAULT.into(),
+    let mut list: Vec<_> = std::iter::once(Arc::new(Info {
+        id: BASE.into(),
         name: "OpenCode".into(),
         plugin_owned: false,
         tokens: default_oc2_tokens(),
@@ -175,7 +175,10 @@ pub(super) fn initial_desktop() -> Vec<Arc<Info>> {
             tokens: Tokens::Pending,
         })
     }))
-    .collect()
+    .chain(static_entries(FORK_THEMES))
+    .collect();
+    picker_order(&mut list);
+    list
 }
 
 pub(super) fn raw_bytes() -> usize {
@@ -307,20 +310,20 @@ fn parse_fetched(raw: Arc<str>) -> Option<Vec<Arc<Info>>> {
         },
         read: RwLock::new(None),
     };
-    let default = list
+    let base = list
         .iter()
-        .find(|(h, _)| h.id == DEFAULT)
+        .find(|(h, _)| h.id == BASE)
         .map_or_else(default_oc2_tokens, |(_, range)| asset(range.clone()));
-    Some(
+    let mut entries: Vec<_> =
         std::iter::once(Arc::new(Info {
-            id: DEFAULT.into(),
+            id: BASE.into(),
             name: "OpenCode".into(),
             plugin_owned: false,
-            tokens: default,
+            tokens: base,
         }))
         .chain(
             list.into_iter()
-                .filter(|(h, _)| h.id != DEFAULT)
+                .filter(|(h, _)| h.id != BASE)
                 .map(|(h, range)| {
                     Arc::new(Info {
                         id: h.id,
@@ -330,8 +333,10 @@ fn parse_fetched(raw: Arc<str>) -> Option<Vec<Arc<Info>>> {
                     })
                 }),
         )
-        .collect(),
-    )
+        .chain(super::desktop().iter().filter(|info| info.id != BASE && !info.is_pending()).cloned())
+        .collect();
+    picker_order(&mut entries);
+    Some(entries)
 }
 
 fn apply_loaded_catalog(loaded: Vec<Arc<Info>>) {

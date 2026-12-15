@@ -21,6 +21,9 @@
 
 #![forbid(unsafe_code)]
 
+// shuv1337 fork: Home's All hosts list reads each parked server's copy.
+pub(crate) mod all_hosts;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;

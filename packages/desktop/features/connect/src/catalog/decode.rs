@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 
+use opencode_kit::integration::hidden_provider;
 use opencode_kit::integration::{
     Connection, ConnectionStatus, Field, FieldKind, FieldOption, Integration, Method, MethodKind,
     When,
@@ -16,6 +17,7 @@ pub fn parse_providers(v: &Value) -> Vec<ProviderInfo> {
         .or_else(|| v.as_array())
         .into_iter()
         .flatten()
+        .filter(|p| !p["id"].as_str().is_some_and(hidden_provider) && !p["integrationID"].as_str().is_some_and(hidden_provider))
         .map(|p| ProviderInfo {
             id: p["id"].as_str().unwrap_or_default().to_owned(),
             name: p["name"].as_str().unwrap_or_default().to_owned(),
@@ -40,6 +42,7 @@ pub(crate) fn read_providers_array(sc: &mut JsonScanner<'_>, depth: usize) -> Re
             }
             Ok(())
         })?;
+        if id.as_deref().is_some_and(hidden_provider) || integration.as_deref().is_some_and(hidden_provider) { return Ok(()); }
         if let Some(id_s) = id.as_deref() {
             write_slim_provider_item(&mut arr, id_s, name.as_deref(), integration.as_deref())
                 .map_err(|e| e.to_string())?;
@@ -60,7 +63,8 @@ pub(crate) fn read_integrations_array(sc: &mut JsonScanner<'_>, depth: usize) ->
     let mut out = Vec::new();
     sc.read_array(depth, |sc, d| {
         if sc.peek() == Some(b'{') {
-            out.push(read_integration(sc, d)?);
+            let item = read_integration(sc, d)?;
+            if !hidden_provider(&item.id) { out.push(item); }
         } else {
             sc.skip_value(d)?;
             out.push(Integration::default());

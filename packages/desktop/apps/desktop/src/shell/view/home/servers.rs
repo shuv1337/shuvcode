@@ -27,10 +27,12 @@ pub(super) fn grouped(s: &App) -> bool {
 /// then, past a hairline, its sign-in button or its projects. `width` is a row's.
 pub(super) fn groups(s: &App, p: &Pal, dropdown: bool, width: f32) -> El {
     let sel = home_state::selection(s);
-    let mut list = col().key("home-servers").w_full().gap(if dropdown { 4.0 } else { 16.0 });
+    // shuv1337 fork: the All hosts row heads the groups; while it's chosen no server or project is.
+    let all_hosts = super::all_hosts::shown(s);
+    let mut list = col().key("home-servers").w_full().gap(if dropdown { 4.0 } else { 16.0 }).children(super::all_hosts::row_view(s, p));
     for v in &s.kernel.slots.get(&crate::projects::HOME_STATE).servers {
         let collapsed = home_state::collapsed(&v.key);
-        let selected = sel.server.as_ref() == Some(&v.key) && sel.directory.is_none();
+        let selected = !all_hosts && sel.server.as_ref() == Some(&v.key) && sel.directory.is_none();
         let mut group = col().key(["home-server-", v.key.as_str()].concat()).w_full().gap(4.0).child(server_row(s, p, v, selected, collapsed));
         let signing = v.sign_in_required() || v.connecting();
         let projects = projects_of(s, v);
@@ -39,7 +41,7 @@ pub(super) fn groups(s: &App, p: &Pal, dropdown: bool, width: f32) -> El {
         } else if v.healthy() && !projects.is_empty() && !collapsed {
             let mut rows = col().key("projects").w_full().gap(4.0);
             for proj in &projects {
-                let active = sel.server.as_ref() == Some(&v.key) && sel.directory.as_deref().is_some_and(|d| same_dir(d, &proj.directory));
+                let active = !all_hosts && sel.server.as_ref() == Some(&v.key) && sel.directory.as_deref().is_some_and(|d| same_dir(d, &proj.directory));
                 rows = rows.child(super::projects::project_row(s, p, &v.key, proj, active, width));
             }
             group = group.child(hairline(p)).child(rows);
@@ -57,7 +59,7 @@ fn projects_of(s: &App, v: &ServerView) -> Vec<model::Project> {
     v.projects.clone()
 }
 
-fn same_dir(a: &str, b: &str) -> bool {
+pub(super) fn same_dir(a: &str, b: &str) -> bool {
     opencode_servers::home::same_directory_key(a) == opencode_servers::home::same_directory_key(b)
 }
 
@@ -218,6 +220,8 @@ fn focus(s: &mut App, key: &ServerKey, tx: &mut Tx) {
     if authenticate(s, key, tx) {
         return;
     }
+    // shuv1337 fork: choosing a server leaves All hosts.
+    super::all_hosts::leave(s);
     home_state::focus(s, key);
     super::picked(s, tx);
 }

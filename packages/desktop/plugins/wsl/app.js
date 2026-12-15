@@ -214,12 +214,12 @@ module.exports = plugin.defineApp((ctx) => {
         return [null, null, installedErr || onlineErr];
     }
 
-    // Can the distro run commands, and does it have bash and curl.
+    // Can the distro run commands, and does it have bash and npm.
     async function probeDistro(name) {
         const [out, err] = await wsl(runtime.inDistro(["/bin/true"], name), runtime.TIMEOUT);
         const failure = out ? runtime.failed(out, I18n.T("error.executeDistro")) : err;
         if (failure) {
-            return { name, canExecute: false, hasBash: false, hasCurl: false, error: failure };
+            return { name, canExecute: false, hasBash: false, hasCliOrNpm: false, error: failure };
         }
         async function has(tool) {
             const [o] = await wsl(
@@ -228,7 +228,7 @@ module.exports = plugin.defineApp((ctx) => {
             );
             return o !== null && o.ok && runtime.summarize(o.stdout) === "yes";
         }
-        return { name, canExecute: true, hasBash: await has("bash"), hasCurl: await has("curl") };
+        return { name, canExecute: true, hasBash: await has("bash"), hasCliOrNpm: await has("npm") || await has("shuvcode") };
     }
 
     // Where the distro's OpenCode is and what version it runs. Any version that runs will do.
@@ -305,7 +305,7 @@ module.exports = plugin.defineApp((ctx) => {
     }
 
     async function installCli(distro, attempt) {
-        const script = runtime.installScript(Server.Version() || "");
+        const script = runtime.installScript();
         if (!script) {
             dispatch({ type: "job.failed", distro, attempt, message: I18n.T("error.installOpencode") });
             return;

@@ -1,6 +1,6 @@
 // The Pairing plugin's app half (Desktop's `main.ts`): once per process. Remote access is a
-// setting of the background service, so it changes through `opencode service` as `opencode
-// pair --remote` changes it, one command at a time (`service.js`). Keep screen active holds the
+// setting of the background service, read through `shuvcode service get remote` one request at
+// a time (`service.js`). Keep screen active holds the
 // display awake (`Power.KeepAwake`) while the app runs, from launch when the remembered setting
 // is on. Windows reach it through the `pairing` contract: a request returns a call id, and its
 // outcome lands in `results` under it.
@@ -11,6 +11,7 @@ const service = require("./service");
 const RESULTS_KEPT = 64;
 
 module.exports = plugin.defineApp((ctx) => {
+    const App = ctx.GetService("App");
     const Process = ctx.GetService("Process");
     const Store = ctx.GetService("Store");
     const Contracts = ctx.GetService("Contracts");
@@ -73,21 +74,28 @@ module.exports = plugin.defineApp((ctx) => {
             finish(effect.call, effect.value ?? null, null);
         } else if (effect.type === "reject") {
             finish(effect.call, null, effect.message);
-        } else {
+        } else if (effect.type === "read") {
             const attempt = effect.attempt;
-            const args = effect.args;
             task.spawn(async () => {
-                const all = ["service", ...args];
-                // The desktop host resolves bare "opencode" to the bundled/staged CLI and its service
-                // environment, matching Desktop's `ctx.cli` (`packages/gui-plugins/src/pairing/main.ts:76-81`).
-                const out = await Process.RunAsync({ program: "opencode", args: all, timeout: effect.timeout });
+                // shuv1337 fork: a bare `opencode` can launch the official Linux desktop when
+                // CLI resolution finds no standalone CLI. Use only the host-resolved command.
+                const cli = App.CliCommand();
+                if (!cli || !cli.program) {
+                    dispatch({ type: "failed", attempt, message: "Shuvcode CLI not found" });
+                    return;
+                }
+                const out = await Process.RunAsync({
+                    program: cli.program,
+                    args: [...cli.args, "service", "get", "remote"],
+                    timeout: effect.timeout,
+                });
                 if (out.ok) {
                     dispatch({ type: "succeeded", attempt, stdout: (out.stdout || "").trim() });
                     return;
                 }
                 const message = out.error || (out.timedOut ? "timed out" : `exit code ${out.code}`);
                 Console.Error(
-                    `[pairing] service command failed: ${args.join(" ")}: ${message} ${(out.stderr || "").trim()}`
+                    `[pairing] service get remote failed: ${message} ${(out.stderr || "").trim()}`
                 );
                 dispatch({ type: "failed", attempt, message });
             });
@@ -114,23 +122,18 @@ module.exports = plugin.defineApp((ctx) => {
         publish();
     }
 
-    // `remote` reads the setting; `setRemote` turns it on or off (`{enabled, restart}`);
+    // `remote` reads the setting; `setRemote` reports that this app does not manage the service.
     // `setScreen` holds or releases the display (`{enabled}`) and remembers the choice.
     function request(kind, payload) {
         calls += 1;
         const call = calls;
         if (kind === "remote") {
-            dispatch({ type: "requested", call, request: { kind: "get-remote" } });
+            dispatch({ type: "requested", call });
         } else if (kind === "setRemote") {
-            dispatch({
-                type: "requested",
-                call,
-                request: {
-                    kind: "set-remote",
-                    enabled: payload.enabled === true,
-                    restart: payload.restart === true,
-                },
-            });
+            // shuv1337 fork: never change or start a local OpenCode service (`opencode service
+            // settings` / `opencode service start`), matching `sidecar::managed() == false`.
+            finish(call, null, "Shuvcode does not manage the local service.");
+            publish();
         } else if (kind === "setScreen") {
             const enabled = payload.enabled === true;
             if (hold(enabled)) {

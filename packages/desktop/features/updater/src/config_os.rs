@@ -196,10 +196,10 @@ pub(crate) fn macos_supervisor_options() -> rune_update::macos::SupervisorOption
 #[cfg(target_os = "linux")]
 pub(crate) fn linux_package_name() -> &'static str {
     match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some("stable") => "opencode",
-        Some("dev") => "opencode-dev",
-        Some("beta") => "opencode-rune",
-        _ => "opencode-dev-local",
+        Some("stable") => "shuvcode-rune",
+        Some("dev") => "shuvcode-rune-dev",
+        Some("beta") => "shuvcode-rune-beta",
+        _ => "shuvcode-rune-local",
     }
 }
 
@@ -211,10 +211,10 @@ pub(crate) fn linux_wm_class() -> &'static str {
         return id;
     }
     match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some("stable") => "ai.opencode.desktop",
-        Some("dev") => "ai.opencode.desktop.dev",
-        Some("beta") => "opencode-rune",
-        _ => "ai.opencode.desktop.local",
+        Some("stable") => "dev.shuv.shuvcode.desktop",
+        Some("dev") => "dev.shuv.shuvcode.desktop.dev",
+        Some("beta") => "dev.shuv.shuvcode.desktop.beta",
+        _ => "dev.shuv.shuvcode.desktop.local",
     }
 }
 
@@ -226,9 +226,10 @@ fn linux_url_scheme() -> String {
         return raw.to_ascii_lowercase();
     }
     match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-        Some("stable" | "dev") => "opencode".to_owned(),
-        Some("beta") => "opencode-rune-beta".to_owned(),
-        _ => "opencode-local".to_owned(),
+        Some("stable") => "shuvcode".to_owned(),
+        Some("dev") => "shuvcode-dev".to_owned(),
+        Some("beta") => "shuvcode-beta".to_owned(),
+        _ => "shuvcode-local".to_owned(),
     }
 }
 
@@ -241,8 +242,8 @@ pub(crate) fn build_linux_config(
         .with_package_name(pkg)
         .with_wm_class(linux_wm_class())
         .with_url_scheme(linux_url_scheme())
-        .with_stage_root_prefix("opencode-rune")
-        .with_version_banner_prefix("opencode-rune")
+        .with_stage_root_prefix("shuvcode-rune")
+        .with_version_banner_prefix("shuvcode-rune")
         .with_managed_desktop_marker("X-OpenCode-Managed=true")
         .with_legacy_stage_warm_env("OPENCODE_STAGE_WARM")
         .with_appimage_inner_bin(Some(pkg.to_owned()))
@@ -283,6 +284,7 @@ pub(crate) fn linux_apply_config() -> rune_update::linux::LinuxUpdateConfig {
 
 /// Constructs the active OS platform updater backend on the background worker thread.
 pub(crate) fn make_platform() -> Option<Arc<dyn Platform>> {
+    if !fork_updater_enabled() { return None; }
     let (exe, updates) = (std::env::current_exe().ok()?, crate::updates_dir()?);
     let service = active_service_url();
     if !allowed_update_url(&service) {
@@ -330,7 +332,7 @@ pub(crate) fn make_platform() -> Option<Arc<dyn Platform>> {
                 let skip_gk = debug_skip_gatekeeper() && is_loopback_http(&service);
                 let mac_cfg = rune_update::macos::MacUpdateConfig {
                     warm: mac_warm_config(),
-                    legacy_stage_slug: Some("OpenCode-Rune".to_owned()),
+                    legacy_stage_slug: None,
                     skip_gatekeeper: skip_gk,
                     require_gatekeeper: Some(!skip_gk),
                     auto_install_env: Some("OPENCODE_RUNE_AUTO_INSTALL_ON_READY".to_owned()),
@@ -364,4 +366,9 @@ pub(crate) fn make_platform() -> Option<Arc<dyn Platform>> {
         };
         inner.map(|inner| Arc::new(LocalizedPlatform { inner }) as Arc<dyn Platform>)
     }
+}
+
+/// Shuvcode releases never use the upstream update feeds or staged installers.
+pub(crate) fn fork_updater_enabled() -> bool {
+    false
 }

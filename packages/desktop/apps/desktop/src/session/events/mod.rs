@@ -182,7 +182,7 @@ fn is_shutdown_interrupt(ty: &str, data: &Value) -> bool {
 fn event_ms(data: &Value, fallback: i64) -> i64 { data["eventCreated"].as_i64().unwrap_or(fallback) }
 
 fn reply_request_id<'a>(ty: &str, data: &'a Value) -> &'a str {
-    (if ty == "permission.replied" { &data["requestID"] } else { &data["id"] }).as_str().unwrap_or("")
+    (if matches!(ty, "permission.replied" | "permission.cancelled") { &data["requestID"] } else { &data["id"] }).as_str().unwrap_or("")
 }
 
 impl App {
@@ -510,7 +510,7 @@ impl App {
                 self.request_reads.note_sse(p.id());
                 self.add_pending(p)
             }
-            "permission.replied" | "form.replied" | "form.cancelled" => {
+            "permission.replied" | "permission.cancelled" | "form.replied" | "form.cancelled" => {
                 let rid = reply_request_id(ty, data);
                 let had_p = rune::Tracked::untracked(&self.pending).iter().any(|p| p.id() == rid);
                 let had_r = rune::Tracked::untracked(&self.requests).iter().any(|(_, r)| r == rid);

@@ -346,9 +346,10 @@ fn build_id() -> String {
     match crate::updater::build_commit() {
         Some(sha) => {
             let short = sha.get(..sha.len().min(9)).unwrap_or(sha);
-            format!("opencode-rune/{ver} ({ch}+{short})")
+            // shuv1337 fork: captures name the canonical `shuvcode-rune` slug.
+            format!("shuvcode-rune/{ver} ({ch}+{short})")
         }
-        None => format!("opencode-rune/{ver} ({ch})"),
+        None => format!("shuvcode-rune/{ver} ({ch})"),
     }
 }
 

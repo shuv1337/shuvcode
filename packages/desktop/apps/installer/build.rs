@@ -34,15 +34,15 @@ fn main() {
     let title = env("OPENCODE_RUNE_WINDOW_TITLE").unwrap_or_else(|| win_install::default_name(channel.as_deref()).into());
     let version = env("OPENCODE_RUNE_VERSION").or_else(|| env("CARGO_PKG_VERSION")).unwrap_or_default();
     let dir = std::path::PathBuf::from(env("CARGO_MANIFEST_DIR").unwrap_or_default());
-    let (icon, file_name) = if channel.as_deref() == Some("stable") {
-        ("../desktop/assets/icon-prod/icon.ico", "opencode-setup.exe")
+    let icon = if channel.as_deref() == Some("stable") {
+        "../desktop/assets/icon-prod/icon.ico"
     } else {
-        ("../desktop/assets/icon-dev/icon.ico", "opencode-dev-setup.exe")
+        "../desktop/assets/icon-dev/icon.ico"
     };
     let icon = dir.join(icon);
     let manifest = dir.join("setup.manifest");
     let description = format!("{title} Setup");
-    let resources = win_install::resources::Resources::new(&icon, &manifest, file_name, &version).names(&description, &title, win_install::PUBLISHER);
+    let resources = win_install::resources::Resources::new(&icon, &manifest, "shuvcode-rune-setup.exe", &version).names(&description, &title, win_install::PUBLISHER);
     if let Err(e) = win_install::resources::embed(&resources) {
         panic!("{e}");
     }

@@ -280,7 +280,9 @@ impl ProjectsHost for App {
     }
 
     fn open_session(&mut self, server: &ServerKey, id: &str, tx: &mut Tx) {
-        crate::servers::runtime::with_server(self, server, |s| s.open(id, tx));
+        crate::servers::runtime::switch(self, server);
+        self.clear_home_search(false, tx);
+        self.open(id, tx);
     }
 
     fn open_session_now(&mut self, id: &str, tx: &mut Tx) {
@@ -494,6 +496,8 @@ impl Feature<App> for ProjectsFeature {
         builder
             .register_slot(&REMOTE_PICKER)
             .register_slot(&HOME_STATE);
+        // shuv1337 fork: Home's All hosts list.
+        crate::view::home::all_hosts::register(builder);
         #[cfg(not(target_arch = "wasm32"))]
         builder.add_command(
             CommandEntry::<App>::from_key(

@@ -30,6 +30,7 @@ pub mod presets;
 pub mod provider_box;
 pub use opencode_search::model_search as search;
 mod shared;
+mod tier_speeds; // shuv1337 fork: infer speeds from unmarked service-tier models.
 pub mod view;
 pub mod workspace;
 

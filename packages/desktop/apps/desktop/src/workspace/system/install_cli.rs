@@ -1,5 +1,5 @@
-//! macOS `Install CLI…` app-menu action: links `/usr/local/bin/opencode` (with native macOS
-//! privilege escalation via `osascript` when needed, falling back to `~/.opencode/bin/opencode`
+//! macOS `Install CLI…` app-menu action: links `/usr/local/bin/shuvcode` (with native macOS
+//! privilege escalation via `osascript` when needed, falling back to `~/.local/bin/shuvcode`
 //! if admin elevation is unavailable) to the app bundle's `Contents/Resources/opencode-cli`.
 
 #[cfg(not(target_os = "macos"))]
@@ -38,7 +38,7 @@ mod macos {
     use crate::App;
     use crate::status_toast;
 
-    const SYSTEM_TARGET: &str = "/usr/local/bin/opencode";
+    const SYSTEM_TARGET: &str = "/usr/local/bin/shuvcode";
 
     /// Per-window CLI installer state slot.
     pub(crate) static INSTALL_CLI: Slot<InstallCli> = Slot::new();
@@ -265,7 +265,7 @@ end run"#;
         let home = rune::dirs::home_from(|k| std::env::var_os(k)).ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::NotFound, "Home directory unavailable")
         })?;
-        let target = home.join(".opencode").join("bin").join("opencode");
+        let target = home.join(".local").join("bin").join("shuvcode");
         install_symlink_direct(source, &target)?;
         Ok(target)
     }

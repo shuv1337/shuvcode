@@ -87,18 +87,9 @@ fn wake_all() {
     }
 }
 
-/// Whether this process manages its own local OpenCode background service (windowed runs with no
-/// explicit --server, OPENCODE_SERVER_URL, --no-local-server / disabled local server, --fixture,
-/// or --demo).
+/// Shuvcode connects to existing services. Their lifecycle belongs to the operator.
 pub fn managed() -> bool {
-    static ENV_ALLOWED: OnceLock<bool> = OnceLock::new();
-    let allowed = *ENV_ALLOWED.get_or_init(|| {
-        !(crate::headless()
-            || super::has_explicit_server()
-            || crate::arg("--fixture").is_some()
-            || crate::demo::requested())
-    });
-    allowed && !super::local_server_disabled()
+    false
 }
 
 /// Starts (or restarts after [`disable`]) the background service machine, matching
@@ -134,6 +125,10 @@ pub fn start() {
 /// Cancels any in-flight local service startup and stops the managed local background service
 /// off the UI thread. Never stops a reused development server.
 pub fn disable() {
+    // shuv1337 fork: hiding the local connection must never stop an independently run service.
+    if !managed() {
+        return;
+    }
     if let Some(m) = MANAGER.get() {
         let mut replies_err: Vec<(mpsc::Sender<WaiterReply>, String)> = Vec::new();
         let notice_changed = {
@@ -176,7 +171,7 @@ pub fn disable() {
             return;
         }
         if let Err(err) = service::stop(&file, service::PtyMode::Clear, service::DEFAULT_TIMING) {
-            eprintln!("opencode-rune: failed to stop local background service: {err}");
+            eprintln!("shuvcode-rune: failed to stop local background service: {err}");
         }
     });
 }
@@ -198,10 +193,7 @@ pub fn reconnect_with_tokens() -> Result<(Server, (u64, u64)), String> {
     request(true)
 }
 
-/// Resolves the OpenCode CLI command and service environment identically to [`ensure_service`]:
-/// bundled/staged `opencode-cli` first, then login-shell `PATH`, standard install locations, and
-/// official Desktop's CLI (mirroring official Desktop's `ctx.cli` in
-/// `packages/gui-plugins/src/pairing/main.ts:76-81`).
+/// Resolve a bundled Shuvcode CLI or a standalone install on the login-shell PATH.
 pub fn resolve_cli_command() -> (Option<Vec<String>>, BTreeMap<String, String>) {
     let (_, isolated) = server_flags();
     let env = shell_env::service_env(isolated);
@@ -418,7 +410,7 @@ pub fn shutdown_on_quit(stop_service: bool) {
     let env = shell_env::cached_service_env(isolated);
     let Some(file) = registration_file(false, isolated, Some(&env)) else { return };
     if let Err(err) = service::stop(&file, service::PtyMode::Clear, service::QUIT_TIMING) {
-        eprintln!("opencode-rune: failed to stop local background service on quit: {err}");
+        eprintln!("shuvcode-rune: failed to stop local background service on quit: {err}");
     }
 }
 
@@ -612,7 +604,7 @@ fn spawn_connect(attempt: Attempt, mode: ConnectMode, policy: VersionPolicy, can
             }
             Err(error) => {
                 if !cancel.load(Ordering::Acquire) && !m.disposed.load(Ordering::Acquire) {
-                    eprintln!("opencode-rune: local background service failed: {error}");
+                    eprintln!("shuvcode-rune: local background service failed: {error}");
                     let meta = if policy == VersionPolicy::RequireBundled {
                         DispatchMeta::RestartFailed(version_notice::classify_restart_error(&error))
                     } else {
@@ -641,7 +633,7 @@ fn spawn_verify(attempt: Attempt, cancel: Arc<AtomicBool>) {
             }
             Err(error) => {
                 if !cancel.load(Ordering::Acquire) && !m.disposed.load(Ordering::Acquire) {
-                    eprintln!("opencode-rune: local background service verification failed: {error}");
+                    eprintln!("shuvcode-rune: local background service verification failed: {error}");
                     dispatch(m, Event::VerifyFailed { attempt, error });
                 }
             }
@@ -689,11 +681,12 @@ fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, 
     let state = if isolated { crate::dirs::data()? } else { service::state_dir_with(var)? };
     let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|v| v == "local");
     let name = if local { "service-local.json" } else { "service.json" };
-    Some(state.join("opencode").join(name))
+    Some(state.join("shuvcode").join(name))
 }
 
 /// BackgroundService.ensure (packages/desktop/src/main/service/background-service.ts:52-156).
 fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBool) -> Result<ConnectedService, String> {
+    if !managed() { return Err("Local service is unmanaged".into()); }
     let (reuse, isolated) = server_flags();
     let mut env = shell_env::service_env(isolated);
     let resolved = cli::resolve(&env, isolated)?;
@@ -704,7 +697,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
     {
         let keys: Vec<&str> = saved.keys().map(String::as_str).collect();
         eprintln!(
-            "opencode-rune: applying saved background service env keys: {}",
+            "shuvcode-rune: applying saved background service env keys: {}",
             keys.join(", ")
         );
         shell_env::apply_saved_service_env(&mut env, saved);

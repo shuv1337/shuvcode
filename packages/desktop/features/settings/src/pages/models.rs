@@ -180,7 +180,7 @@ fn server(s: &dyn SettingsHost) -> Option<String> {
 }
 
 // `packages/app/src/providers/catalog/order.ts` (`opencode#66736`).
-pub(super) const POPULAR: [&str; 10] = ["opencode-go", "opencode", "google-ai-plan", "openai", "anthropic", "claude-agent", "github-copilot", "google", "openrouter", "vercel"];
+pub(super) const POPULAR: [&str; 9] = ["opencode-go", "opencode", "google-ai-plan", "openai", "anthropic", "github-copilot", "google", "openrouter", "vercel"];
 
 /// Groups non-speed models by provider in Desktop's order (popular providers first, then by
 /// provider display name, then by model name), optionally filtered by `query`.
@@ -193,7 +193,7 @@ pub(super) fn group_models<'a>(models: &'a [Model], query: &str) -> Vec<(String,
     // comparison), then sort stably exactly as before.
     let mut ranked: Vec<((usize, String), &Model)> = models
         .iter()
-        .filter(|m| !m.is_speed())
+        .filter(|m| !m.is_speed() && !opencode_kit::integration::hidden_provider(m.provider()))
         .filter(|m| query.is_empty() || opencode_search::model_search::score(query, &[m.group.as_ref(), m.name.as_ref(), m.id()]).is_some())
         .map(|m| (rank(m), m))
         .collect();

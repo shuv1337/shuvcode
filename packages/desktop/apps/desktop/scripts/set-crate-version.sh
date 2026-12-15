@@ -27,4 +27,4 @@ awk -v current="$current" -v version="$version" '
 mv "$root/Cargo.lock.next" "$root/Cargo.lock"
 grep -q "^version = \"$version\"" "$manifest"
 grep -A1 '^name = "opencode-desktop"$' "$root/Cargo.lock" | grep -q "^version = \"$version\"$"
-echo "Building OpenCode Desktop as $version." >&2
+echo "Building Shuvcode as $version." >&2

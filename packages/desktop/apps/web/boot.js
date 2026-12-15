@@ -135,7 +135,7 @@ const LEGACY_SW_CACHE_RE = /^rune-v2-[0-9a-f]{12}$/;
 const REDEEM_TIMEOUT_MS = 10000;
 const REDEEM_MAX_BYTES = 65536;
 const VALID_PAIR_CODE = /^[A-Za-z0-9_-]+$/;
-const THEME_COLORS = { light: '#fafafa', dark: '#080808' };
+const THEME_COLORS = { light: '#fafafa', dark: '#0c1119' };
 const THEME_KEYS = new Set([
   'opencode.global.dat:rune.settings',
   'opencode.global.dat:theme',
@@ -1270,7 +1270,7 @@ window.addEventListener('runepanic', event => {
   const card = document.createElement('div');
   card.className = 'panic-card';
   const heading = document.createElement('h2');
-  heading.textContent = 'OpenCode ran into a problem';
+  heading.textContent = 'Shuvcode ran into a problem';
   heading.style.cssText = 'margin:0 0 8px;font-size:14px;font-weight:600;color:var(--fg);';
   const body = document.createElement('p');
   body.textContent = 'Reload this tab to continue. Unsaved changes from the last few seconds may need to be re-entered.';

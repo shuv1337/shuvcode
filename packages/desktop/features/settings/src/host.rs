@@ -120,7 +120,7 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn set_theme(&mut self, id: &str, tx: &mut Tx) {
         tx.instant();
         #[cfg(target_arch = "wasm32")]
-        if id != opencode_ui::themes::DEFAULT {
+        if !matches!(id, opencode_ui::themes::BASE | opencode_ui::themes::DEFAULT) {
             opencode_ui::themes::retry_load();
         }
         let all = opencode_ui::themes::all();

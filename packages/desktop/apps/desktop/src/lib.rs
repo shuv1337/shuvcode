@@ -503,7 +503,7 @@ pub(crate) fn rune_app(spec: AppSpec<App>) -> rune::App<App> {
 pub fn run_native() {
     // Short-lived Windows self-trampoline for detached server spawning: exits before any runtime init.
     #[cfg(windows)]
-    servers::sidecar::trampoline::run_if_asked();
+    if servers::sidecar::managed() { servers::sidecar::trampoline::run_if_asked(); }
     // Before anything else starts: a macOS/Linux update helper exits here before AppKit/runtime init.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     updater::apply::run_if_asked();
@@ -559,7 +559,7 @@ pub fn run_native() {
     launch::print_version_if_asked();
     #[cfg(target_os = "macos")]
     rune::handoff::stage_warm_macos_if_asked(Some(&format!(
-        "opencode-rune {} ({})",
+        "shuvcode-rune {} ({})",
         updater::build_version(),
         updater::build_channel(),
     )));

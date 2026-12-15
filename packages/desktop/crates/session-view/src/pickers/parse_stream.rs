@@ -3,6 +3,7 @@
 //! (`Pickers::load_*_str`) and cached/fixture `&serde_json::Value` inputs through the same
 //! visitors.
 
+use opencode_kit::integration::hidden_provider;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
@@ -119,6 +120,7 @@ impl<'de> Visitor<'de> for ProvidersVisitor {
         let mut order = Vec::with_capacity(seq.size_hint().unwrap_or(0));
         while let Some(p) = seq.next_element::<WireProvider>()? {
             let Some(id) = p.id else { continue };
+            if hidden_provider(&id) || p.integration_id.as_deref().is_some_and(hidden_provider) { continue; }
             if let Some(name) = p.name && !name.is_empty() && name != id { names.insert(id.clone(), name); }
             if let Some(integration) = p.integration_id && !integration.is_empty() {
                 integrations.insert(id.clone(), integration);
@@ -471,7 +473,15 @@ map_fields!('de, WireExperimental, |map, out| {
 });
 
 #[derive(Default)]
+struct WireBody(bool);
+map_fields!('de, WireBody, |map, out| {
+    "service_tier" => out.0 = map.next_value::<Atom<'de>>()?.as_str().is_some_and(|s| !s.is_empty()),
+});
+
+#[derive(Default)]
 struct WireModel {
+    model_id: Option<String>,
+    has_tier: bool,
     id: Option<String>,
     provider_id: Option<String>,
     provider_fallback: Option<String>,
@@ -509,6 +519,8 @@ impl<'de> de::DeserializeSeed<'de> for WireModelSeed {
                 while let Some(k) = map.next_key::<KeyStr<'de>>()? {
                     match &*k {
                         "id" => m.id = map.next_value::<Atom<'de>>()?.into_string(),
+                        "modelID" => m.model_id = map.next_value::<Atom<'de>>()?.into_string(),
+                        "body" => m.has_tier = map.next_value::<WireBody>()?.0,
                         "providerID" => m.provider_id = map.next_value::<Atom<'de>>()?.into_string(),
                         "provider" => m.provider_fallback = map.next_value::<Atom<'de>>()?.into_string(),
                         "group" if self.0 => m.group = map.next_value::<Atom<'de>>()?.into_string(),
@@ -601,7 +613,10 @@ impl<'de> Visitor<'de> for ModelsVisitor<'_> {
             ModelParseMode::Fixture => HashMap::new(),
         };
 
+        let mut tiers = Vec::new();
         while let Some(entry) = seq.next_element_seed(WireModelSeed(fixture))? {
+            if entry.provider_id.as_deref().is_some_and(hidden_provider) || entry.provider_fallback.as_deref().is_some_and(hidden_provider) { continue; }
+            let explicit = entry.exp_speed.is_some() || entry.top_speed.is_some();
             let speed = entry.exp_speed.or(entry.top_speed).flatten();
             let promotion = entry.exp_promotion.or(entry.top_promotion).flatten();
             let family_arc = entry.family.as_deref().map(|fam| {
@@ -660,6 +675,10 @@ impl<'de> Visitor<'de> for ModelsVisitor<'_> {
             };
 
             if let Some(id) = entry.id.as_deref() {
+                if !explicit && let Some(idx) = listed_idx && let Some((base, _)) = id.rsplit_once('-')
+                    && (entry.has_tier || entry.model_id.as_deref() == Some(base)) {
+                    tiers.push(idx);
+                }
                 let meta_provider = entry.provider_id.as_deref().or(entry.provider_fallback.as_deref()).unwrap_or("");
                 if entry.context_limit.is_some() || entry.cost.input.is_some() || entry.cost.paid {
                     let target = match listed_idx {
@@ -677,10 +696,12 @@ impl<'de> Visitor<'de> for ModelsVisitor<'_> {
             }
         }
 
+        super::tier_speeds::infer(&models, &tiers, &mut speeds);
         if let ModelParseMode::Live { now, .. } = self.mode {
             let hidden_flags = compute_hidden(&models, &listed_aux, now);
             for (m, hidden) in models.iter_mut().zip(hidden_flags) { m.set_hidden(hidden); }
         }
+        super::tier_speeds::show_bases(&mut models, &speeds);
         Ok(Some(ParsedModels::from_streamed(models, meta_updates, speeds, promotions, families, self.providers_cid)))
     }
 }

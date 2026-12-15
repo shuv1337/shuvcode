@@ -115,8 +115,8 @@ impl crate::BrowserHost {
 
     /// Plain-language reason why no live engine can serve requests right now, if any.
     pub fn engine_unavailable_error(&self) -> Option<String> {
-        const UNSUPPORTED_MSG: &str = "The browser isn't available on this platform yet in OpenCode";
-        const NOT_INSTALLED_MSG: &str = "Browser engine isn't installed yet in OpenCode";
+        const UNSUPPORTED_MSG: &str = "The browser isn't available on this platform yet in Shuvcode";
+        const NOT_INSTALLED_MSG: &str = "Browser engine isn't installed yet in Shuvcode";
         match self.status() {
             EngineStatus::Ready => None,
             EngineStatus::Unsupported => Some(UNSUPPORTED_MSG.to_owned()),

@@ -89,6 +89,10 @@ pub fn check_with(
     s: &dyn UpdaterHost,
     done: impl FnOnce(Option<StateView>) + 'static,
 ) -> Option<Ticket> {
+    if !crate::config_os::fork_updater_enabled() {
+        done(Some(disabled_view()));
+        return None;
+    }
     let Some(service) = s.updater().service_ref() else {
         let view = if is_suppressed() {
             disabled_view()
@@ -122,6 +126,10 @@ pub fn forget_check(s: &dyn UpdaterHost, ticket: Ticket) {
 }
 
 pub fn install_with(s: &dyn UpdaterHost, done: impl FnOnce(Option<String>) + 'static) {
+    if !crate::config_os::fork_updater_enabled() {
+        done(Some(NO_UPDATER.into()));
+        return;
+    }
     let Some(service) = s
         .updater()
         .service_ref()

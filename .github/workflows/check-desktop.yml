@@ -1,0 +1,27 @@
+name: check-desktop
+
+on:
+  pull_request:
+    branches: [integration-v2]
+    paths:
+      - packages/desktop/**
+      - .github/workflows/check-desktop.yml
+  push:
+    branches: [integration-v2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guardrails:
+    if: github.repository == 'shuv1337/shuvcode'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Rune workspace and fork boundaries
+        working-directory: packages/desktop
+        run: bash scripts/guardrails.sh

@@ -52,7 +52,7 @@ function ready(state, name) {
     if (!installed || !probe || installed.version === 1) {
         return false;
     }
-    return probe.canExecute && probe.hasBash && probe.hasCurl;
+    return probe.canExecute && probe.hasBash && probe.hasCliOrNpm;
 }
 
 function selectedDistro(selected, visible, addable) {
@@ -119,7 +119,7 @@ function status(state, name, probingAddable) {
         }
         return { label: { key: "onboarding.openDistroOnce", params: { distro: name } }, tone: "warning" };
     }
-    if (!probe.hasBash || !probe.hasCurl) {
+    if (!probe.hasBash || !probe.hasCliOrNpm) {
         return { label: { key: "onboarding.distroStatus.missingTools" }, tone: "warning" };
     }
     const check = hasOwn(state.opencodeChecks, name) ? state.opencodeChecks[name] : null;

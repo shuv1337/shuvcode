@@ -277,7 +277,8 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     }
     let (current_theme, current_theme_name) = themes
         .get(opencode_ui::themes::index(&st.theme))
-        .map_or((opencode_ui::themes::DEFAULT, "OpenCode"), |t| (t.id.as_str(), t.name.as_str()));
+        // shuv1337 fork: `DEFAULT` is S2Code Dark, so its fallback name follows it.
+        .map_or((opencode_ui::themes::DEFAULT, "S2Code Dark"), |t| (t.id.as_str(), t.name.as_str()));
     let face = |family: Family| {
         let mut t = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
         t.family = family;
