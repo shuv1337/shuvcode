@@ -1491,6 +1491,7 @@ declare module "opencode:plugin" {
       model_promotions?: boolean
       model_speeds?: boolean
       full_codemode?: boolean
+      codemode_wait?: boolean
       codemode_repl?: boolean
       codemode_shell_timeout?: boolean
       codemode_agents?: boolean
@@ -1499,10 +1500,13 @@ declare module "opencode:plugin" {
       project_overlay?: boolean
       opencode_api?: boolean
       mcp_skills?: boolean
+      idle_compaction?: boolean
       compaction_jobs?: boolean
       session_tools?: boolean
       sqlite_fts?: boolean
       portkey?: boolean
+      bifrost?: boolean
+      identity_status?: boolean
       browser_stream_tunnel?: boolean
       rich_media?: boolean
       mcp_apps?: boolean
@@ -1515,6 +1519,7 @@ declare module "opencode:plugin" {
           model: string
           variant?: string
         }
+        duration?: number
       }
       part_rows?: boolean
       image_generate?: boolean | {
@@ -1574,6 +1579,7 @@ declare module "opencode:plugin" {
     releaseDate?: string
     compatibility?: ModelCompatibility
     package?: string
+    realtime?: ModelRealtime
     settings?: ConfigModelSettings
     headers?: Record<string, string>
     body?: Record<string, unknown>
@@ -2370,6 +2376,9 @@ declare module "opencode:plugin" {
     metadata?: Record<string, unknown>
     methods: IntegrationMethod[]
     connections: ConnectionInfo[]
+    experimental?: {
+      status?: ConnectionStatus
+    }
   }
 
   export type IntegrationKeyMethod = {
@@ -2398,6 +2407,7 @@ declare module "opencode:plugin" {
     status: JobStatus
     title?: string
     time: JobTime
+    progress?: JobProgress
   }
 
   export type JobImage = {
@@ -2407,11 +2417,21 @@ declare module "opencode:plugin" {
     status: JobStatus
     title?: string
     time: JobTime
+    progress?: JobProgress
     path: string
     model: string
   }
 
   export type JobInfo = JobShell | JobSubagent | JobImage | JobVideo | JobCodeMode
+
+  export type JobProgress = {
+    progress?: number
+    total?: number
+    message?: string
+    phase?: string
+    etaSeconds?: number
+    previews?: string[]
+  }
 
   export type JobShell = {
     kind: "shell"
@@ -2420,6 +2440,7 @@ declare module "opencode:plugin" {
     status: JobStatus
     title?: string
     time: JobTime
+    progress?: JobProgress
     shellID: string
     command: string
   }
@@ -2433,6 +2454,7 @@ declare module "opencode:plugin" {
     status: JobStatus
     title?: string
     time: JobTime
+    progress?: JobProgress
     childSessionID: SessionID
     agent: string
     description: string
@@ -2450,6 +2472,7 @@ declare module "opencode:plugin" {
     status: JobStatus
     title?: string
     time: JobTime
+    progress?: JobProgress
     path: string
   }
 
@@ -2724,6 +2747,7 @@ declare module "opencode:plugin" {
     name: string
     compatibility?: ModelCompatibility
     package?: string
+    realtime?: ModelRealtime
     settings?: ModelSettings
     headers?: Record<string, string>
     body?: Record<string, unknown>
@@ -2754,6 +2778,14 @@ declare module "opencode:plugin" {
     factor: number
     until: string
   }
+
+  export type ModelRealtime = {
+    protocol: string
+    transports?: Array<"webrtc" | "websocket">
+    auth?: ModelRealtimeAuth
+  }
+
+  export type ModelRealtimeAuth = "ephemeral" | "none" | "direct"
 
   export type ModelReasoningField = "reasoning" | "reasoning_content" | "reasoning_text" | string
 
@@ -2943,7 +2975,8 @@ declare module "opencode:plugin" {
   }
 
   export type PluginGuiBundle = {
-    code: string
+    directory: string
+    manifest: string
     revision: string
     options: Record<string, unknown>
   }
@@ -5931,6 +5964,8 @@ declare module "opencode:plugin" {
       generate: (input: {
         sessionID: string
         prompt: string
+        files?: PromptInputFileAttachment[]
+        skills?: PromptInputSkillAttachment[]
       }) => Promise<{
         text: string
         tokens: TokenUsageInfo

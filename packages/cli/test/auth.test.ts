@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { OPENCODE_VERSION } from "../src/version"
 import { isolatedEnv } from "./fixture/environment"
 import { renderHelp } from "./fixture/help"
@@ -294,9 +295,24 @@ describe.concurrent("auth command", () => {
     ])
   })
 
-  test("removes a selected stored credential", async () => {
+  test("removes a selected stored credential once the global config Location's plugins are loaded", async () => {
+    await using root = await tmpdir()
+    const env = isolatedEnv(root.path)
     const removed: string[] = []
+    const steps: string[] = []
     using server = authServer((request, url) => {
+      if (url.pathname === "/api/plugin" && url.searchParams.get("location[directory]") === env.OPENCODE_CONFIG_DIR) {
+        // A cold Location lists no plugins until its first activation.
+        const loaded = steps.includes("plugins: none")
+        steps.push(loaded ? "plugins: loaded" : "plugins: none")
+        const plugin = {
+          id: "opencode.models.dev",
+          source: { type: "builtin" },
+          features: {},
+          state: { status: "active" },
+        }
+        return Response.json(located(loaded ? [plugin] : []))
+      }
       if (url.pathname === "/api/integration") {
         return Response.json(
           located([
@@ -310,16 +326,18 @@ describe.concurrent("auth command", () => {
         )
       }
       if (url.pathname === "/api/credential/cred_test" && request.method === "DELETE") {
+        steps.push("remove")
         removed.push("cred_test")
         return new Response(null, { status: 204 })
       }
       return new Response("Not found", { status: 404 })
     })
 
-    const result = await cli(["auth", "logout", "anthropic", "cred_test", "--server", server.url.toString()])
+    const result = await cli(["auth", "logout", "anthropic", "cred_test", "--server", server.url.toString()], { env })
     expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: "" })
     expect(result.stdout).toContain("Removed account from Anthropic")
     expect(removed).toEqual(["cred_test"])
+    expect(steps).toEqual(["plugins: none", "plugins: loaded", "remove"])
   })
 
   test("removes stored retired credentials even when omitted from integration connections", async () => {
@@ -509,9 +527,9 @@ function located<T>(data: T) {
 
 async function cli(
   args: string[],
-  options?: { readonly env: NodeJS.ProcessEnv; readonly channel: string; readonly entry: string },
+  options?: { readonly env: NodeJS.ProcessEnv; readonly channel?: string; readonly entry?: string },
 ) {
-  const define = options ? ["--define", `OPENCODE_CHANNEL:${JSON.stringify(options.channel)}`] : []
+  const define = options?.channel ? ["--define", `OPENCODE_CHANNEL:${JSON.stringify(options.channel)}`] : []
   const child = Bun.spawn([process.execPath, "run", ...define, options?.entry ?? "src/index.ts", ...args], {
     cwd: path.join(import.meta.dir, ".."),
     env: options?.env,

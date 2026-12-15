@@ -113,6 +113,8 @@ const protocol = Protocol.extend(OpenAIChat.protocol, {
   from: (request) =>
     OpenAIChat.fromRequest(request, {
       cacheControl: cacheControl(),
+      // OpenRouter takes continuation details even when the upstream model reads reasoning_content.
+      replayReasoningDetails: request.model.compatibility?.reasoningField === "reasoning_content",
       assistant: (source, message) => {
         if (message.role !== "assistant") return message
         const reasoning = source.content
@@ -194,13 +196,7 @@ export const openrouter = Provider.make({
   auth: Provider.apiKey("OPENROUTER_API_KEY"),
   apis: {
     language: [
-      Api.http({
-        name: "chat-completions",
-        kind: "language",
-        protocol,
-        path: OpenAIChat.PATH,
-        framing: OpenAIChat.framing,
-      }).with<OpenRouterNativeOptionsInput>({
+      { ...OpenAIChat.api, protocol }.with<OpenRouterNativeOptionsInput>({
         capabilities: (modelID) => ({ cache: { affinity: true, explicit: gatewayCache(modelID) } }),
       }),
       Api.http({

@@ -41,19 +41,11 @@ identity facts when merging or refactoring:
   `gh workflow run` command without dispatching. Keep this fork version of the
   script when merging `upstream/dev`; upstream's version dispatches upstream's
   release workflow from `dev`.
-- Stable releases also carry Shuvcode Desktop (`packages/desktop`), unsigned:
-  a Linux x64 AppImage and a macOS arm64 app tarball, each with a `.sha256`
-  file. `.github/workflows/desktop.yml` builds them around the release's own
-  CLI; `publish.yml` calls it, and it gates `stage-npm`, so a stable release
-  never reaches npm without them. Other npm channels have no Desktop assets and
-  release without them, and the `desktop` input of `publish.yml` skips Desktop
-  for an emergency release. The same workflow runs on pull requests that touch
-  Desktop, its release scripts or the release workflows, so keep it green.
-  Asset names come from `packages/cli/src/services/desktop-update.ts`
-  (`bun packages/cli/script/desktop-release.ts --list`), which
-  `shuvcode upgrade` also uses to refresh an installed app behind the
-  `desktop_update` flag. Desktop is not published to npm and stays outside the
-  fork's test CI.
+- During the Rune cutover `packages/desktop` is pinned verbatim to `9898e5b273`.
+  Stable releases with Desktop enabled fail in `.github/workflows/desktop.yml`
+  before npm staging until fork packaging lands. Keep the default enabled and
+  reserve `desktop=false` for emergency CLI releases. Both CLI runtimes embed
+  the Rune Web artifact verified by `test.yml`.
 - Host deploys from a jj merge or other detached working copy must set
   `OPENCODE_CHANNEL=integration-v2` before `bun run --cwd packages/cli build`.
   `git branch --show-current` is empty there, and a merge working copy has no
@@ -84,11 +76,12 @@ identity facts when merging or refactoring:
 - Prefer `dev:live` over plain `bun run dev` for this workflow. An implicit managed-service connection may replace the live server when the worktree client version differs; explicit `--server` warns and continues without replacing it.
 - For an isolated server instead (`shuvcode serve` or `bun run dev serve` with a temporary `HOME` and `XDG_*`), also unset `OPENCODE_CONFIG_DIR`, for example `env -u OPENCODE_CONFIG_DIR HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ... shuvcode serve`. Agent shells export it as `~/.config/shuvcode`, and it takes precedence over `HOME` and `XDG_CONFIG_HOME`, so without it the isolated server loads the real user config.
 
-## Live Desktop Diagnostics
+## Desktop (OpenCode Rune)
 
-- When attaching Playwright to a running desktop app, use `chromium.connectOverCDP(endpoint, { noDefaults: true })`.
-- Without `noDefaults`, Playwright applies light-mode media emulation during attachment. An app following the system theme then flashes light until the connection closes. The option also preserves the existing focus and other media preferences.
-- Do not emulate a color scheme or reduced-motion preference on the user's live window unless explicitly requested; use an isolated test context for those scenarios.
+- `packages/desktop` is a self-contained Rust/Rune Cargo workspace (native desktop app, WebGPU browser app, Windows installer, and shared Rune crates) with its own `Cargo.toml`, `Cargo.lock`, `AGENTS.md`, `ARCHITECTURE.md`, and `scripts/guardrails.sh` / `scripts/guardrails.ps1`.
+- Always run Cargo commands and Rune scripts with working directory set to `packages/desktop` (for example, `cd packages/desktop && cargo run -p opencode-desktop` or `cd packages/desktop && pwsh scripts/guardrails.ps1`). Never pass `--manifest-path packages/desktop/Cargo.toml` from the monorepo root: Rune's `.cargo/config.toml` and workspace scripts expect `packages/desktop` as the current working directory.
+- Read `packages/desktop/AGENTS.md` before making changes inside `packages/desktop`.
+- Compiling `packages/cli` (`bun run build` / `bun run build:node`) embeds the Rune Web bundle from `packages/desktop/target/web`: build it first with `cd packages/desktop && pwsh scripts/web.ps1 -NoServe`, set `OPENCODE_WEB_DIR` to a prebuilt bundle, or pass `--skip-web-ui` for a headless CLI build.
 
 ## V2 TUI Stories
 
@@ -114,7 +107,7 @@ Examples: `session-recovery`, `fix-scroll-state`, `regenerate-sdk`.
 
 Use conventional commit-style messages and PR titles: `type(scope): summary`.
 
-Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes are optional and must be a single `[a-zA-Z0-9-]+` package or area name (for example `core`, `opencode`, `tui`, `app`, `desktop`, `sdk`, or `plugin`). Do not use comma-separated or multi-package scopes such as `feat(app,desktop):` — pick the primary package or omit the scope.
+Valid types are `feat`, `fix`, `docs`, `chore`, `refactor`, and `test`. Scopes are optional and must be a single `[a-zA-Z0-9-]+` package or area name (for example `core`, `opencode`, `tui`, `desktop`, `ui`, `sdk`, or `plugin`). Do not use comma-separated or multi-package scopes such as `feat(tui,desktop):` — pick the primary package or omit the scope.
 
 Examples: `fix(tui): simplify thinking toggle styling`, `docs: update contributing guide`, `chore(sdk): regenerate types`.
 
@@ -279,7 +272,7 @@ const table = sqliteTable("session", {
 - Avoid mocks as much as possible, you shouldn't be using globalThis.\* at all unless it's the only option.
 - Test actual implementation, do not duplicate logic into tests
 - Tests cannot run from repo root (guard: `do-not-run-tests-from-root`); run from package directories such as `packages/core`.
-- Before writing or changing tests, read the matching skill in `.opencode/skills`: `unit-tests` (bun test), `tui-tests` (OpenTUI renderer tests), `app-e2e-tests` (Playwright in `packages/app/e2e`) or `component-tests` (Playwright on Lab pages, `packages/lab`). They cover what has made tests slow or flaky in CI.
+- Before writing or changing tests, read the matching skill in `.opencode/skills`: `unit-tests` (bun test) or `tui-tests` (OpenTUI renderer tests). They cover what has made tests slow or flaky in CI.
 - Two host conditions make local runs differ from CI on Linux. The GitLab OAuth tests (`packages/core/test/plugin/provider-gitlab-oauth.test.ts`) bind `127.0.0.1:8080`, the callback port registered with the bundled GitLab application, and fail with `EADDRINUSE` when another service owns it. A checkout under a directory with its own `node_modules` (such as `~/node_modules`) resolves undeclared dependencies from it, which hides a missing dependency that CI would catch. Run the tests in an unprivileged user, mount and network namespace with loopback up and the ancestor `node_modules` hidden. This needs no root, container or bind mount:
 
   ```bash
@@ -292,8 +285,7 @@ const table = sqliteTable("session", {
 
 - Run `bun run check` from the repository root for lint, type-checking, and the Protocol OpenAPI freshness check.
 - Run `bun run hygiene:gitleaks` on a clean checkout or `git archive` export to match CI's pinned gitleaks scan.
-- When changing files in GUI packages (`packages/app`, `packages/desktop`, `packages/gui-plugins`, `packages/plugin/src/gui`, `packages/ui`, `packages/session-ui`), also run `bun run lint:changed`. `bun run check` does not run it, and fork CI does not run it either; the pre-push hook runs `lint:changed --committed` against `origin/integration-v2` and fails on warn-level `anti-slop` oxlint diagnostics.
-- When changing `packages/app/e2e` or anything its specs and probes import, run `bun run typecheck:e2e` from `packages/app`. CI's `typecheck` job runs it; `bun run check` does not.
+- When changing `packages/ui`, also run `bun run lint:changed`. Fork CI does not run it; the pre-push hook checks committed changes against `origin/integration-v2`.
 - During focused iteration, run `bun typecheck` from the affected package directory (for example, `packages/core`). Never run `tsc` directly.
 - Validate whitespace with plain `git diff --check`, or check formatting with Prettier (`bun run prettier --ignore-unknown --check .`). `jj diff` has no `--check` flag.
 - Local `typecheck` scripts use `bun check`. CI and package publishing run `typecheck:tsc`, which uses the official TypeScript compiler (`@typescript/native`). When the two disagree, `tsc` is the source of truth; reproduce with `bun run typecheck:tsc` from the package directory.

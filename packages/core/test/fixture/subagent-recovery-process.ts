@@ -11,6 +11,7 @@ import { Config } from "@opencode/core/config"
 import { Money } from "@opencode/schema/money"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
+import { Flag } from "@opencode/core/flag"
 import { Job } from "@opencode/core/job"
 import { KV } from "@opencode/core/kv"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
@@ -121,6 +122,7 @@ const subagentPluginSupervisor = makeLocationNode({
     Agent.node,
     Bus.node,
     Config.node,
+    Flag.node,
     Model.node,
     Permission.node,
     Session.node,

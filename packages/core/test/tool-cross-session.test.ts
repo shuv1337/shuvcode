@@ -107,20 +107,41 @@ describe("cross-session tools", () => {
     }),
   )
 
+  it.effect("prompt refuses a subagent's parent but reaches another top-level session", () =>
+    Effect.gen(function* () {
+      const { root, child, run } = yield* setup
+      const parent = yield* root()
+      const other = yield* root()
+      const subagent = yield* child(parent.id)
+      const prompt = (to: Session.ID) =>
+        run(subagent.id, `tools.shuvcode.session.prompt({ sessionID: "${to}", text: "hi" })`)
+      expect(yield* prompt(parent.id)).toContain(
+        `Session ${parent.id} started this subagent. Put the result in your final response instead.`,
+      )
+      expect(JSON.parse(yield* prompt(other.id))).toEqual({ delivered: true })
+    }),
+  )
+
   it.effect("refuses a subagent caller at the subagent depth limit", () =>
     Effect.gen(function* () {
       const { root, child, run } = yield* setup
       const config = yield* Config.Test
       const subagent = yield* child((yield* root()).id)
-      const create = () => run(subagent.id, `tools.shuvcode.session.create({})`)
-      expect(yield* create()).toContain("Subagent depth limit reached (1), so this session can't reach other sessions.")
+      const nested = yield* child(subagent.id)
+      const create = (id: Session.ID) => run(id, `tools.shuvcode.session.create({})`)
+      expect(JSON.parse(yield* create(subagent.id))).toMatchObject({ directory: ref.directory })
+      expect(yield* create(nested.id)).toContain(
+        "Subagent depth limit reached (2), so this session can't reach other sessions.",
+      )
       yield* config.setEntries([
         new Document({
           type: "document",
-          info: new Info({ experimental: new ConfigExperimental.Info({ subagent_depth: 2 }) }),
+          info: new Info({ experimental: new ConfigExperimental.Info({ subagent_depth: 1 }) }),
         }),
       ])
-      expect(JSON.parse(yield* create())).toMatchObject({ directory: ref.directory })
+      expect(yield* create(subagent.id)).toContain(
+        "Subagent depth limit reached (1), so this session can't reach other sessions.",
+      )
     }),
   )
 

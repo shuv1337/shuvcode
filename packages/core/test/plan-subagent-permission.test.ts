@@ -40,7 +40,6 @@ const guard = Agent.ID.make("guard")
 const outside = "src/app.ts"
 const granted = "/granted/file.ts"
 
-const location = Location.Ref.make({ directory: AbsolutePath.make("/project") })
 const allowAll: Permission.Ruleset = [{ action: "*", resource: "*", effect: "allow" }]
 
 const absent = testEffect(
@@ -459,6 +458,8 @@ describe("child sessions inherit parent agent denies", () => {
 
   absent.effect("denies a child when the parent location has no agent service", () =>
     Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      const location = Location.Ref.make({ directory: AbsolutePath.make(tmp.path) })
       const sessions = yield* Session.Service
       const named = yield* sessions.create({ location, agent: Agent.ID.make("plan") })
       const child = yield* sessions.create({ parentID: named.id, agent: general })

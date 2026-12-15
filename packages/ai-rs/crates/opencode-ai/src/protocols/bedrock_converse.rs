@@ -3,7 +3,7 @@
 //! Port of `packages/ai/src/protocols/bedrock-converse.ts`, `bedrock-cache.ts`, `bedrock-media.ts`,
 //! `claude-model.ts`, and `mistral-tool-id.ts`.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -73,9 +73,7 @@ const CLAUDE_5M: &[&str] = &[
     "anthropic.claude-opus-4-1-20250805-v1:0",
 ];
 
-fn is_valid_mistral_id(id: &str) -> bool {
-    id.len() == 9 && id.bytes().all(|b| b.is_ascii_alphanumeric())
-}
+use crate::protocols::shared::MistralIdNormalizer;
 
 // =============================================================================
 // Typed Provider Options (unknown keys pass through to additionalModelRequestFields)
@@ -314,14 +312,6 @@ impl LanguageProtocol for BedrockConverseProtocol {
         format!("/model/{}/converse-stream", encode_uri_component(model_id))
     }
 
-    fn native_keys(&self) -> &'static [&'static str] {
-        NATIVE_KEYS
-    }
-
-    fn native_field(&self) -> Option<&'static str> {
-        Some("additionalModelRequestFields")
-    }
-
     fn encode_request(&self, request: &Request) -> Result<Map<String, Value>> {
         encode_converse_request(request)
     }
@@ -545,97 +535,7 @@ impl BedrockBreakpoints {
 // Mistral Tool Call ID Normalization
 // =============================================================================
 
-struct MistralIdNormalizer {
-    used: HashSet<String>,
-    normalized: HashMap<String, String>,
-}
-
-impl MistralIdNormalizer {
-    fn new(messages: &[Message]) -> Self {
-        let mut used = HashSet::new();
-        for msg in messages {
-            match msg {
-                Message::Assistant(a) => {
-                    for p in &a.content {
-                        match p {
-                            AssistantContentPart::ToolCall(tc) if is_valid_mistral_id(&tc.id) => {
-                                used.insert(tc.id.clone());
-                            }
-                            AssistantContentPart::ToolResult(tr) if is_valid_mistral_id(&tr.id) => {
-                                used.insert(tr.id.clone());
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Message::Tool(t) => {
-                    for tr in &t.content {
-                        if is_valid_mistral_id(&tr.id) {
-                            used.insert(tr.id.clone());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Self {
-            used,
-            normalized: HashMap::new(),
-        }
-    }
-
-    fn normalize(&mut self, id: &str) -> String {
-        if is_valid_mistral_id(id) {
-            return id.to_owned();
-        }
-        if let Some(existing) = self.normalized.get(id) {
-            return existing.clone();
-        }
-        let mut attempt = 0u64;
-        let mut candidate = mistral_hash(id);
-        while self.used.contains(&candidate) {
-            attempt += 1;
-            candidate = mistral_hash(&format!("{id}:{attempt}"));
-        }
-        self.used.insert(candidate.clone());
-        self.normalized.insert(id.to_owned(), candidate.clone());
-        candidate
-    }
-}
-
-fn mistral_hash(value: &str) -> String {
-    fn fnv1a_base36(value: &str, seed: u32) -> String {
-        let mut result = seed;
-        for unit in value.encode_utf16() {
-            result = (result ^ u32::from(unit)).wrapping_mul(16_777_619);
-        }
-        let encoded = to_base36(result);
-        if encoded.len() >= 7 {
-            encoded
-        } else {
-            format!("{}{encoded}", "0".repeat(7 - encoded.len()))
-        }
-    }
-    let combined = format!(
-        "{}{}",
-        fnv1a_base36(value, 2_166_136_261),
-        fnv1a_base36(value, 2_246_822_519)
-    );
-    combined[combined.len() - 9..].to_owned()
-}
-
-fn to_base36(mut n: u32) -> String {
-    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    if n == 0 {
-        return "0".to_owned();
-    }
-    let mut chars = Vec::new();
-    while n > 0 {
-        chars.push(DIGITS[(n % 36) as usize] as char);
-        n /= 36;
-    }
-    chars.into_iter().rev().collect()
-}
+// Mistral tool call ID normalization is shared in `crate::protocols::shared`.
 
 // =============================================================================
 // Bedrock Media Lowering
@@ -647,6 +547,42 @@ fn image_format(mime: &str) -> Option<&'static str> {
         "image/jpeg" | "image/jpg" => Some("jpeg"),
         "image/gif" => Some("gif"),
         "image/webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+fn audio_format(mime: &str) -> Option<&'static str> {
+    match mime.split(';').next()?.trim() {
+        // Voxtral accepts MP3 as "mp3" but rejects Converse's "mpeg" format.
+        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        "audio/wav" | "audio/x-wav" | "audio/wave" | "audio/vnd.wave" => Some("wav"),
+        "audio/opus" => Some("opus"),
+        "audio/aac" => Some("aac"),
+        "audio/x-aac" => Some("x-aac"),
+        "audio/flac" | "audio/x-flac" => Some("flac"),
+        "audio/mp4" => Some("mp4"),
+        "audio/ogg" => Some("ogg"),
+        "audio/mkv" => Some("mkv"),
+        "audio/mka" | "audio/x-matroska" => Some("mka"),
+        "audio/m4a" | "audio/x-m4a" => Some("m4a"),
+        "audio/mpga" => Some("mpga"),
+        "audio/pcm" => Some("pcm"),
+        "audio/webm" => Some("webm"),
+        _ => None,
+    }
+}
+
+fn video_format(mime: &str) -> Option<&'static str> {
+    match mime {
+        "video/x-matroska" => Some("mkv"),
+        "video/quicktime" => Some("mov"),
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        "video/x-flv" => Some("flv"),
+        "video/mpeg" => Some("mpeg"),
+        "video/mpg" => Some("mpg"),
+        "video/x-ms-wmv" => Some("wmv"),
+        "video/3gpp" => Some("three_gp"),
         _ => None,
     }
 }
@@ -714,6 +650,13 @@ fn inline_validated_base64(asset: &MediaAsset) -> Result<String> {
     Ok(STANDARD.encode(bytes))
 }
 
+fn media_source(asset: &MediaAsset) -> Result<Value> {
+    match asset.remote_url() {
+        Some(uri) if uri.starts_with("s3://") => Ok(json!({ "s3Location": { "uri": uri } })),
+        _ => Ok(json!({ "bytes": inline_validated_base64(asset)? })),
+    }
+}
+
 fn lower_media_blocks(
     part: &MediaPart,
     document_names: &mut HashSet<String>,
@@ -733,6 +676,18 @@ fn lower_media_blocks(
             "Bedrock Converse does not support image media type {}",
             part.media.media_type
         )));
+    }
+    if let Some(format) = audio_format(&mime) {
+        let source = media_source(&part.media)?;
+        return Ok(vec![
+            json!({ "audio": { "format": format, "source": source } }),
+        ]);
+    }
+    if let Some(format) = video_format(&mime) {
+        let source = media_source(&part.media)?;
+        return Ok(vec![
+            json!({ "video": { "format": format, "source": source } }),
+        ]);
     }
     if let Some(fmt) = document_format(&mime) {
         let name = sanitize_document_name(part.filename.as_deref(), document_names);
@@ -1130,16 +1085,12 @@ fn lower_tool_result(
                         mime,
                         filename,
                     } => {
-                        let asset = if let Some(u) = uri {
-                            MediaAsset::parse_data_url(u).unwrap_or_else(|| {
-                                MediaAsset::from_url(u.clone()).media_type(mime.clone())
-                            })
-                        } else if let Some(d) = data {
-                            MediaAsset::from_base64(d.clone(), mime.clone())
-                        } else {
-                            return Err(AiError::invalid_request(
-                                "Bedrock Converse tool-result file must provide data or uri",
-                            ));
+                        let asset = match uri.as_deref() {
+                            Some(url) if url.starts_with("s3://") => MediaAsset::from_url(url).media_type(mime),
+                            _ => MediaAsset::from_tool_file(uri.as_deref(), data.as_deref(), mime)
+                                .ok_or_else(|| AiError::invalid_request(
+                                    "Bedrock Converse tool-result file must provide data or uri",
+                                ))?,
                         };
                         let media_part = MediaPart {
                             media: asset,
@@ -1204,12 +1155,13 @@ fn lower_messages(
         .model
         .id()
         .contains("mistral.")
-        .then(|| MistralIdNormalizer::new(normalized));
+        .then(|| MistralIdNormalizer::from_messages(normalized));
     let metadata_key = request.model.metadata_key();
     let hoist_images = !keep_tool_images_inline(request.model.id());
-    let mut pending_images: Vec<Value> = Vec::new();
+    // toolResult has no audio block, and Nova and GLM reject nested video. Keep parallel results before their media.
+    let mut pending_media: Vec<Value> = Vec::new();
 
-    let flush_images = |messages: &mut Vec<Value>, pending: &mut Vec<Value>| {
+    let flush_media = |messages: &mut Vec<Value>, pending: &mut Vec<Value>| {
         if pending.is_empty() {
             return;
         }
@@ -1224,7 +1176,7 @@ fn lower_messages(
 
     for message in normalized {
         if !matches!(message, Message::Tool(_)) {
-            flush_images(&mut messages, &mut pending_images);
+            flush_media(&mut messages, &mut pending_media);
         }
 
         match message {
@@ -1316,48 +1268,29 @@ fn lower_messages(
                 for part in &tool_msg.content {
                     let (tool_use_id, items, status) =
                         lower_tool_result(part, &mut document_names, &mut mistral)?;
-                    if hoist_images {
-                        let mut non_images = Vec::new();
-                        let mut images = Vec::new();
-                        for item in items {
-                            if item.as_object().is_some_and(|o| o.contains_key("image")) {
-                                images.push(item);
-                            } else {
-                                non_images.push(item);
-                            }
-                        }
-                        if images.is_empty() {
-                            content.push(json!({
-                                "toolResult": {
-                                    "toolUseId": tool_use_id,
-                                    "content": non_images,
-                                    "status": status,
-                                }
-                            }));
+                    let (moved, mut kept): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| {
+                        item.get("audio").is_some()
+                            || item.get("video").is_some()
+                            || (hoist_images && item.get("image").is_some())
+                    });
+                    if kept.is_empty() && !moved.is_empty() {
+                        let text = if moved.iter().any(|item| item.get("audio").is_some()) {
+                            "Audio retrieved."
+                        } else if moved.iter().any(|item| item.get("video").is_some()) {
+                            "Video retrieved."
                         } else {
-                            let effective = if non_images.is_empty() {
-                                vec![json!({ "text": "See attached image." })]
-                            } else {
-                                non_images
-                            };
-                            content.push(json!({
-                                "toolResult": {
-                                    "toolUseId": tool_use_id,
-                                    "content": effective,
-                                    "status": status,
-                                }
-                            }));
-                            pending_images.extend(images);
-                        }
-                    } else {
-                        content.push(json!({
-                            "toolResult": {
-                                "toolUseId": tool_use_id,
-                                "content": items,
-                                "status": status,
-                            }
-                        }));
+                            "See attached image."
+                        };
+                        kept.push(json!({ "text": text }));
                     }
+                    pending_media.extend(moved);
+                    content.push(json!({
+                        "toolResult": {
+                            "toolUseId": tool_use_id,
+                            "content": kept,
+                            "status": status,
+                        }
+                    }));
                     if let Some(cp) = breakpoints.block(part.cache.as_ref()) {
                         content.push(cp);
                     }
@@ -1367,7 +1300,7 @@ fn lower_messages(
         }
     }
 
-    flush_images(&mut messages, &mut pending_images);
+    flush_media(&mut messages, &mut pending_media);
     Ok(messages)
 }
 
@@ -1946,11 +1879,12 @@ mod tests {
 
     #[test]
     fn hashes_mistral_ids_deterministically_to_9_alphanumeric_chars() {
-        let h1 = mistral_hash("a");
-        let h2 = mistral_hash("tooluse_GQn7COr2AN8bw2oVKYyYzZ");
-        assert!(is_valid_mistral_id(&h1));
-        assert!(is_valid_mistral_id(&h2));
-        assert_eq!(h1, mistral_hash("a"));
+        use crate::protocols::shared::{hash_mistral_tool_id, is_valid_mistral_tool_id};
+        let h1 = hash_mistral_tool_id("a");
+        let h2 = hash_mistral_tool_id("tooluse_GQn7COr2AN8bw2oVKYyYzZ");
+        assert!(is_valid_mistral_tool_id(&h1));
+        assert!(is_valid_mistral_tool_id(&h2));
+        assert_eq!(h1, hash_mistral_tool_id("a"));
         assert_ne!(h1, h2);
     }
 
@@ -2017,6 +1951,16 @@ mod tests {
         assert_eq!(
             body.get("system").and_then(Value::as_array).map(Vec::len),
             Some(1)
+        );
+    }
+
+    #[cfg(feature = "mistral")]
+    #[test]
+    fn bedrock_mistral_hash_matches_mistral_chat_for_astral_chars() {
+        let mut normalizer = MistralIdNormalizer::from_messages(&[]);
+        assert_eq!(
+            normalizer.normalize("call_\u{1F600}"),
+            crate::protocols::mistral_chat::hash_mistral_tool_id("call_\u{1F600}")
         );
     }
 }
