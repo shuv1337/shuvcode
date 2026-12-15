@@ -60,7 +60,7 @@ export function make(input: Partial<Interface> = {}): Interface {
   }
 }
 
-const acquire = (input: Partial<Interface>) =>
+const acquire = (input: Partial<Interface>, canonicalizeTmp = input.tmp === undefined) =>
   Effect.gen(function* () {
     const service = Service.of(make(input))
     yield* Effect.promise(() =>
@@ -71,12 +71,21 @@ const acquire = (input: Partial<Interface>) =>
       ),
     )
     const canonicalTmp = yield* Effect.promise(() => fs.promises.realpath(service.tmp))
-    return Service.of({ ...service, tmp: input.tmp ?? canonicalTmp })
+    return Service.of({ ...service, tmp: canonicalizeTmp ? canonicalTmp : service.tmp })
   })
 
 const layer = Layer.effect(
   Service,
-  Effect.suspend(() => acquire({ config: process.env.OPENCODE_CONFIG_DIR ?? Path.config })),
+  Effect.suspend(() => {
+    const override = process.env.OPENCODE_TMP_DIR?.trim()
+    return acquire(
+      {
+        config: process.env.OPENCODE_CONFIG_DIR ?? Path.config,
+        ...(override ? { tmp: path.resolve(override) } : {}),
+      },
+      true,
+    )
+  }),
 )
 
 export const node = makeGlobalNode({ service: Service, layer: layer, deps: [] })

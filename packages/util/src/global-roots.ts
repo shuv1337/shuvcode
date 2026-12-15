@@ -6,6 +6,7 @@ const data = process.env.XDG_DATA_HOME || (home ? path.join(home, ".local", "sha
 const cache = process.env.XDG_CACHE_HOME || (home ? path.join(home, ".cache") : undefined)
 const config = process.env.XDG_CONFIG_HOME || (home ? path.join(home, ".config") : undefined)
 const state = process.env.XDG_STATE_HOME || (home ? path.join(home, ".local", "state") : undefined)
+const tmp = process.env.OPENCODE_TMP_DIR?.trim()
 
 /** The XDG base directories that root opencode's global paths. */
 export function roots(app: string) {
@@ -14,6 +15,6 @@ export function roots(app: string) {
     cache: path.join(cache!, app),
     config: path.join(config!, app),
     state: path.join(state!, app),
-    tmp: path.join(os.tmpdir(), app),
+    tmp: tmp ? path.resolve(tmp) : path.join(os.tmpdir(), app),
   }
 }

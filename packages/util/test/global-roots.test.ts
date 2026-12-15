@@ -33,6 +33,7 @@ describe("global roots", () => {
         XDG_CACHE_HOME: "",
         XDG_CONFIG_HOME: "",
         XDG_STATE_HOME: "",
+        OPENCODE_TMP_DIR: "",
         ...(process.platform === "win32" ? { USERPROFILE: home } : { HOME: home }),
       }),
     ).toEqual({
@@ -43,6 +44,12 @@ describe("global roots", () => {
       tmp: path.join(os.tmpdir(), "opencode"),
     })
   })
+
+  test("OPENCODE_TMP_DIR overrides tmp root", () => {
+    const customTmp = path.join(os.tmpdir(), "opencode-custom-tmp")
+
+    expect(run({ OPENCODE_TMP_DIR: `  ${customTmp}  ` }).tmp).toBe(path.resolve(customTmp))
+  })
 })
 
 function run(env: Record<string, string>) {
@@ -52,7 +59,7 @@ function run(env: Record<string, string>) {
       "-e",
       `const { roots } = await import(${JSON.stringify(module)}); console.log(JSON.stringify(roots("opencode")))`,
     ],
-    env: { ...process.env, ...env },
+    env: { ...process.env, OPENCODE_TMP_DIR: "", ...env },
     stdout: "pipe",
     stderr: "pipe",
   })

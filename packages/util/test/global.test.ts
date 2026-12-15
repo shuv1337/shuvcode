@@ -19,6 +19,7 @@ describe("global", () => {
         XDG_CACHE_HOME: directories[1],
         XDG_CONFIG_HOME: directories[2],
         XDG_STATE_HOME: directories[3],
+        OPENCODE_TMP_DIR: "",
         // os.tmpdir() reads TMPDIR on POSIX and TEMP on Windows.
         TMPDIR: directories[4],
         TEMP: directories[4],
@@ -72,6 +73,7 @@ describe("global", () => {
         XDG_CACHE_HOME: directories[1],
         XDG_CONFIG_HOME: directories[2],
         XDG_STATE_HOME: directories[3],
+        OPENCODE_TMP_DIR: "",
         // os.tmpdir() reads TMPDIR on POSIX and TEMP on Windows.
         TMPDIR: directories[4],
         TEMP: directories[4],
@@ -94,6 +96,42 @@ describe("global", () => {
       path.join(directories[4], "shuvcode"),
     ]
     created.forEach((directory) => expect(fs.statSync(directory).isDirectory()).toBe(true))
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  test("OPENCODE_TMP_DIR overrides and canonicalizes Global.Service.tmp", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-global-tmpdir-"))
+    const customTmp = path.join(root, "disk-tmp")
+    const module = pathToFileURL(path.join(import.meta.dir, "../src/global.ts")).href
+    const layerNode = pathToFileURL(path.join(import.meta.dir, "../src/effect/layer-node.ts")).href
+    const result = Bun.spawnSync({
+      cmd: [
+        process.execPath,
+        "-e",
+        `
+          import { Context, Effect, Layer } from "effect"
+          const { LayerNode } = await import(${JSON.stringify(layerNode)})
+          const { Global } = await import(${JSON.stringify(module)})
+          const context = await Effect.runPromise(Effect.scoped(Layer.build(LayerNode.compile(Global.node))))
+          process.stdout.write(Context.get(context, Global.Service).tmp)
+        `,
+      ],
+      cwd: path.join(import.meta.dir, ".."),
+      env: {
+        ...process.env,
+        XDG_DATA_HOME: path.join(root, "data"),
+        XDG_CACHE_HOME: path.join(root, "cache"),
+        XDG_CONFIG_HOME: path.join(root, "config"),
+        XDG_STATE_HOME: path.join(root, "state"),
+        OPENCODE_TMP_DIR: customTmp,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+    expect(result.stdout.toString()).toBe(fs.realpathSync.native(customTmp))
+    expect(fs.statSync(customTmp).isDirectory()).toBe(true)
     fs.rmSync(root, { recursive: true, force: true })
   })
 })
