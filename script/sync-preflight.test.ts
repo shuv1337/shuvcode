@@ -76,14 +76,18 @@ describe("sync preflight", () => {
         Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text(),
       ),
     )
-    expect(signingBoundaryWired(desktop, smoke, publish)).toBe(true)
+    const signer = await Bun.file(new URL("../.github/scripts/sign-windows-cli.ps1", import.meta.url)).text()
+    expect(signingBoundaryWired(desktop, smoke, publish, signer)).toBe(true)
+    expect(signingBoundaryWired(desktop, smoke, publish, signer.replace("-RequiredVersion 0.5.8", ""))).toBe(false)
+    expect(signingBoundaryWired(desktop, smoke, publish, `Install-Module TrustedSigning\n${signer}`)).toBe(false)
     for (const line of [
       "environment: fork-release",
       "secrets: inherit",
       "env: { KEY: '${{ secrets.CSC_LINK }}' }",
       "permissions: { id-token: write }",
     ]) {
-      expect(signingBoundaryWired(desktop.replace("  plan:", `  plan:\n    ${line}`), smoke, publish)).toBe(false)
+      const changed = desktop.replace("  plan:", `  plan:\n    ${line}`)
+      expect(signingBoundaryWired(changed, smoke, publish, signer)).toBe(false)
     }
     for (const changed of [
       smoke.replace("workflow_dispatch:", "workflow_dispatch:\n  pull_request:"),
@@ -93,8 +97,14 @@ describe("sync preflight", () => {
       smoke.replace("id-token: write", "id-token: none"),
       smoke.replace("contents: read", "contents: write"),
       smoke.replace("      contents: read", "      contents: write"),
+      smoke.replace("-RequiredVersion 0.5.8", ""),
+      smoke.replace("Import-Module TrustedSigning -RequiredVersion 0.5.8", "Import-Module TrustedSigning"),
+      smoke.replace("Test-FileCatalog", "Write-Output"),
+      smoke.replace("$signature.Status -ne 'Valid'", "$false"),
+      smoke.replace("CN=Microsoft Corporation", "CN=Other"),
+      smoke.replace("    steps:", "    steps:\n      - uses: azure/login@v3"),
     ]) {
-      expect(signingBoundaryWired(desktop, changed, publish)).toBe(false)
+      expect(signingBoundaryWired(desktop, changed, publish, signer)).toBe(false)
     }
     for (const changed of [
       publish.replace("workflow_dispatch:", "push:\n  workflow_dispatch:"),
@@ -110,8 +120,38 @@ describe("sync preflight", () => {
       publish.replace("timeout-minutes: 45\n    outputs:", "  id-token: write\n    outputs:"),
       publish.replace("- sign-cli-windows", "- test"),
       publish.replace(/(  publish:[\s\S]+?)- sign-desktop-macos/, "$1- test"),
+      publish.replace("persist-credentials: false", "persist-credentials: true"),
+      publish.replace(/(  sign-desktop-macos:[\s\S]+?)persist-credentials: false/, "$1"),
+      publish.replace("  build-cli:", "  build-cli:\n    environment: fork-release"),
+      publish.replace("  publish:", "  publish:\n    environment: { name: fork-release }"),
+      publish.replace("-RequiredVersion 0.5.8", ""),
+      publish.replace("$validation.Status -ne 'Valid'", "$false"),
+      publish.replaceAll("needs.stage-npm.result == 'success'", "true"),
+      publish.replace("needs.smoke-npm.result == 'success'", "true"),
     ]) {
-      expect(signingBoundaryWired(desktop, smoke, changed)).toBe(false)
+      expect(signingBoundaryWired(desktop, smoke, changed, signer)).toBe(false)
+    }
+    for (const job of ["stage-npm", "publish"]) {
+      const start = publish.indexOf(`\n  ${job}:`)
+      const section = publish.slice(start)
+      for (const changed of [
+        section.replace("!failure()", "always() || !failure()"),
+        section.replace("needs.build-cli.result == 'success'", "true"),
+        section.replace("needs.sign-cli-windows.result == 'success'", "true"),
+        section.replace("needs.sign-desktop-macos.result == 'success'", "true"),
+        section.replace("needs.sign-cli-windows.outputs.signed == 'false'", "true"),
+        section.replace("needs.sign-desktop-macos.outputs.signed == 'true'", "true"),
+        section.replace(
+          "needs.build-desktop.outputs.enabled == 'false'",
+          "needs.build-desktop.outputs.enabled != 'true'",
+        ),
+        section.replace(
+          "&& needs.sign-desktop-macos.outputs.signed == 'false'",
+          "&& needs.sign-desktop-macos.outputs.signed != 'true'",
+        ),
+      ]) {
+        expect(signingBoundaryWired(desktop, smoke, publish.slice(0, start) + changed, signer)).toBe(false)
+      }
     }
   })
 
@@ -142,6 +182,7 @@ describe("sync preflight", () => {
     expect(check({ CSC_LINK: "data:application/x-pkcs12;base64, " }).exitCode).not.toBe(0)
     expect(check({ APPLE_API_KEY: Buffer.from("wrong header").toString("base64") }).exitCode).not.toBe(0)
     expect(check({}).exitCode).toBe(0)
+    expect(check({ APPLE_API_KEY: ` \n\t ${env.APPLE_API_KEY}` }).exitCode).toBe(0)
     expect(
       check({
         CSC_LINK: `data:application/x-pkcs12;base64,\n${env.CSC_LINK} `,

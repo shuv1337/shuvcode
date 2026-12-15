@@ -28,7 +28,7 @@ foreach ($runtime in 'bun', 'node') {
 }
 Remove-Item -LiteralPath (Join-Path $root 'bun/SHA256SUMS.txt'), (Join-Path $root 'node/SHA256SUMS.txt')
 
-Install-Module TrustedSigning -Repository PSGallery -Scope CurrentUser -Force
+Import-Module TrustedSigning -RequiredVersion 0.5.8
 foreach ($path in $expected) {
   $binary = Join-Path $root $path
   Invoke-TrustedSigning -Endpoint $env:SIGNING_ENDPOINT -CodeSigningAccountName $env:SIGNING_ACCOUNT `

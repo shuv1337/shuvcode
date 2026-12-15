@@ -233,6 +233,26 @@ jobs:
           name: shuvcode-node-cli-windows-unsigned
           path: ${{ runner.temp }}/win-sign/node
 
+      - name: Install and verify TrustedSigning before login
+        if: steps.gate.outputs.signed == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module TrustedSigning -RequiredVersion 0.5.8 -Repository PSGallery -Scope CurrentUser -Force
+          $modules = @(Get-Module -ListAvailable TrustedSigning | Where-Object { $_.Version -eq [version]'0.5.8' })
+          if ($modules.Count -ne 1) { throw 'Expected exactly one TrustedSigning 0.5.8 installation.' }
+          $catalog = Join-Path $modules[0].ModuleBase 'catalog.cat'
+          $signature = Get-AuthenticodeSignature -LiteralPath $catalog
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+            throw 'Invalid TrustedSigning catalog signature or publisher.'
+          }
+          # 0.5.8 signs a catalog of basenames, including nested modules. PowerShellGet adds its own metadata.
+          $files = Get-ChildItem -LiteralPath $modules[0].ModuleBase -File -Force -Recurse |
+            Where-Object { $_.Name -notin 'catalog.cat', 'PSGetModuleInfo.xml' }
+          $validation = Test-FileCatalog -CatalogFilePath $catalog -Path $files.FullName -Detailed
+          if ($validation.Status -ne 'Valid') { throw 'TrustedSigning files do not match the signed catalog.' }
+          Import-Module TrustedSigning -RequiredVersion 0.5.8
+
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         if: steps.gate.outputs.signed == 'true'
         with:
@@ -350,8 +370,12 @@ jobs:
   stage-npm:
     if: >-
       !failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' &&
+      needs.build-cli.result == 'success' && needs.build-node-cli.result == 'success' &&
+      needs.build-desktop.result == 'success' &&
       needs.sign-cli-windows.result == 'success' &&
-      (needs.build-desktop.outputs.enabled != 'true' || needs.sign-desktop-macos.result == 'success')
+      (needs.sign-cli-windows.outputs.signed == 'true' || needs.sign-cli-windows.outputs.signed == 'false') &&
+      (needs.build-desktop.outputs.enabled == 'false' || (needs.sign-desktop-macos.result == 'success' &&
+      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false')))
     permissions:
       contents: read
       id-token: write
@@ -414,7 +438,7 @@ jobs:
           path: ${{ runner.temp }}/release-assets
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed != 'true'
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'false'
         with:
           name: shuvcode-desktop-darwin-arm64
           path: ${{ runner.temp }}/release-assets
@@ -501,8 +525,13 @@ jobs:
   publish:
     if: >-
       !failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' &&
+      needs.stage-npm.result == 'success' && needs.smoke-npm.result == 'success' &&
+      needs.build-cli.result == 'success' && needs.build-node-cli.result == 'success' &&
+      needs.build-desktop.result == 'success' &&
       needs.sign-cli-windows.result == 'success' &&
-      (needs.build-desktop.outputs.enabled != 'true' || needs.sign-desktop-macos.result == 'success')
+      (needs.sign-cli-windows.outputs.signed == 'true' || needs.sign-cli-windows.outputs.signed == 'false') &&
+      (needs.build-desktop.outputs.enabled == 'false' || (needs.sign-desktop-macos.result == 'success' &&
+      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false')))
     permissions:
       contents: write
       id-token: write
@@ -577,7 +606,7 @@ jobs:
           path: ${{ runner.temp }}/release-assets
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed != 'true'
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'false'
         with:
           name: shuvcode-desktop-darwin-arm64
           path: ${{ runner.temp }}/release-assets
@@ -683,7 +712,7 @@ jobs:
 
   notify-discord:
     needs: publish
-    if: success() && github.repository == 'shuv1337/shuvcode'
+    if: "!failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' && needs.publish.result == 'success'"
     uses: ./.github/workflows/notify-discord.yml
     with:
       version: ${{ inputs.version }}

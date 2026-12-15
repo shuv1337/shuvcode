@@ -33,6 +33,25 @@ jobs:
             if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name" }
           }
 
+      - name: Install and verify TrustedSigning before login
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module TrustedSigning -RequiredVersion 0.5.8 -Repository PSGallery -Scope CurrentUser -Force
+          $modules = @(Get-Module -ListAvailable TrustedSigning | Where-Object { $_.Version -eq [version]'0.5.8' })
+          if ($modules.Count -ne 1) { throw 'Expected exactly one TrustedSigning 0.5.8 installation.' }
+          $catalog = Join-Path $modules[0].ModuleBase 'catalog.cat'
+          $signature = Get-AuthenticodeSignature -LiteralPath $catalog
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+            throw 'Invalid TrustedSigning catalog signature or publisher.'
+          }
+          # 0.5.8 signs a catalog of basenames, including nested modules. PowerShellGet adds its own metadata.
+          $files = Get-ChildItem -LiteralPath $modules[0].ModuleBase -File -Force -Recurse |
+            Where-Object { $_.Name -notin 'catalog.cat', 'PSGetModuleInfo.xml' }
+          $validation = Test-FileCatalog -CatalogFilePath $catalog -Path $files.FullName -Detailed
+          if ($validation.Status -ne 'Valid') { throw 'TrustedSigning files do not match the signed catalog.' }
+          Import-Module TrustedSigning -RequiredVersion 0.5.8
+
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -60,7 +79,7 @@ jobs:
             'public class SigningSmoke { public static void Main() { System.Console.WriteLine("Shuvcode signing smoke"); } }' | Set-Content $source
             & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/out:$binary" $source
             if ($LASTEXITCODE -ne 0) { throw 'Fixture compilation failed.' }
-            Install-Module TrustedSigning -Repository PSGallery -Scope CurrentUser -Force
+            Import-Module TrustedSigning -RequiredVersion 0.5.8
             Invoke-TrustedSigning -Endpoint $env:SIGNING_ENDPOINT -CodeSigningAccountName $env:SIGNING_ACCOUNT `
               -CertificateProfileName $env:SIGNING_PROFILE -Files $binary -FileDigest SHA256 `
               -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256

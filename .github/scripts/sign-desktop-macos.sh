@@ -45,6 +45,7 @@ NOTARY_ZIP="$private/notary.zip"
 certificate=$(printf '%s' "$CSC_LINK" | tr -d '[:space:]')
 decode "${certificate#data:application/x-pkcs12;base64,}" "$P12" CSC_LINK
 header='-----BEGIN PRIVATE KEY-----'
+APPLE_API_KEY=${APPLE_API_KEY#"${APPLE_API_KEY%%[![:space:]]*}"}
 if [[ $APPLE_API_KEY == "$header"* ]]; then
   printf '%s\n' "$APPLE_API_KEY" > "$KEY_FILE"
 else
@@ -101,8 +102,11 @@ IDENTITY=$(awk -F'"' -v team="$APPLE_TEAM_ID" '$2 ~ "^Developer ID Application: 
 [[ -n $IDENTITY && $IDENTITY != *$'\n'* ]] || fail "Expected exactly one Developer ID Application identity for APPLE_TEAM_ID"
 
 sign() {
-  codesign --force --timestamp --options runtime --entitlements .github/scripts/entitlements-desktop-macos.plist \
-    --keychain "$keychain" --sign "$IDENTITY" "$1"
+  local args=(--force --timestamp --options runtime --keychain "$keychain" --sign "$IDENTITY")
+  if [[ $1 != *.dylib ]]; then
+    args+=(--entitlements .github/scripts/entitlements-desktop-macos.plist)
+  fi
+  codesign "${args[@]}" "$1"
 }
 find "$contents" -depth \( -type f -o \( -type d \( -name '*.framework' -o -name '*.app' -o -name '*.bundle' -o -name '*.xpc' -o -name '*.appex' \) \) \) -print0 > "$private/nested"
 while IFS= read -r -d '' item; do
@@ -119,7 +123,7 @@ grep -q '^Authority=Developer ID Application:' <<< "$details" || fail "Wrong sig
 grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$details" || fail "Wrong signing team"
 grep -Fxq 'Identifier=dev.shuv.shuvcode.desktop' <<< "$details" || fail "Wrong signed identifier"
 grep -Eq 'flags=.*\(.*runtime.*\)' <<< "$details" || fail "Missing hardened runtime"
-codesign -d --entitlements - "$APP" > "$private/entitlements.plist"
+codesign -d --entitlements - --xml "$APP" > "$private/entitlements.plist"
 plutil -lint "$private/entitlements.plist"
 [[ $(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$private/entitlements.plist") == true ]] || fail "Missing microphone entitlement"
 if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$private/entitlements.plist" >/dev/null 2>&1; then
@@ -144,6 +148,7 @@ spctl --assess --type execute --verbose=4 "$APP"
 # Remove signing material before launching the app.
 cleanup
 trap - EXIT
+unset APPLE_API_KEY_ID APPLE_API_ISSUER auth
 OPENCODE_RUNE_SMOKE_HEADLESS=1 bash packages/desktop/apps/desktop/scripts/smoke-app.sh "$APP"
 COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$OUT/$ASSET_NAME" -C "$RUNNER_TEMP/work" Shuvcode.app
 (cd "$OUT" && shasum -a 256 "$ASSET_NAME" > "$ASSET_NAME.sha256")
