@@ -22,6 +22,8 @@ fi
 
 manifest=$(mktemp)
 trap 'rm -f "$manifest"' EXIT
+exec 3>&2
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then exec 3>>"$GITHUB_STEP_SUMMARY"; fi
 
 resolve() {
   local name=$1 version=$2 status pins
@@ -30,7 +32,7 @@ resolve() {
   case "$status" in
     404)
       printf -- '- Linux %s: %s %s unavailable (latest feed returned 404); sidecar disabled.\n' \
-        "$arch" "$name" "$version" >> "$GITHUB_STEP_SUMMARY"
+        "$arch" "$name" "$version" >&3
       return
       ;;
     200) ;;
@@ -48,6 +50,15 @@ resolve() {
       (.url | type == "string" and startswith("https://opencode.ai/files/"))
       and (.size | type == "number" and . > 0 and floor == .)
       and (.sha256 | type == "string" and test("^[0-9a-f]{64}$"));
+    # Upstream uploads under latest-<release>[-<run id>-<attempt>], with a dotted version in the filename.
+    def archive_url($file):
+      "https://opencode.ai/files/bin/latest-\($version)" as $prefix
+      | split("/")
+      | (.[0:-1] | join("/")) as $folder
+      | .[-1] == $file and (
+          $folder == $prefix or
+          ($folder | startswith($prefix + "-") and (ltrimstr($prefix + "-") | test("^[0-9]+-[0-9]+$")))
+        );
     def revocations:
       [.[] | select(has("revoked_versions")) | .revoked_versions] +
       [.[] | select(has("revokedVersions")) | .revokedVersions]
@@ -66,16 +77,18 @@ resolve() {
         | if $name == "browser-engine" then
             .targets[$target + "-wrapper"] as $wrapper | .targets[$target + "-cef"] as $runtime
             | select(($wrapper | valid_pin) and ($runtime | valid_pin)
+              and ($wrapper.url | archive_url("OpenCode-Browser-Engine-Wrapper-\($want)-\($target).tar.zst"))
               and ($runtime.url | endswith("/OpenCode-Browser-CEF-\($cef)-\($target).tar.zst")))
             | [$wrapper.sha256, $runtime.sha256]
           else
-            .targets[$target] | select(valid_pin) | [.sha256]
+            .targets[$target] | select(valid_pin
+              and (.url | archive_url("OpenCode-Office-Engine-\($want)-\($target).tar.zst"))) | [.sha256]
           end
       ) | join(" ")
   ' "$manifest") || return 1
   if [ -z "$pins" ]; then
     printf -- '- Linux %s: no trusted pins for %s %s on the latest feed; sidecar disabled.\n' \
-      "$arch" "$name" "$version" >> "$GITHUB_STEP_SUMMARY"
+      "$arch" "$name" "$version" >&3
   fi
   printf '%s\n' "$pins"
 }
@@ -83,8 +96,7 @@ resolve() {
 browser_pins=$(resolve browser-engine "$cef-$browser_rev")
 office_pin=$(resolve office-engine "$office-$office_rev")
 read -r browser_pin cef_pin <<< "$browser_pins"
-{
-  printf 'OPENCODE_BROWSER_ENGINE_TRUST=%s\n' "${browser_pin:+sha256:$browser_pin}"
-  printf 'OPENCODE_BROWSER_CEF_TRUST=%s\n' "${cef_pin:+sha256:$cef_pin}"
-  printf 'OPENCODE_OFFICE_ENGINE_TRUST=%s\n' "${office_pin:+sha256:$office_pin}"
-} >> "$GITHUB_ENV"
+if [ -n "${GITHUB_ENV:-}" ]; then exec >> "$GITHUB_ENV"; fi
+printf 'OPENCODE_BROWSER_ENGINE_TRUST=%s\n' "${browser_pin:+sha256:$browser_pin}"
+printf 'OPENCODE_BROWSER_CEF_TRUST=%s\n' "${cef_pin:+sha256:$cef_pin}"
+printf 'OPENCODE_OFFICE_ENGINE_TRUST=%s\n' "${office_pin:+sha256:$office_pin}"

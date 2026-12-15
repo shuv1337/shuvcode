@@ -706,20 +706,36 @@ export async function desktopBoundary(cwd = root) {
 export function desktopReleaseWired(text: string, publish: string) {
   const workflow = Bun.YAML.parse(text)
   const job = workflow?.jobs?.["build-desktop"]
+  const plan = workflow?.jobs?.plan
   const staging = job?.steps?.find((step: { run?: string }) =>
     step.run?.includes("bun packages/cli/script/desktop-release.ts --target="),
   )
   const release = Bun.YAML.parse(publish)
   const desktop = release?.jobs?.["build-desktop"]
+  const verified = ["stage-npm", "publish"].every((name) => {
+    const job = release?.jobs?.[name]
+    return (
+      job?.needs?.includes("build-desktop") &&
+      job.steps?.some(
+        (step: { run?: string; if?: string; "continue-on-error"?: boolean }) =>
+          step.run?.includes("bun packages/cli/script/desktop-release.ts --verify=") &&
+          step.if === "needs.build-desktop.outputs.enabled == 'true'" &&
+          !step["continue-on-error"],
+      )
+    )
+  })
   return (
     release?.on?.workflow_dispatch?.inputs?.desktop?.default === true &&
     desktop?.uses === "./.github/workflows/desktop.yml" &&
     desktop.with?.build === "${{ inputs.desktop }}" &&
     desktop.with?.channel === "${{ inputs.channel || 'latest' }}" &&
-    release.jobs["stage-npm"]?.needs?.includes("build-desktop") &&
-    release.jobs.publish?.needs?.includes("build-desktop") &&
+    verified &&
     workflow?.on?.workflow_call?.inputs?.build?.default === true &&
-    job?.if?.startsWith("github.repository == 'shuv1337/shuvcode' && ") === true &&
+    workflow.on.workflow_call.outputs?.enabled?.value === "${{ jobs.plan.outputs.enabled }}" &&
+    plan?.if === "github.repository == 'shuv1337/shuvcode'" &&
+    plan.outputs?.enabled === "${{ steps.plan.outputs.enabled }}" &&
+    job?.needs?.includes("plan") &&
+    job.if === "github.repository == 'shuv1337/shuvcode' && needs.plan.outputs.enabled == 'true'" &&
     !job["continue-on-error"] &&
     staging?.run?.includes("--packed=") === true &&
     staging.run.includes("--outdir=") &&

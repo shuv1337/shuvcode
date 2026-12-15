@@ -61,8 +61,12 @@ describe("sync preflight", () => {
     expect(desktopReleaseWired(text, publish)).toBe(true)
     expect(desktopReleaseWired(text.replaceAll("shuv1337/shuvcode", "anomalyco/opencode"), publish)).toBe(false)
     expect(desktopReleaseWired(text.replace("--target=", "--unused="), publish)).toBe(false)
+    const prOnly = text.replace("needs.plan.outputs.enabled == 'true'", "github.event_name == 'pull_request'")
+    expect(desktopReleaseWired(prOnly, publish)).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("default: true", "default: false"))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("- build-desktop", ""))).toBe(false)
+    expect(desktopReleaseWired(text, publish.replace("--verify=", "--unused="))).toBe(false)
+    expect(desktopReleaseWired(text, publish.replace(/(  publish:[\s\S]+?)--verify=/, "$1--unused="))).toBe(false)
   })
 
   test("resolves the exact private tag by name or full ref", () => {

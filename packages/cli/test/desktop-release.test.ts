@@ -255,3 +255,121 @@ it.live("verifies that a directory holds every asset of the release, intact", ()
     expect(yield* verify("canary")).toEqual([])
   }),
 )
+
+// Only the Linux release build uses this Bash/jq resolver.
+test.skipIf(process.platform !== "linux").each([
+  ["exact stable archive coordinates", (url: string) => url, true],
+  ["dev archive URLs in the stable feed", (url: string) => url.replace("/latest-", "/dev-"), false],
+  ["a different release directory", (url: string) => url.replace(/(-\d+)-123-1\//, "-99-123-1/"), false],
+  ["a different archive version", (url: string) => url.replace(/\.\d+-linux-arm64/, ".99-linux-arm64"), false],
+  ["a different archive architecture", (url: string) => url.replace("linux-arm64.tar.zst", "linux-x64.tar.zst"), false],
+] as const)("resolves Linux engine pins from %s", (_description, archive, trusted) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const test = yield* workspace
+      yield* Effect.promise(async () => {
+        const write = (name: string, data: string) => Bun.write(path.join(test.root, name), data)
+        const feed = (name: string, version: string, targets: Record<string, { url: string; sha256: string }>) =>
+          JSON.stringify({
+            name,
+            version,
+            channel: "latest",
+            distribution: "opencode",
+            active: true,
+            metadata: {
+              targets: Object.fromEntries(
+                Object.entries(targets).map(([key, entry]) => [key, { ...entry, size: 4096 }]),
+              ),
+            },
+          })
+        const browserPin = "1".repeat(64)
+        const cefPin = "2".repeat(64)
+        const officePin = "3".repeat(64)
+        await Promise.all([
+          write("apps/browser-engine/Cargo.lock", 'name = "cef-dll-sys"\nversion = "158.1.0+158.0.7"\n'),
+          write("apps/office-engine/Cargo.lock", 'name = "betteroffice-opc"\nversion = "0.5.1"\n'),
+          write("crates/browser-pane/src/installer.rs", "pub const ENGINE_REVISION: u32 = 63;\n"),
+          write("features/office/src/engine/installer.rs", "pub const OFFICE_ENGINE_REVISION: u32 = 11;\n"),
+          write(
+            "browser-engine.json",
+            feed("browser-engine", "158.0.7-63", {
+              "linux-arm64-wrapper": {
+                url: archive(
+                  "https://opencode.ai/files/bin/latest-158.0.7-63-123-1/OpenCode-Browser-Engine-Wrapper-158.0.7.63-linux-arm64.tar.zst",
+                ),
+                sha256: browserPin,
+              },
+              "linux-arm64-cef": {
+                url: "https://opencode.ai/files/bin/latest-158.0.7-62-123-1/OpenCode-Browser-CEF-158.0.7-linux-arm64.tar.zst",
+                sha256: cefPin,
+              },
+            }),
+          ),
+          write(
+            "office-engine.json",
+            feed("office-engine", "0.5.1-11", {
+              "linux-arm64": {
+                url: archive(
+                  "https://opencode.ai/files/bin/latest-0.5.1-11-123-1/OpenCode-Office-Engine-0.5.1.11-linux-arm64.tar.zst",
+                ),
+                sha256: officePin,
+              },
+            }),
+          ),
+        ])
+        const resolver = path.resolve(
+          import.meta.dir,
+          "../../desktop/apps/desktop/scripts/resolve-linux-engine-pins.sh",
+        )
+        const child = Bun.spawn(
+          [
+            "bash",
+            "-c",
+            `
+            curl() {
+              local output
+              while [ "$#" -gt 1 ]; do
+                if [ "$1" = -o ]; then output="$2"; shift; fi
+                shift
+              done
+              case "$1" in
+                https://opencode.ai/update/api/latest/browser-engine/opencode) cat browser-engine.json > "$output" ;;
+                https://opencode.ai/update/api/latest/office-engine/opencode) cat office-engine.json > "$output" ;;
+                *) return 1 ;;
+              esac
+              printf 200
+            }
+            source "$1" arm64
+          `,
+            "desktop-engine-fixture",
+            resolver,
+          ],
+          {
+            cwd: test.root,
+            env: { ...process.env, GITHUB_ENV: undefined, GITHUB_STEP_SUMMARY: undefined },
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        )
+        const [pins, summary, code] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ])
+        if (code !== 0) throw new Error(`Engine resolver exited ${code}: ${summary}`)
+        expect(pins).toBe(
+          `OPENCODE_BROWSER_ENGINE_TRUST=${trusted ? `sha256:${browserPin}` : ""}
+OPENCODE_BROWSER_CEF_TRUST=${trusted ? `sha256:${cefPin}` : ""}
+OPENCODE_OFFICE_ENGINE_TRUST=${trusted ? `sha256:${officePin}` : ""}
+`,
+        )
+        if (trusted) {
+          expect(summary).toBe("")
+          return
+        }
+        expect(summary).toContain("no trusted pins for browser-engine 158.0.7-63")
+        expect(summary).toContain("no trusted pins for office-engine 0.5.1-11")
+      })
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  ),
+)

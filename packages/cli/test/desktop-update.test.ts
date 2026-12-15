@@ -217,6 +217,23 @@ describe("desktop install detection", () => {
     }),
   )
 
+  it.live("ignores AppImages named for another architecture", () =>
+    Effect.gen(function* () {
+      for (const [arch, other] of [
+        ["arm64", "x64"],
+        ["x64", "arm64"],
+      ]) {
+        const test = yield* fixture({ platform: "linux", arch })
+        yield* test.fs.writeFileString(path.join(test.applications, linux(older, other)), "other architecture")
+        expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
+
+        const image = path.join(test.applications, linux(older, arch))
+        yield* test.fs.writeFileString(image, "native architecture")
+        expect(yield* DesktopUpdate.locate(test.host)).toEqual({ type: "appimage", path: image, version: older })
+      }
+    }),
+  )
+
   unix("does not follow a link found in the applications directory", () =>
     Effect.gen(function* () {
       const test = yield* fixture({ platform: "linux" })

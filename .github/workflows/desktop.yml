@@ -12,6 +12,9 @@ on:
       build:
         type: boolean
         default: true
+    outputs:
+      enabled:
+        value: ${{ jobs.plan.outputs.enabled }}
   pull_request:
     paths:
       - .github/workflows/desktop.yml
@@ -25,7 +28,7 @@ permissions:
   contents: read
 
 env:
-  OPENCODE_CHANNEL: latest
+  OPENCODE_CHANNEL: ${{ github.event_name == 'pull_request' && 'latest' || inputs.channel }}
   CARGO_INCREMENTAL: "0"
   CARGO_BUILD_JOBS: "4"
   OPENCODE_RUNE_BUNDLE_CLI: "0"
@@ -37,15 +40,28 @@ defaults:
     shell: bash
 
 jobs:
-  skip-desktop:
-    if: github.repository == 'shuv1337/shuvcode' && github.event_name != 'pull_request' && (!inputs.build || inputs.channel != 'latest')
+  plan:
+    if: github.repository == 'shuv1337/shuvcode'
     runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.plan.outputs.enabled }}
     steps:
-      - name: No Desktop requested for this release
-        run: echo "Skipping Desktop"
+      - name: Decide whether to package Desktop
+        id: plan
+        env:
+          BUILD_DESKTOP: ${{ github.event_name == 'pull_request' || inputs.build }}
+        run: |
+          # Workflow expressions compare strings case-insensitively; release asset names require literal latest.
+          if [ "$BUILD_DESKTOP" = true ] && [ "$OPENCODE_CHANNEL" = latest ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping Desktop"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
 
   build-desktop:
-    if: github.repository == 'shuv1337/shuvcode' && (github.event_name == 'pull_request' || (inputs.build && inputs.channel == 'latest'))
+    needs: [plan]
+    if: github.repository == 'shuv1337/shuvcode' && needs.plan.outputs.enabled == 'true'
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
@@ -149,7 +165,7 @@ jobs:
           bash apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
           OPENCODE_RUNE_SMOKE_HEADLESS=1 bash apps/desktop/scripts/smoke-app.sh "$RUNNER_TEMP/app/Shuvcode.app"
           mkdir -p "$RUNNER_TEMP/raw"
-          tar -czf "$RUNNER_TEMP/raw/Shuvcode.app.tar.gz" -C "$RUNNER_TEMP/app" Shuvcode.app
+          COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$RUNNER_TEMP/raw/Shuvcode.app.tar.gz" -C "$RUNNER_TEMP/app" Shuvcode.app
 
       - name: Stage Desktop release asset
         env:
