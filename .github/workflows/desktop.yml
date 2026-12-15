@@ -12,19 +12,178 @@ on:
       build:
         type: boolean
         default: true
+  pull_request:
+    paths:
+      - .github/workflows/desktop.yml
+      - .github/workflows/publish.yml
+      - packages/cli/script/desktop-release.ts
+      - packages/cli/src/services/desktop-update.ts
+      - packages/desktop/apps/desktop/scripts/**
+      - packages/desktop/scripts/setup-linux-zig-cc.sh
 
 permissions:
   contents: read
 
+env:
+  OPENCODE_CHANNEL: latest
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "4"
+  OPENCODE_RUNE_BUNDLE_CLI: "0"
+  OPENCODE_RUNE_PGO_USE: "0"
+  OPENCODE_RUNE_BUILD_CHANNEL: stable
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  desktop:
+  skip-desktop:
+    if: github.repository == 'shuv1337/shuvcode' && github.event_name != 'pull_request' && (!inputs.build || inputs.channel != 'latest')
     runs-on: ubuntu-24.04
     steps:
-      - name: Quarantine stable Desktop releases
-        if: inputs.build && inputs.channel == 'latest'
-        run: |
-          echo "::error::Rune Desktop packaging pending PR 3"
-          exit 1
       - name: No Desktop requested for this release
-        if: "!inputs.build || inputs.channel != 'latest'"
         run: echo "Skipping Desktop"
+
+  build-desktop:
+    if: github.repository == 'shuv1337/shuvcode' && (github.event_name == 'pull_request' || (inputs.build && inputs.channel == 'latest'))
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: linux, arch: x64, runner: ubuntu-24.04 }
+          - { target: linux-arm64, os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { target: darwin-arm64, os: darwin, arch: arm64, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          bun-version: "1.4.4"
+
+      - name: Set the release version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            RELEASE_VERSION=$(bun -p 'require("./packages/cli/package.json").version')
+          fi
+          OPENCODE_VERSION="$RELEASE_VERSION" bun packages/cli/script/desktop-release.ts --list
+          printf 'OPENCODE_VERSION=%s\nOPENCODE_RUNE_VERSION=%s\n' "$RELEASE_VERSION" "$RELEASE_VERSION" >> "$GITHUB_ENV"
+
+      - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          missing=()
+          for package in clang cmake pkg-config nasm binutils zstd jq libfontconfig1-dev \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libdbus-1-dev libudev-dev \
+            libssl-dev rpm squashfs-tools; do
+            if ! dpkg-query -W -f='${Status}\n' "$package" 2>/dev/null | grep -Fxq 'install ok installed'; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get -o Acquire::Retries=3 update || true
+            sudo apt-get -o Acquire::Retries=3 install --yes --no-install-recommends "${missing[@]}"
+          fi
+
+      - name: Configure Linux glibc 2.31 toolchain
+        if: matrix.os == 'linux'
+        run: bash packages/desktop/scripts/setup-linux-zig-cc.sh --glibc 2.31 --mode desktop
+
+      - name: Resolve Linux engine trust pins
+        if: matrix.os == 'linux'
+        working-directory: packages/desktop
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash apps/desktop/scripts/resolve-linux-engine-pins.sh "$ARCH"
+
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/desktop -> target
+          key: desktop-${{ matrix.target }}
+          cache-bin: false
+
+      - name: Cache AppImage runtime
+        if: matrix.os == 'linux'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/shuvcode-rune/appimage-runtime
+          key: appimage-${{ matrix.arch }}-${{ hashFiles('packages/desktop/apps/desktop/scripts/package-linux.sh') }}
+
+      - name: Stamp crate version
+        working-directory: packages/desktop
+        run: bash apps/desktop/scripts/set-crate-version.sh "$PWD" "$OPENCODE_RUNE_VERSION"
+
+      - name: Build and package Linux Desktop
+        if: matrix.os == 'linux'
+        working-directory: packages/desktop
+        env:
+          OPENCODE_RUNE_MAX_GLIBC: "2.31"
+          OPENCODE_LINUX_REQUIRE_ZST: "1"
+        run: |
+          # Upstream also uses thin LTO for stable Linux; fat LTO alone needs ~10 GB for one rustc.
+          cargo build --locked -p opencode-desktop --profile release-thin
+          bash apps/desktop/scripts/package-linux.sh target/release-thin/opencode-desktop "$RUNNER_TEMP/raw"
+
+      - name: Build, smoke and package macOS Desktop
+        if: matrix.os == 'darwin'
+        working-directory: packages/desktop
+        env:
+          # The standard arm64 macOS runner has 7 GB RAM; fat LTO uses about 10 GB in one rustc.
+          CARGO_BUILD_JOBS: "2"
+          OPENCODE_RUNE_TARGET: aarch64-apple-darwin
+          OPENCODE_RUNE_PROFILE: release-thin
+          OPENCODE_RUNE_SQUIRREL_BRIDGE: "0"
+          OPENCODE_RUNE_LEGACY_MACOS_TRAMPOLINE: "0"
+        run: |
+          test "$(uname -m)" = arm64
+          bash apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
+          OPENCODE_RUNE_SMOKE_HEADLESS=1 bash apps/desktop/scripts/smoke-app.sh "$RUNNER_TEMP/app/Shuvcode.app"
+          mkdir -p "$RUNNER_TEMP/raw"
+          tar -czf "$RUNNER_TEMP/raw/Shuvcode.app.tar.gz" -C "$RUNNER_TEMP/app" Shuvcode.app
+
+      - name: Stage Desktop release asset
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bun packages/cli/script/desktop-release.ts --target="$TARGET" --packed="$RUNNER_TEMP/raw" --outdir="$RUNNER_TEMP/staged"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shuvcode-desktop-${{ matrix.target }}
+          path: ${{ runner.temp }}/staged
+          compression-level: 0
+          if-no-files-found: error
+
+  verify-desktop:
+    if: github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request'
+    needs: [build-desktop]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          bun-version: "1.4.4"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: shuvcode-desktop-*
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+
+      - name: Verify Desktop release assets
+        run: |
+          OPENCODE_VERSION="$(bun -p 'require("./packages/cli/package.json").version')" \
+            bun packages/cli/script/desktop-release.ts --verify="$RUNNER_TEMP/release-assets"

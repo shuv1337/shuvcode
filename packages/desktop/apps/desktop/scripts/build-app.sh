@@ -608,6 +608,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
+# Keep the release marker understood by legacy Shuvcode upgrade commands, even without a bundled CLI.
+if [ "$OPENCODE_RUNE_BUILD_CHANNEL" = stable ]; then
+  printf '%s\n' "$OPENCODE_RUNE_VERSION" > "$APP/Contents/Resources/shuvcode-cli.version"
+fi
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 if [ "$LAYERS" = 1 ] && [ "$cross" = "0" ]; then

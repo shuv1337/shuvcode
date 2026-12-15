@@ -1,4 +1,5 @@
 import { NodeServices } from "@effect/platform-node"
+import { $ } from "bun"
 import { expect, test } from "bun:test"
 import { Effect, FileSystem } from "effect"
 import { createHash } from "node:crypto"
@@ -13,16 +14,39 @@ const version = "2.5.1-shuv.1"
 const release = { version, channel: "latest" }
 const names = [
   "shuvcode-desktop-2.5.1-shuv.1-linux-x64.AppImage",
+  "shuvcode-desktop-2.5.1-shuv.1-linux-arm64.AppImage",
   "shuvcode-desktop-2.5.1-shuv.1-darwin-arm64.app.tar.gz",
 ]
 
 const workspace = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "opencode-desktop-release-" }))
-  const packed = path.join(root, "dist", "desktop")
+  const packed = path.join(root, "packed")
   yield* fs.makeDirectory(packed, { recursive: true })
   return { fs, root, packed, outdir: path.join(root, "assets") }
 })
+
+async function packMac(
+  packed: string,
+  extension: ".app.tar" | ".app.tar.gz",
+  options: { id?: string; short?: string; marker?: string | null; bundle?: string } = {},
+) {
+  const bundle = options.bundle ?? "Shuvcode.app"
+  const contents = path.join(packed, bundle, "Contents")
+  await Bun.write(
+    path.join(contents, "Info.plist"),
+    `<plist version="1.0"><dict>
+      <key>CFBundleIdentifier</key><string>${options.id ?? "dev.shuv.shuvcode.desktop"}</string>
+      <key>CFBundleShortVersionString</key><string>${options.short ?? version}</string>
+    </dict></plist>`,
+  )
+  if (options.marker !== null) {
+    await Bun.write(path.join(contents, "Resources", "shuvcode-cli.version"), `${options.marker ?? version}\n`)
+  }
+  const archive = path.join(packed, `Shuvcode${extension}`)
+  await $`tar ${extension === ".app.tar" ? "-cf" : "-czf"} ${archive} -C ${packed} ${bundle}`.quiet()
+  return archive
+}
 
 it.live("stages the AppImage under the name and checksum the upgrade command downloads", () =>
   Effect.gen(function* () {
@@ -78,22 +102,46 @@ it.live("stages the AppImage under the name and checksum the upgrade command dow
   }),
 )
 
-it.live("stages the macOS app tarball gzipped, with the checksum of the gzipped asset", () =>
+it.live("stages a Rune app archive without double-gzipping, and gzips a plain tarball", () =>
   Effect.gen(function* () {
     const test = yield* workspace
-    yield* test.fs.writeFileString(path.join(test.packed, "shuvcode-desktop-mac-arm64.app.tar"), "app tarball")
-
-    const staged = yield* Effect.promise(() =>
-      stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
+    const stage = () =>
+      stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir })
+    const gzipped = yield* Effect.promise(() => packMac(test.packed, ".app.tar.gz"))
+    const staged = yield* Effect.promise(stage)
+    expect(staged.name).toBe(names[2])
+    expect(yield* test.fs.readFile(staged.file)).toEqual(yield* test.fs.readFile(gzipped))
+    expect(yield* test.fs.readFileString(`${staged.file}.sha256`)).toBe(
+      `${createHash("sha256")
+        .update(yield* test.fs.readFile(gzipped))
+        .digest("hex")}  ${staged.name}\n`,
     )
-
-    expect(staged.name).toBe("shuvcode-desktop-2.5.1-shuv.1-darwin-arm64.app.tar.gz")
-    const asset = yield* test.fs.readFile(staged.file)
-    expect(gunzipSync(asset).toString()).toBe("app tarball")
-    expect(DesktopUpdate.parseChecksum(yield* test.fs.readFileString(`${staged.file}.sha256`), staged.name)).toBe(
-      createHash("sha256").update(asset).digest("hex"),
-    )
+    yield* test.fs.remove(gzipped)
+    const plain = yield* Effect.promise(() => packMac(test.packed, ".app.tar"))
+    yield* Effect.promise(stage)
+    expect(gunzipSync(yield* test.fs.readFile(staged.file))).toEqual(Buffer.from(yield* test.fs.readFile(plain)))
   }),
+)
+
+test.each([
+  [{ bundle: "Other.app" }, "could not read Shuvcode.app/Contents/Info.plist"],
+  [{ id: "dev.shuv.shuvcode.desktop.dev" }, "macOS bundle identifier is dev.shuv.shuvcode.desktop.dev"],
+  [{ short: "2.5.1" }, "CFBundleShortVersionString is 2.5.1"],
+  [{ marker: null }, "could not read Shuvcode.app/Contents/Resources/shuvcode-cli.version"],
+  [{ marker: "2.4.4-shuv.1" }, "shuvcode-cli.version does not match"],
+] as const)("rejects a macOS archive with mismatched release contents: %j", (options, message) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const test = yield* workspace
+      yield* Effect.promise(() => packMac(test.packed, ".app.tar.gz", options))
+      yield* Effect.promise(async () => {
+        await expect(
+          stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
+        ).rejects.toThrow(message)
+      })
+      expect(yield* test.fs.exists(test.outdir)).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  ),
 )
 
 it.live("refuses a target without a release asset and an ambiguous pack output", () =>
@@ -163,23 +211,40 @@ it.live("verifies that a directory holds every asset of the release, intact", ()
         try: () => verifyDesktopAssets({ version, channel, directory: test.outdir }),
         catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
       })
-    const stage = (target: string, file: string) =>
+    const stageImage = (arch: string) =>
       Effect.gen(function* () {
-        yield* test.fs.remove(test.packed, { recursive: true })
-        yield* test.fs.makeDirectory(test.packed)
-        yield* test.fs.writeFileString(path.join(test.packed, file), `packed ${target}`)
-        yield* Effect.promise(() => stageDesktopAsset({ ...release, target, packed: test.packed, outdir: test.outdir }))
+        const source = path.join(test.packed, `Shuvcode-Rune-${version}-linux-${arch}.AppImage`)
+        const bytes = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x00, 0xff])
+        yield* test.fs.writeFile(source, bytes)
+        const staged = yield* Effect.promise(() =>
+          stageDesktopAsset({ ...release, target: `linux-${arch}`, packed: test.packed, outdir: test.outdir }),
+        )
+        expect(yield* test.fs.readFile(staged.file)).toEqual(bytes)
+        yield* test.fs.remove(source)
       })
 
     // Nothing was downloaded at all: the directory does not exist.
     expect(yield* verify().pipe(Effect.flip)).toContain(`${names[0]} is missing or empty`)
 
     // A leg of the build matrix that produced nothing is caught before anything is published.
-    yield* stage("linux-x64", "shuvcode-desktop-linux-x86_64.AppImage")
+    yield* stageImage("x64")
     expect(yield* verify().pipe(Effect.flip)).toContain(`${names[1]} is missing or empty`)
-
-    yield* stage("darwin-arm64", "shuvcode-desktop-mac-arm64.app.tar")
+    yield* stageImage("arm64")
+    expect(yield* verify().pipe(Effect.flip)).toContain(`${names[2]} is missing or empty`)
+    yield* Effect.promise(() => packMac(test.packed, ".app.tar.gz"))
+    yield* Effect.promise(() =>
+      stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
+    )
     expect(yield* verify()).toEqual(names)
+
+    // A matching checksum does not make an invalid archive publishable.
+    const invalid = "not a macOS archive"
+    yield* test.fs.writeFileString(path.join(test.outdir, names[2]), invalid)
+    yield* test.fs.writeFileString(
+      path.join(test.outdir, `${names[2]}.sha256`),
+      `${createHash("sha256").update(invalid).digest("hex")}  ${names[2]}\n`,
+    )
+    expect(yield* verify().pipe(Effect.flip)).toContain("could not read Shuvcode.app/Contents/Info.plist")
 
     yield* test.fs.writeFileString(path.join(test.outdir, names[0]), "damaged in transit")
     expect(yield* verify().pipe(Effect.flip)).toContain(`${names[0]} is `)

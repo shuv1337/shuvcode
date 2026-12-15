@@ -13,12 +13,13 @@ export const channel = "latest"
 // publish.yml builds one Desktop asset per entry and names it with `assetName`, so the names stay in step.
 export const targets = [
   { name: "linux-x64", platform: "linux", arch: "x64", extension: "AppImage" },
+  { name: "linux-arm64", platform: "linux", arch: "arm64", extension: "AppImage" },
   { name: "darwin-arm64", platform: "darwin", arch: "arm64", extension: "app.tar.gz" },
 ] as const
 
 /** The production app bundle, its identifier, and the file inside it that records the release it was built for. */
 export const bundle = "Shuvcode.app"
-// Matches the production app id in packages/desktop/src/main/identity.ts.
+// Matches the production app id in packages/desktop/apps/desktop/scripts/build-app.sh.
 export const bundleID = "dev.shuv.shuvcode.desktop"
 export const bundledVersion = path.join("Contents", "Resources", "shuvcode-cli.version")
 
@@ -29,7 +30,12 @@ export function isRelease(version: string) {
   return forkVersion.test(version)
 }
 // A production AppImage is named after its release, as the release asset is; AppImageLauncher adds the hash.
-const appImage = /^shuvcode-desktop-(\d+\.\d+\.\d+-shuv\.\d+)(?:-linux-x64)?(?:_[0-9a-f]{32})?\.AppImage$/
+const appImage = /^shuvcode-desktop-(\d+\.\d+\.\d+-shuv\.\d+)(?:-linux-(x64|arm64))?(?:_[0-9a-f]{32})?\.AppImage$/
+
+function appImageVersion(name: string, arch: string) {
+  const match = appImage.exec(name)
+  if (match && (!match[2] || match[2] === arch)) return match[1]
+}
 
 export interface Host {
   readonly platform: string
@@ -89,6 +95,11 @@ export function bundleIdentifier(plist: string) {
   return /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1]
 }
 
+/** The short version in an XML `Info.plist`. */
+export function bundleVersion(plist: string) {
+  return /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1]
+}
+
 /** Unpacks a `.tar.gz` archive with the system tar, keeping the symlinks and modes an app bundle depends on. */
 export const unpack = Effect.fn("cli.desktop-update.unpack")(function* (archive: string, directory: string) {
   const appProcess = yield* AppProcess.Service
@@ -119,15 +130,17 @@ const inspectBundle = Effect.fnUntraced(function* (app: string) {
   const fs = yield* FileSystem.FileSystem
   const real = (yield* Effect.isFailure(fs.readLink(app))) && (yield* isType(app, "Directory"))
   if (!real) return unsupported(`${app} is not an app bundle, so it was left as it is.`)
-  const id = bundleIdentifier(
-    yield* fs.readFileString(path.join(app, "Contents", "Info.plist")).pipe(Effect.orElseSucceed(() => "")),
-  )
+  const plist = yield* fs.readFileString(path.join(app, "Contents", "Info.plist")).pipe(Effect.orElseSucceed(() => ""))
+  const id = bundleIdentifier(plist)
   if (id !== bundleID)
     return unsupported(
       `${app} is not the production Shuvcode Desktop app (bundle identifier ${id ?? "unknown"}), so it was left as it is.`,
     )
+  const short = bundleVersion(plist)
+  if (short && isRelease(short)) return { type: "bundle", path: app, version: short } satisfies Install
+  // Legacy Electron bundles may report a version without the fork suffix in Info.plist.
   const version = (yield* fs.readFileString(path.join(app, bundledVersion)).pipe(Effect.orElseSucceed(() => ""))).trim()
-  if (!forkVersion.test(version))
+  if (!isRelease(version))
     return unsupported(`${app} does not record which Shuvcode release it is, so it was left as it is.`)
   return { type: "bundle", path: app, version } satisfies Install
 })
@@ -159,7 +172,7 @@ export const locate = Effect.fnUntraced(function* (host: Host) {
     return unsupported(`Could not follow ${host.launcher} to the Desktop AppImage it links to.`)
   const target = resolved !== undefined && Result.isSuccess(resolved) ? resolved.success : undefined
   if (target !== undefined || (!linked && (yield* present(host.launcher)))) {
-    const version = target === undefined ? undefined : appImage.exec(path.basename(target))?.[1]
+    const version = target === undefined ? undefined : appImageVersion(path.basename(target), host.arch)
     if (target === undefined || version === undefined || !(yield* isType(target, "File")))
       return unsupported(`${host.launcher} does not link to a production Shuvcode Desktop AppImage.`)
     return { type: "appimage", path: target, version } satisfies Install
@@ -170,7 +183,7 @@ export const locate = Effect.fnUntraced(function* (host: Host) {
       // A link could lead anywhere, so only regular files in the directory itself count.
       return yield* Effect.filter(
         names.flatMap((name) => {
-          const version = appImage.exec(name)?.[1]
+          const version = appImageVersion(name, host.arch)
           return version ? [{ type: "appimage", path: path.join(directory, name), version } satisfies Install] : []
         }),
         (image) =>

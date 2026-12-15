@@ -30,10 +30,7 @@ const brandPaths = [
 
 const buckets = [
   ["migrations", /^packages\/core\/(?:schema\.json$|src\/database\/(?:migration[/.]|schema\.gen\.ts$))/],
-  [
-    "rebrand/deep-links",
-    /\/deep-links?[/.-]|^packages\/desktop\/.*(?:identity|installer)|^install$/,
-  ],
+  ["rebrand/deep-links", /\/deep-links?[/.-]|^packages\/desktop\/.*(?:identity|installer)|^install$/],
   [
     "hidden-provider",
     /\/(?:hidden-provider|dialog-integration|auth\/login|plugin\/provider)\.[tj]sx?$|^packages\/core\/src\/identity\.ts$/,
@@ -701,13 +698,17 @@ export async function desktopBoundary(cwd = root) {
   const script = "scripts/guardrails/fork-boundary.mjs"
   if (!(await Bun.file(join(workspace, script)).exists())) return [`packages/desktop/${script}: missing fork boundary`]
   const result = Bun.spawnSync([process.execPath, script], { cwd: workspace, stdin: "ignore" })
-  return result.exitCode === 0 ? [] : [`packages/desktop/${script}: fork boundary failed\n${result.stderr.toString().trim()}`]
+  return result.exitCode === 0
+    ? []
+    : [`packages/desktop/${script}: fork boundary failed\n${result.stderr.toString().trim()}`]
 }
 
-export function desktopQuarantined(text: string, publish: string) {
+export function desktopReleaseWired(text: string, publish: string) {
   const workflow = Bun.YAML.parse(text)
-  const job = workflow?.jobs?.desktop
-  const step = job?.steps?.[0]
+  const job = workflow?.jobs?.["build-desktop"]
+  const staging = job?.steps?.find((step: { run?: string }) =>
+    step.run?.includes("bun packages/cli/script/desktop-release.ts --target="),
+  )
   const release = Bun.YAML.parse(publish)
   const desktop = release?.jobs?.["build-desktop"]
   return (
@@ -718,12 +719,12 @@ export function desktopQuarantined(text: string, publish: string) {
     release.jobs["stage-npm"]?.needs?.includes("build-desktop") &&
     release.jobs.publish?.needs?.includes("build-desktop") &&
     workflow?.on?.workflow_call?.inputs?.build?.default === true &&
-    Object.keys(workflow.on).length === 1 &&
-    !job?.if &&
-    !job?.["continue-on-error"] &&
-    !step?.["continue-on-error"] &&
-    step?.if === "inputs.build && inputs.channel == 'latest'" &&
-    step.run?.trim() === 'echo "::error::Rune Desktop packaging pending PR 3"\nexit 1'
+    job?.if?.startsWith("github.repository == 'shuv1337/shuvcode' && ") === true &&
+    !job["continue-on-error"] &&
+    staging?.run?.includes("--packed=") === true &&
+    staging.run.includes("--outdir=") &&
+    !staging.if &&
+    !staging["continue-on-error"]
   )
 }
 
@@ -736,9 +737,11 @@ async function gate(since: string) {
   }
   const desktop = Bun.file(join(root, ".github/workflows/desktop.yml"))
   const publish = Bun.file(join(root, ".github/workflows/publish.yml"))
-  const quarantined =
-    (await desktop.exists()) && (await publish.exists()) && desktopQuarantined(await desktop.text(), await publish.text())
-  if (!quarantined) failures.push(".github/workflows: stable Desktop packaging must fail closed before npm staging")
+  const desktopWired =
+    (await desktop.exists()) &&
+    (await publish.exists()) &&
+    desktopReleaseWired(await desktop.text(), await publish.text())
+  if (!desktopWired) failures.push(".github/workflows: fork Desktop packaging and staging must gate stable publishing")
   failures.push(...(await desktopBoundary()))
   for (const path of new Set(fileChecks.map(([path]) => path))) {
     const file = Bun.file(join(root, path))

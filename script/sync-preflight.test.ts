@@ -7,7 +7,7 @@ import {
   catalogViolations,
   classifyConflict,
   desktopBoundary,
-  desktopQuarantined,
+  desktopReleaseWired,
   hasUpstreamBrand,
   invariantViolations,
   manifestVersion,
@@ -55,15 +55,14 @@ describe("sync preflight", () => {
     }
   })
 
-  test("stable Desktop releases are blocked by the reusable workflow", async () => {
+  test("stable releases require fork Desktop packaging and staging", async () => {
     const text = await Bun.file(new URL("../.github/workflows/desktop.yml", import.meta.url)).text()
     const publish = await Bun.file(new URL("../.github/workflows/publish.yml", import.meta.url)).text()
-    expect(desktopQuarantined(text, publish)).toBe(true)
-    expect(desktopQuarantined(text.replace("exit 1", "exit 0"), publish)).toBe(false)
-    expect(desktopQuarantined(text.replace("== 'latest'", "!= 'latest'"), publish)).toBe(false)
-    expect(desktopQuarantined(text.replace("workflow_call:", "pull_request:\n  workflow_call:"), publish)).toBe(false)
-    expect(desktopQuarantined(text, publish.replace("default: true", "default: false"))).toBe(false)
-    expect(desktopQuarantined(text, publish.replace("- build-desktop", ""))).toBe(false)
+    expect(desktopReleaseWired(text, publish)).toBe(true)
+    expect(desktopReleaseWired(text.replaceAll("shuv1337/shuvcode", "anomalyco/opencode"), publish)).toBe(false)
+    expect(desktopReleaseWired(text.replace("--target=", "--unused="), publish)).toBe(false)
+    expect(desktopReleaseWired(text, publish.replace("default: true", "default: false"))).toBe(false)
+    expect(desktopReleaseWired(text, publish.replace("- build-desktop", ""))).toBe(false)
   })
 
   test("resolves the exact private tag by name or full ref", () => {
