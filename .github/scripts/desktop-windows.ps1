@@ -26,7 +26,11 @@ function Assert-DesktopPE([string]$path, [switch]$Dll, [switch]$CheckVersion) {
     if ($offset -lt 64 -or $offset + 26 -gt $reader.BaseStream.Length) { throw "Invalid PE offset: $path" }
     $reader.BaseStream.Position = $offset
     if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw "Expected AMD64: $path" }
-    $reader.BaseStream.Position = $offset + 22
+    $reader.BaseStream.Position = $offset + 20
+    $optional = $reader.ReadUInt16()
+    if ($optional -lt 240 -or $offset + 24 + $optional -gt $reader.BaseStream.Length) {
+      throw "Invalid PE32+ optional header size: $path"
+    }
     $flags = $reader.ReadUInt16()
     if (!($flags -band 2) -or [bool]($flags -band 0x2000) -ne $Dll.IsPresent -or $reader.ReadUInt16() -ne 0x20b) {
       throw "Unexpected PE32+ image type: $path"

@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, FileSystem, PlatformError } from "effect"
 import { ChildProcess } from "effect/process"
 import { createHash } from "node:crypto"
+import { symlink } from "node:fs/promises"
 import path from "node:path"
 import { DesktopUpdate } from "../src/services/desktop-update"
 import { testEffect } from "../../core/test/lib/effect"
@@ -422,6 +423,20 @@ describe("Windows Desktop", () => {
       yield* t.fs.remove(t.exe)
       expect((yield* DesktopUpdate.locate(t.host))?.type).toBe("unsupported")
       expect(t.events.every((event) => event === "lock" || event === "unlock")).toBe(true)
+    }),
+  )
+
+  it.live("rejects a registered Windows install link even with trailing separators", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      const link = path.join(t.root, "linked")
+      yield* Effect.promise(() => symlink(t.dir, link, process.platform === "win32" ? "junction" : "dir"))
+      yield* t.fs.writeFileString(t.manifest, JSON.stringify(receipt(link)))
+      for (const suffix of ["/", "\\", "\\//"]) {
+        const windowsRegistry = Effect.succeed({ installLocation: link + suffix })
+        const found = yield* DesktopUpdate.locate({ ...t.host, directories: [], windowsRegistry })
+        expect(found?.type).toBe("unsupported")
+      }
     }),
   )
 

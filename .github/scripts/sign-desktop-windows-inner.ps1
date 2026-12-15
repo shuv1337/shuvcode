@@ -21,8 +21,16 @@ foreach ($name in $required) {
 }
 # Reject links and special entries before tar can follow them.
 $details = @(& $tar -tvf $archive)
-if ($LASTEXITCODE -ne 0 -or $details.Count -ne $entries.Count -or ($details -cnotmatch '^(-|d.* i18n/$)')) {
-  throw 'Expected only regular files and the i18n directory.'
+if ($LASTEXITCODE -ne 0 -or $details.Count -ne $entries.Count) {
+  throw 'Could not verify Desktop payload entries.'
+}
+for ($i = 0; $i -lt $entries.Count; $i++) {
+  $type = if ($entries[$i] -ceq 'i18n/') { 'd' } else { '-' }
+  $escaped = [regex]::Escape($entries[$i])
+  # bsdtar can print a hard link with a regular file's mode and a link target suffix.
+  if ($details[$i] -cmatch ' link to | -> ' -or $details[$i] -cnotmatch "^${type}\S+\s+.*\s+$escaped$") {
+    throw "Expected only regular files and the i18n directory: $($details[$i])"
+  }
 }
 $work = "$env:RUNNER_TEMP/win-desktop-work"
 New-Item -ItemType Directory $work | Out-Null

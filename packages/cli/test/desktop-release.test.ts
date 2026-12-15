@@ -195,6 +195,7 @@ it.live("selects exactly one x64 setup and rejects malformed Windows executables
       [60, 0xffffffff, "DOS header"],
       [128, 0, "PE32+"],
       [132, 0xaa64, "PE32+"],
+      [148, 0x002200ef, "PE32+"], // Keep executable flags, shorten the optional header to 239 bytes.
       [150, 0, "PE32+"],
       [150, 0x2002, "PE32+"],
       [152, 0x10b, "PE32+"],

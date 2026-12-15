@@ -88,15 +88,20 @@ export async function verifyWindowsSetup(file: string) {
     if (size < minWindowsSetupBytes) throw new Error(`${file}: Windows setup is smaller than 10 MiB`)
     const dos = Buffer.alloc(64)
     const pe = Buffer.alloc(26)
-    await handle.read(dos, 0, dos.length, 0)
+    if ((await handle.read(dos, 0, dos.length, 0)).bytesRead !== dos.length)
+      throw new Error(`${file}: incomplete Windows setup DOS header`)
     const offset = dos.readUInt32LE(0x3c)
     if (dos.readUInt16LE() !== 0x5a4d || offset < dos.length || offset > size - pe.length)
       throw new Error(`${file}: invalid Windows setup DOS header`)
-    await handle.read(pe, 0, pe.length, offset)
+    if ((await handle.read(pe, 0, pe.length, offset)).bytesRead !== pe.length)
+      throw new Error(`${file}: incomplete Windows setup PE header`)
+    const optional = pe.readUInt16LE(20)
     const flags = pe.readUInt16LE(22)
     if (
       pe.readUInt32LE() !== 0x4550 ||
       pe.readUInt16LE(4) !== 0x8664 ||
+      optional < 240 ||
+      offset + 24 + optional > size ||
       !(flags & 0x0002) ||
       flags & 0x2000 ||
       pe.readUInt16LE(24) !== 0x020b
@@ -202,7 +207,11 @@ export const locate = Effect.fnUntraced(function* (host: Host) {
     )
   if (host.platform === "win32") {
     const reg = yield* host.windowsRegistry
-    const candidates = [...host.directories, ...(reg.installLocation ? [reg.installLocation] : [])]
+    const candidates = [...host.directories, ...(reg.installLocation ? [reg.installLocation] : [])].map((dir) => {
+      // A trailing separator makes readLink follow the directory link. Keep the drive or share root intact.
+      const root = path.win32.parse(dir).root
+      return root + dir.slice(root.length).replace(/[\\/]+$/, "")
+    })
     const roots = yield* Effect.filter(
       candidates.filter((dir) => path.isAbsolute(dir)),
       present,

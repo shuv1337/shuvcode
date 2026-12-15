@@ -920,6 +920,8 @@ export function signingBoundaryWired(
   ] as const) {
     const steps: SigningStep[] = job.steps
     const script = scripts[kind]
+    const cleanup = script.search(/^Clear-SigningSession\s*$/m)
+    const smoke = script.search(kind === "inner" ? /^Assert-DesktopVersion\s/m : /^& \$finalSetup\s/m)
     const gate = steps[0]
     if (
       job.outputs?.signed !== "${{ steps.gate.outputs.signed }}" ||
@@ -938,7 +940,8 @@ export function signingBoundaryWired(
       !steps.some((step) => step.run === `./.github/scripts/sign-desktop-windows-${kind}.ps1`) ||
       !windowsSigningPinned(steps, `${script}\n${scripts.common}`) ||
       !script.includes("Sign-DesktopFile") ||
-      !script.includes("Clear-SigningSession") ||
+      cleanup < 0 ||
+      smoke <= cleanup ||
       !scripts.common.includes("Invoke-TrustedSigning") ||
       builds.test(`${script}\n${scripts.common}`)
     )

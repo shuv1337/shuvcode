@@ -86,6 +86,10 @@ describe("sync preflight", () => {
     )
     const signer = await signingScripts()
     expect(signingBoundaryWired(desktop, smoke, publish, signer)).toBe(true)
+    for (const key of ["inner", "setup"] as const) {
+      const late = `${signer[key].replace("Clear-SigningSession", "")}\nClear-SigningSession\n`
+      expect(signingBoundaryWired(desktop, smoke, publish, { ...signer, [key]: late })).toBe(false)
+    }
     for (const key of ["cli", "inner", "setup"] as const) {
       for (const changed of [
         signer[key].replace("-RequiredVersion 0.5.8", ""),
