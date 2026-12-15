@@ -22,6 +22,8 @@ on:
       - packages/cli/script/desktop-release.ts
       - packages/cli/src/services/desktop-update.ts
       - packages/desktop/apps/desktop/scripts/**
+      - packages/desktop/apps/installer/**
+      - packages/desktop/crates/win-install/**
       - packages/desktop/scripts/setup-linux-zig-cc.sh
 
 permissions:
@@ -72,6 +74,7 @@ jobs:
           - { target: linux-x64, os: linux, arch: x64, runner: ubuntu-24.04 }
           - { target: linux-arm64, os: linux, arch: arm64, runner: ubuntu-24.04-arm }
           - { target: darwin-arm64, os: darwin, arch: arm64, runner: macos-15 }
+          - { target: windows-x64, os: windows, arch: x64, runner: windows-2025 }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -167,6 +170,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/raw"
           COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$RUNNER_TEMP/raw/Shuvcode.app.tar.gz" -C "$RUNNER_TEMP/app" Shuvcode.app
 
+      - name: Build and package Windows Desktop
+        if: matrix.os == 'windows'
+        shell: pwsh
+        working-directory: packages/desktop
+        run: |
+          pwsh -NoProfile -File apps/installer/scripts/package.ps1 `
+            -Out "$env:RUNNER_TEMP/raw" -Arch x64 -Profile release-thin
+
       - name: Stage Desktop release asset
         env:
           TARGET: ${{ matrix.target }}
@@ -176,6 +187,25 @@ jobs:
         with:
           name: shuvcode-desktop-${{ matrix.target }}
           path: ${{ runner.temp }}/staged
+          compression-level: 0
+          if-no-files-found: error
+
+      # A reusable workflow inherits publish.yml's workflow_dispatch event.
+      - name: Stage Windows payload for release signing
+        if: &windows-release matrix.os == 'windows' && (github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch')
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP/win-stage"
+          $name = "Shuvcode-Rune-$env:OPENCODE_VERSION-windows-x64.tar.zst"
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/raw/$name" -Destination $dir.FullName
+          $hash = (Get-FileHash -LiteralPath "$dir/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$dir/$name.sha256" -Value "$hash  $name`n" -NoNewline -Encoding utf8NoBOM
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: *windows-release
+        with:
+          name: win-desktop-stage-x64
+          path: ${{ runner.temp }}/win-stage
           compression-level: 0
           if-no-files-found: error
 

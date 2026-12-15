@@ -690,9 +690,44 @@ const make = Effect.gen(function* () {
         arch: process.arch,
         launcher: path.join(global.home, ".local", "bin", "shuvcode-desktop"),
         directories:
-          process.platform === "darwin"
-            ? ["/Applications", path.join(global.home, "Applications")]
-            : [path.join(global.home, "Applications")],
+          process.platform === "win32"
+            ? [
+                path.join(
+                  process.env.LOCALAPPDATA || path.join(global.home, "AppData", "Local"),
+                  "Programs",
+                  DesktopUpdate.bundleID,
+                ),
+              ]
+            : process.platform === "darwin"
+              ? ["/Applications", path.join(global.home, "Applications")]
+              : [path.join(global.home, "Applications")],
+        windowsRegistry: Effect.gen(function* () {
+          const key = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${DesktopUpdate.bundleID}`
+          const result = yield* exec([
+            path.join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe"),
+            "query",
+            key,
+          ])
+          if (result.code !== 0) return {}
+          return {
+            installLocation: /^\s*InstallLocation\s+REG_SZ\s+(.+)$/im.exec(result.stdout)?.[1].trim(),
+            displayVersion: /^\s*DisplayVersion\s+REG_SZ\s+(.+)$/im.exec(result.stdout)?.[1].trim(),
+          }
+        }),
+        installWindows: Effect.fnUntraced(function* (installer, directory, log) {
+          // Explicit --silent suppresses --updated's default relaunch.
+          const result = yield* exec(
+            [installer, "--updated", "--silent", "--dir", directory, "--log", log],
+            "5 minutes",
+          )
+          if (result.code === 0) return
+          const detail = yield* fs.readFileString(log).pipe(Effect.orElseSucceed(() => ""))
+          return yield* Effect.fail(
+            new Error(
+              `Windows setup exited with code ${result.code}: ${conciseDetail(detail) ?? resultDetail(result)}`,
+            ),
+          )
+        }),
         record: path.join(global.state, "desktop-update.json"),
         // Another upgrade may be downloading the app; wait longer than one download.
         lock: flock.acquire("desktop-upgrade", undefined, { timeoutMs: Duration.toMillis("35 minutes") }),

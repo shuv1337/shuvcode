@@ -2,6 +2,7 @@ import { AppProcess } from "@opencode/util/process"
 import { Effect, Exit, FileSystem, Option, Result, Schema, type Scope, Stream } from "effect"
 import { ChildProcess } from "effect/process"
 import { createHash } from "node:crypto"
+import { open } from "node:fs/promises"
 import path from "node:path"
 import { compareReleases, parseReleaseVersion } from "./updater-action"
 
@@ -12,9 +13,10 @@ export const channel = "latest"
 
 // publish.yml builds one Desktop asset per entry and names it with `assetName`, so the names stay in step.
 export const targets = [
-  { name: "linux-x64", platform: "linux", arch: "x64", extension: "AppImage" },
-  { name: "linux-arm64", platform: "linux", arch: "arm64", extension: "AppImage" },
-  { name: "darwin-arm64", platform: "darwin", arch: "arm64", extension: "app.tar.gz" },
+  { name: "linux-x64", platform: "linux", arch: "x64", suffix: ".AppImage" },
+  { name: "linux-arm64", platform: "linux", arch: "arm64", suffix: ".AppImage" },
+  { name: "darwin-arm64", platform: "darwin", arch: "arm64", suffix: ".app.tar.gz" },
+  { name: "windows-x64", platform: "win32", arch: "x64", suffix: "-setup.exe" },
 ] as const
 
 /** The production app bundle, its identifier, and the file inside it that records the release it was built for. */
@@ -42,8 +44,10 @@ export interface Host {
   readonly arch: string
   /** The `shuvcode-desktop` launcher, which on Linux links to the installed AppImage. */
   readonly launcher: string
-  /** Directories that hold AppImages on Linux and app bundles on macOS. */
+  /** AppImage and bundle search directories, or candidate install roots on Windows. */
   readonly directories: ReadonlyArray<string>
+  readonly windowsRegistry: Effect.Effect<{ installLocation?: string; displayVersion?: string }, Error>
+  readonly installWindows: (installer: string, directory: string, log: string) => Effect.Effect<void, Error>
   /** Where the last refresh is recorded. A refreshed AppImage keeps its file name, which then names an older release. */
   readonly record: string
   /** Held for the whole refresh, so two upgrades cannot replace the app at once. */
@@ -57,6 +61,7 @@ export interface Host {
 export type Install =
   | { readonly type: "appimage"; readonly path: string; readonly version: string }
   | { readonly type: "bundle"; readonly path: string; readonly version: string }
+  | { readonly type: "windows"; readonly path: string; readonly version: string }
   | { readonly type: "unsupported"; readonly message: string }
 
 export type Result =
@@ -70,7 +75,36 @@ const Refreshes = Schema.fromJsonString(
 )
 
 export function assetName(version: string, target: (typeof targets)[number]) {
-  return `shuvcode-desktop-${version}-${target.name}.${target.extension}`
+  return `shuvcode-desktop-${version}-${target.name}${target.suffix}`
+}
+
+const minWindowsSetupBytes = 10 * 1024 * 1024
+
+/** Check the DOS, COFF and optional headers without loading the embedded Desktop payload. */
+export async function verifyWindowsSetup(file: string) {
+  const handle = await open(file, "r")
+  try {
+    const size = (await handle.stat()).size
+    if (size < minWindowsSetupBytes) throw new Error(`${file}: Windows setup is smaller than 10 MiB`)
+    const dos = Buffer.alloc(64)
+    const pe = Buffer.alloc(26)
+    await handle.read(dos, 0, dos.length, 0)
+    const offset = dos.readUInt32LE(0x3c)
+    if (dos.readUInt16LE() !== 0x5a4d || offset < dos.length || offset > size - pe.length)
+      throw new Error(`${file}: invalid Windows setup DOS header`)
+    await handle.read(pe, 0, pe.length, offset)
+    const flags = pe.readUInt16LE(22)
+    if (
+      pe.readUInt32LE() !== 0x4550 ||
+      pe.readUInt16LE(4) !== 0x8664 ||
+      !(flags & 0x0002) ||
+      flags & 0x2000 ||
+      pe.readUInt16LE(24) !== 0x020b
+    )
+      throw new Error(`${file}: expected an x64 PE32+ executable`)
+  } finally {
+    await handle.close()
+  }
 }
 
 export function asset(version: string, platform: string, arch: string) {
@@ -145,6 +179,20 @@ const inspectBundle = Effect.fnUntraced(function* (app: string) {
   return { type: "bundle", path: app, version } satisfies Install
 })
 
+const receipt = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      app: Schema.Literal("shuvcode"),
+      artifact: Schema.Literal("desktop"),
+      channel: Schema.Literal("stable"),
+      method: Schema.Literal("direct"),
+      root: Schema.String,
+    }),
+  ),
+)
+
+const windowsKey = (dir: string) => path.win32.normalize(dir).replace(/\\$/, "").toLowerCase()
+
 export const locate = Effect.fnUntraced(function* (host: Host) {
   const fs = yield* FileSystem.FileSystem
   const present = (file: string) =>
@@ -152,6 +200,47 @@ export const locate = Effect.fnUntraced(function* (host: Host) {
       Effect.flatMap((link) => (link ? Effect.succeed(true) : fs.exists(file))),
       Effect.orElseSucceed(() => false),
     )
+  if (host.platform === "win32") {
+    const reg = yield* host.windowsRegistry
+    const candidates = [...host.directories, ...(reg.installLocation ? [reg.installLocation] : [])]
+    const roots = yield* Effect.filter(
+      candidates.filter((dir) => path.isAbsolute(dir)),
+      present,
+    )
+    const dirs = [...new Map(roots.map((dir) => [windowsKey(dir), dir])).values()]
+    if (!dirs.length) return
+    if (dirs.length > 1) return unsupported(`Found multiple Desktop install directories: ${dirs.join(", ")}.`)
+    const dir = dirs[0]
+    const exe = path.join(dir, "shuvcode-rune.exe")
+    const manifest = path.join(dir, "install.json")
+    const marker = path.join(dir, "shuvcode-cli.version")
+    if (
+      (yield* Effect.isSuccess(fs.readLink(dir))) ||
+      !(yield* isType(dir, "Directory")) ||
+      (yield* Effect.isSuccess(fs.readLink(exe))) ||
+      !(yield* isType(exe, "File")) ||
+      (yield* present(path.join(dir, "opencode-desktop.exe"))) ||
+      (yield* present(path.join(dir, "OpenCode.exe"))) ||
+      (yield* present(path.join(dir, "OpenCode Dev.exe"))) ||
+      (yield* Effect.isSuccess(fs.readLink(manifest))) ||
+      (yield* Effect.isSuccess(fs.readLink(marker)))
+    )
+      return unsupported(`${dir} is not a direct Shuvcode Desktop install.`)
+    const info = receipt(yield* fs.readFileString(manifest).pipe(Effect.orElseSucceed(() => "")))
+    if (Option.isNone(info) || windowsKey(info.value.root) !== windowsKey(dir))
+      return unsupported(`${manifest} does not identify a stable Shuvcode Desktop install at ${dir}.`)
+    const version = yield* fs.readFileString(marker).pipe(
+      Effect.map((value) => value.trim()),
+      Effect.orElseSucceed((error) =>
+        error.reason._tag === "NotFound" && reg.installLocation && windowsKey(reg.installLocation) === windowsKey(dir)
+          ? reg.displayVersion
+          : undefined,
+      ),
+    )
+    if (!version || !isRelease(version) || !parseReleaseVersion(version))
+      return unsupported(`${dir} has no valid Shuvcode Desktop release version.`)
+    return { type: "windows", path: dir, version } satisfies Install
+  }
   if (host.platform === "darwin") {
     const bundles = yield* Effect.filter(
       host.directories.map((directory) => path.join(directory, bundle)),
@@ -237,6 +326,8 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
   // that the file is a Shuvcode release this command installed.
   const standing = Effect.fnUntraced(function* (current: Exclude<Install, { type: "unsupported" }>) {
     if (current.type === "bundle") return { installed: current.version, sha256: undefined, known: [] }
+    if (current.type === "windows")
+      return { installed: current.version, sha256: yield* digest(path.join(current.path, "install.json")), known: [] }
     const sha256 = yield* digest(current.path)
     const refreshes = Option.getOrElse(
       Schema.decodeUnknownOption(Refreshes)(yield* fs.readFileString(host.record).pipe(Effect.orElseSucceed(() => ""))),
@@ -314,7 +405,7 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
     } satisfies Result
 
   // The file is this release already, whatever its name says.
-  if (before.sha256 === expected) {
+  if (install.type === "appimage" && before.sha256 === expected) {
     yield* remember(expected, []).pipe(Effect.ignore)
     return { type: "current", path: install.path } satisfies Result
   }
@@ -335,10 +426,10 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
   // Stage beside the install so the final rename stays on one filesystem. The download is a plain file in a hidden
   // directory, which AppImageLauncher's watch on ~/Applications does not pick up as a new AppImage.
   const staging = yield* fs.makeTempDirectoryScoped({
-    directory: path.dirname(install.path),
+    directory: install.type === "windows" ? undefined : path.dirname(install.path),
     prefix: ".shuvcode-desktop-",
   })
-  const download = path.join(staging, "download")
+  const download = path.join(staging, install.type === "windows" ? "setup.exe" : "download")
   const response = yield* request(release.url, 30 * 60_000)
   const body = response.body
   if (!response.ok || !body) {
@@ -359,6 +450,12 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
       new Error(`${release.name} failed its SHA-256 check: expected ${expected}, received ${actual}`),
     )
 
+  if (install.type === "windows")
+    yield* Effect.tryPromise({
+      try: () => verifyWindowsSetup(download),
+      catch: (cause) =>
+        cause instanceof Error ? cause : new Error(`Invalid Windows setup: ${release.name}`, { cause }),
+    })
   const next = path.join(staging, "unpacked", bundle)
   if (install.type === "bundle") {
     yield* fs.makeDirectory(path.dirname(next))
@@ -380,6 +477,21 @@ export const refresh = Effect.fn("cli.desktop-update.refresh")(function* (
       type: "skipped",
       message: `${install.path} changed while its update was downloading, so it was left as it is. Run shuvcode upgrade again.`,
     } satisfies Result
+
+  if (install.type === "windows") {
+    yield* host.installWindows(download, install.path, path.join(staging, "setup.log"))
+    // --updated can exit successfully when the original installation is gone.
+    const updated = yield* locate(host)
+    if (
+      updated?.type !== "windows" ||
+      windowsKey(updated.path) !== windowsKey(install.path) ||
+      updated.version !== version
+    )
+      return yield* Effect.fail(
+        new Error(`Windows setup did not install Shuvcode Desktop ${version} at ${install.path}.`),
+      )
+    return { type: "updated", path: install.path } satisfies Result
+  }
 
   if (install.type === "appimage") {
     // Keep the install's permissions. One nobody can run only gains execute for its owner.

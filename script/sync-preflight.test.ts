@@ -15,6 +15,7 @@ import {
   pinnedTarget,
   resolveIdentityHunks,
   signingBoundaryWired,
+  signingScripts,
 } from "./sync-preflight"
 
 function fixtureGit(cwd: string) {
@@ -60,6 +61,13 @@ describe("sync preflight", () => {
     const text = await Bun.file(new URL("../.github/workflows/desktop.yml", import.meta.url)).text()
     const publish = await Bun.file(new URL("../.github/workflows/publish.yml", import.meta.url)).text()
     expect(desktopReleaseWired(text, publish)).toBe(true)
+    for (const target of ["linux-x64", "linux-arm64", "darwin-arm64", "windows-x64"]) {
+      expect(desktopReleaseWired(text.replace(`target: ${target}`, "target: removed"), publish)).toBe(false)
+    }
+    expect(desktopReleaseWired(text.replace("win-desktop-stage-x64", "shuvcode-desktop-stage-x64"), publish)).toBe(
+      false,
+    )
+    expect(desktopReleaseWired(text.replace("package.ps1", "package.cmd"), publish)).toBe(false)
     expect(desktopReleaseWired(text.replaceAll("shuv1337/shuvcode", "anomalyco/opencode"), publish)).toBe(false)
     expect(desktopReleaseWired(text.replace("--target=", "--unused="), publish)).toBe(false)
     const prOnly = text.replace("needs.plan.outputs.enabled == 'true'", "github.event_name == 'pull_request'")
@@ -76,10 +84,41 @@ describe("sync preflight", () => {
         Bun.file(new URL(`../.github/workflows/${name}.yml`, import.meta.url)).text(),
       ),
     )
-    const signer = await Bun.file(new URL("../.github/scripts/sign-windows-cli.ps1", import.meta.url)).text()
+    const signer = await signingScripts()
     expect(signingBoundaryWired(desktop, smoke, publish, signer)).toBe(true)
-    expect(signingBoundaryWired(desktop, smoke, publish, signer.replace("-RequiredVersion 0.5.8", ""))).toBe(false)
-    expect(signingBoundaryWired(desktop, smoke, publish, `Install-Module TrustedSigning\n${signer}`)).toBe(false)
+    for (const key of ["cli", "inner", "setup"] as const) {
+      for (const changed of [
+        signer[key].replace("-RequiredVersion 0.5.8", ""),
+        `Install-Module TrustedSigning\n${signer[key]}`,
+      ]) {
+        expect(signingBoundaryWired(desktop, smoke, publish, { ...signer, [key]: changed })).toBe(false)
+      }
+    }
+    for (const job of ["sign-desktop-windows-inner", "sign-desktop-windows-setup", "pack-desktop-windows-setup"]) {
+      const start = publish.indexOf(`\n  ${job}:`)
+      const section = publish.slice(start)
+      const changes = job.startsWith("pack-")
+        ? [
+            section.replace("    permissions:", "    environment: fork-release\n    permissions:"),
+            section.replace("contents: read", "contents: read\n      id-token: write"),
+            section.replace("    steps:", "    steps:\n      - run: echo '${{ secrets.KEY }}'"),
+          ]
+        : [
+            section.replace("environment: fork-release", "environment: other"),
+            section.replace("id-token: write", "id-token: none"),
+            section.replace("- *trusted-signing", "- run: echo unverified"),
+            section.replace("- *signing-token", "- run: cargo build"),
+            section.replace("- *signing-token", "- run: bun install"),
+          ]
+      for (const changed of [
+        ...changes,
+        section.replace("windows-2025", "ubuntu-latest"),
+        section.replace("refs/heads/integration-v2", "refs/heads/dev"),
+        section.replace("needs: [build-desktop", "needs: [build-cli"),
+      ]) {
+        expect(signingBoundaryWired(desktop, smoke, publish.slice(0, start) + changed, signer)).toBe(false)
+      }
+    }
     for (const line of [
       "environment: fork-release",
       "secrets: inherit",
@@ -128,6 +167,13 @@ describe("sync preflight", () => {
       publish.replace("$validation.Status -ne 'Valid'", "$false"),
       publish.replaceAll("needs.stage-npm.result == 'success'", "true"),
       publish.replace("needs.smoke-npm.result == 'success'", "true"),
+      publish.replace("name: shuvcode-desktop-windows-x64", "pattern: shuvcode-desktop-*"),
+      publish.replace(/azure\/login@[0-9a-f]+/, "azure/login@v3"),
+      publish.replace("Assert-Checksum", "Write-Output"),
+      publish.replace("-Payload", "-Other"),
+      publish.replace("&& needs.sign-desktop-windows-inner.outputs.signed == 'false'", "&& always()"),
+      publish.replace("- *download-signed-windows", "- *download-unsigned-windows"),
+      publish.replace("$gate -cne 'true'", "$gate -ne 'true'"),
     ]) {
       expect(signingBoundaryWired(desktop, smoke, changed, signer)).toBe(false)
     }
@@ -141,6 +187,14 @@ describe("sync preflight", () => {
         section.replace("needs.sign-desktop-macos.result == 'success'", "true"),
         section.replace("needs.sign-cli-windows.outputs.signed == 'false'", "true"),
         section.replace("needs.sign-desktop-macos.outputs.signed == 'true'", "true"),
+        section.replace("- sign-desktop-windows-inner", "- test"),
+        section.replace("- pack-desktop-windows-setup", "- test"),
+        section.replace("- sign-desktop-windows-setup", "- test"),
+        section.replace("needs.sign-desktop-windows-inner.result == 'success'", "true"),
+        section.replace("needs.sign-desktop-windows-inner.outputs.signed == 'false'", "true"),
+        section.replace("needs.pack-desktop-windows-setup.result == 'success'", "true"),
+        section.replace("needs.sign-desktop-windows-setup.result == 'success'", "true"),
+        section.replace("needs.sign-desktop-windows-setup.outputs.signed == 'true'", "true"),
         section.replace(
           "needs.build-desktop.outputs.enabled == 'false'",
           "needs.build-desktop.outputs.enabled != 'true'",

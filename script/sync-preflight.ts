@@ -735,6 +735,27 @@ export function desktopReleaseWired(text: string, publish: string) {
     plan?.if === "github.repository == 'shuv1337/shuvcode'" &&
     plan.outputs?.enabled === "${{ steps.plan.outputs.enabled }}" &&
     job?.needs?.includes("plan") &&
+    job.strategy?.matrix?.include
+      ?.map((row: { target: string }) => row.target)
+      .sort()
+      .join() === "darwin-arm64,linux-arm64,linux-x64,windows-x64" &&
+    job.strategy.matrix.include.some(
+      (row: { target: string; os: string; arch: string; runner: string }) =>
+        row.target === "windows-x64" && row.os === "windows" && row.arch === "x64" && row.runner === "windows-2025",
+    ) &&
+    job.steps?.some(
+      (step: SigningStep) =>
+        step.if === "matrix.os == 'windows'" &&
+        step.run?.includes("apps/installer/scripts/package.ps1") &&
+        step.run.includes("-Arch x64 -Profile release-thin"),
+    ) &&
+    job.steps?.some(
+      (step: SigningStep) =>
+        step.with?.name === "win-desktop-stage-x64" &&
+        step.uses?.startsWith("actions/upload-artifact@") &&
+        step.if ===
+          "matrix.os == 'windows' && (github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch')",
+    ) &&
     job.if === "github.repository == 'shuv1337/shuvcode' && needs.plan.outputs.enabled == 'true'" &&
     !job["continue-on-error"] &&
     staging?.run?.includes("--packed=") === true &&
@@ -745,15 +766,17 @@ export function desktopReleaseWired(text: string, publish: string) {
 }
 
 type SigningStep = {
+  id?: string
   uses?: string
   run?: string
   if?: string
-  with?: { name?: string; "persist-credentials"?: boolean }
+  with?: { name?: string; path?: string; pattern?: string; "persist-credentials"?: boolean; "sparse-checkout"?: string }
   "continue-on-error"?: boolean
 }
 
 function windowsSigningPinned(steps: SigningStep[], script: string) {
   const login = steps.findIndex((step) => step.uses?.startsWith("azure/login@"))
+  if (steps[login]?.uses !== "azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906") return false
   const install = steps.findIndex((step) => step.run?.includes("Install-Module TrustedSigning"))
   if (install < 0 || install >= login || steps[install]["continue-on-error"]) return false
 
@@ -777,9 +800,43 @@ function windowsSigningPinned(steps: SigningStep[], script: string) {
   )
 }
 
-export function signingBoundaryWired(desktop: string, smoke: string, publish: string, script: string) {
-  const packaging = JSON.stringify(Bun.YAML.parse(desktop))
-  if (/"(?:environment|secrets)":|"id-token":"write"|"permissions":"write-all"|\bsecrets\s*(?:\.|\[)/i.test(packaging))
+function unprivileged(job: { permissions?: { contents?: string } }) {
+  return (
+    job?.permissions?.contents === "read" &&
+    Object.keys(job.permissions).length === 1 &&
+    !/"(?:environment|secrets)":|"id-token":"write"|"permissions":"write-all"|\bsecrets\s*(?:\.|\[)/i.test(
+      JSON.stringify(job),
+    )
+  )
+}
+
+export async function signingScripts() {
+  const read = (name: string) =>
+    Bun.file(join(root, `.github/scripts/${name}.ps1`))
+      .text()
+      .catch(() => "")
+  const [cli, inner, setup, common] = await Promise.all([
+    read("sign-windows-cli"),
+    read("sign-desktop-windows-inner"),
+    read("sign-desktop-windows-setup"),
+    read("desktop-windows"),
+  ])
+  return { cli, inner, setup, common }
+}
+
+export function signingBoundaryWired(
+  desktop: string,
+  smoke: string,
+  publish: string,
+  scripts: Awaited<ReturnType<typeof signingScripts>>,
+) {
+  const packaging = Bun.YAML.parse(desktop)
+  if (
+    !unprivileged(packaging) ||
+    Object.keys(packaging.jobs ?? {}).some(
+      (name) => packaging.jobs[name].permissions && !unprivileged(packaging.jobs[name]),
+    )
+  )
     return false
 
   const fixture = Bun.YAML.parse(smoke)
@@ -792,16 +849,40 @@ export function signingBoundaryWired(desktop: string, smoke: string, publish: st
   const guard = "github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2'"
   const windows = release.jobs?.["sign-cli-windows"]
   const mac = release.jobs?.["sign-desktop-macos"]
+  const inner = release.jobs?.["sign-desktop-windows-inner"]
+  const pack = release.jobs?.["pack-desktop-windows-setup"]
+  const setup = release.jobs?.["sign-desktop-windows-setup"]
+  const enabled = `${guard} && needs.build-desktop.outputs.enabled == 'true'`
+  const repack = `!failure() && !cancelled() && ${enabled} && needs.sign-desktop-windows-inner.outputs.signed == 'true'`
+  const builds = /\bcargo\b|\bbun\s+install\b|setup-bun/i
+  if (
+    inner?.if !== enabled ||
+    inner.needs?.join?.() !== "build-desktop" ||
+    pack?.if !== repack ||
+    pack.needs?.join?.() !== "build-desktop,sign-desktop-windows-inner" ||
+    pack["runs-on"] !== "windows-2025" ||
+    !unprivileged(pack) ||
+    pack["continue-on-error"] ||
+    !pack.steps?.some((step: SigningStep) => step.with?.name === "win-desktop-inner-signed-x64") ||
+    !pack.steps.some((step: SigningStep) => step.run?.includes("Assert-Checksum")) ||
+    !pack.steps.some((step: SigningStep) => step.run?.includes("package.ps1") && step.run.includes("-Payload")) ||
+    !pack.steps.some((step: SigningStep) => step.with?.name === "win-desktop-setup-unsigned-x64") ||
+    setup?.if !== `${repack} && needs.pack-desktop-windows-setup.result == 'success'` ||
+    setup.needs?.join?.() !== "build-desktop,sign-desktop-windows-inner,pack-desktop-windows-setup"
+  )
+    return false
   if (Object.keys(fixture.jobs ?? {}).join() !== "signing") return false
-  for (const job of [fixture.jobs.signing, windows, mac]) {
+  for (const job of [fixture.jobs.signing, windows, mac, inner, setup]) {
     if (job?.environment !== "fork-release" || job["continue-on-error"]) return false
+    if (builds.test(JSON.stringify(job))) return false
     if (job.permissions?.contents !== "read") return false
     if (job === mac) {
       if (job["runs-on"] !== "macos-15" || Object.keys(job.permissions).length !== 1) return false
       if (job.if !== `${guard} && needs.build-desktop.outputs.enabled == 'true'`) return false
       continue
     }
-    if (job.if !== guard || job["runs-on"] !== "windows-2025") return false
+    if (job !== inner && job !== setup && job.if !== guard) return false
+    if (job["runs-on"] !== "windows-2025") return false
     if (job.permissions["id-token"] !== "write" || Object.keys(job.permissions).length !== 2) return false
   }
   if (
@@ -812,21 +893,57 @@ export function signingBoundaryWired(desktop: string, smoke: string, publish: st
     return false
   if (!Array.isArray(mac.needs) || !mac.needs.includes("build-desktop")) return false
   for (const name of Object.keys(release.jobs)) {
-    if (name === "sign-cli-windows" || name === "sign-desktop-macos") continue
+    if (
+      ["sign-cli-windows", "sign-desktop-macos", "sign-desktop-windows-inner", "sign-desktop-windows-setup"].includes(
+        name,
+      )
+    )
+      continue
     const environment = release.jobs[name].environment
     if (String(environment?.name ?? environment).toLowerCase() === "fork-release") return false
   }
-  for (const job of [windows, mac]) {
+  for (const job of [windows, mac, inner, setup, pack]) {
     const checkouts = job.steps?.filter((step: SigningStep) => step.uses?.startsWith("actions/checkout@"))
     if (!checkouts?.length || checkouts.some((step: SigningStep) => step.with?.["persist-credentials"] !== false))
       return false
   }
   if (
-    !script ||
-    !windowsSigningPinned(windows.steps, script) ||
+    !scripts.cli ||
+    !windowsSigningPinned(windows.steps, scripts.cli) ||
     !windowsSigningPinned(fixture.jobs.signing.steps ?? [], "")
   )
     return false
+
+  for (const [job, kind, input, output] of [
+    [inner, "inner", "win-desktop-stage-x64", "win-desktop-inner-signed-x64"],
+    [setup, "setup", "win-desktop-setup-unsigned-x64", "shuvcode-desktop-signed-windows-x64"],
+  ] as const) {
+    const steps: SigningStep[] = job.steps
+    const script = scripts[kind]
+    const gate = steps[0]
+    if (
+      job.outputs?.signed !== "${{ steps.gate.outputs.signed }}" ||
+      gate?.id !== "gate" ||
+      gate.if ||
+      !gate.run?.includes("$gate -cne 'true'") ||
+      !gate.run.includes("$gate -cin '', 'false'") ||
+      !gate.run.includes("Missing $name") ||
+      !gate.run.includes("$env:GITHUB_JOB -ceq 'sign-desktop-windows-setup'") ||
+      steps.some((step) => step["continue-on-error"]) ||
+      steps.slice(1, -1).some((step) => step.if !== "steps.gate.outputs.signed == 'true'") ||
+      steps.at(-1)?.if !== "always()" ||
+      !steps.some((step) => step.with?.["sparse-checkout"] === "/.github/scripts/") ||
+      !steps.some((step) => step.uses?.startsWith("actions/download-artifact@") && step.with?.name === input) ||
+      !steps.some((step) => step.uses?.startsWith("actions/upload-artifact@") && step.with?.name === output) ||
+      !steps.some((step) => step.run === `./.github/scripts/sign-desktop-windows-${kind}.ps1`) ||
+      !windowsSigningPinned(steps, `${script}\n${scripts.common}`) ||
+      !script.includes("Sign-DesktopFile") ||
+      !script.includes("Clear-SigningSession") ||
+      !scripts.common.includes("Invoke-TrustedSigning") ||
+      builds.test(`${script}\n${scripts.common}`)
+    )
+      return false
+  }
 
   // Match the whole condition: an `always() ||` prefix would still contain every required clause.
   const signed = (id: string) => `(needs.${id}.outputs.signed == 'true' || needs.${id}.outputs.signed == 'false')`
@@ -839,20 +956,46 @@ export function signingBoundaryWired(desktop: string, smoke: string, publish: st
       "build-desktop",
       "sign-cli-windows",
     ]
-    if (!Array.isArray(job?.needs) || ![...required, "sign-desktop-macos"].every((id) => job.needs.includes(id)))
-      return false
+    const desktopJobs = [
+      "sign-desktop-macos",
+      "sign-desktop-windows-inner",
+      "pack-desktop-windows-setup",
+      "sign-desktop-windows-setup",
+    ]
+    if (!Array.isArray(job?.needs) || ![...required, ...desktopJobs].every((id) => job.needs.includes(id))) return false
     const condition = [
       "!failure() && !cancelled() && github.repository == 'shuv1337/shuvcode'",
       ...required.map((id) => `needs.${id}.result == 'success'`),
       signed("sign-cli-windows"),
-      `(needs.build-desktop.outputs.enabled == 'false' || (needs.sign-desktop-macos.result == 'success' && ${signed("sign-desktop-macos")}))`,
+      "(needs.build-desktop.outputs.enabled == 'false' || (needs.build-desktop.outputs.enabled == 'true'",
+      "needs.sign-desktop-macos.result == 'success'",
+      signed("sign-desktop-macos"),
+      "needs.sign-desktop-windows-inner.result == 'success'",
+      "(needs.sign-desktop-windows-inner.outputs.signed == 'false' || (needs.sign-desktop-windows-inner.outputs.signed == 'true'",
+      "needs.pack-desktop-windows-setup.result == 'success'",
+      "needs.sign-desktop-windows-setup.result == 'success'",
+      "needs.sign-desktop-windows-setup.outputs.signed == 'true'))))",
     ].join(" && ")
     if (job.if !== condition) return false
-    const unsigned = job.steps?.filter((step: SigningStep) => step.with?.name === "shuvcode-desktop-darwin-arm64")
-    return (
-      unsigned?.length === 1 &&
-      unsigned[0].if ===
-        "needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'false'"
+    const downloads: SigningStep[] = job.steps?.filter(
+      (step: SigningStep) =>
+        step.uses?.startsWith("actions/download-artifact@") && step.with?.path === "${{ runner.temp }}/release-assets",
+    )
+    if (downloads?.length !== 5 || !downloads.some((step) => step.with?.pattern === "shuvcode-desktop-linux-*"))
+      return false
+    return [
+      ["darwin-arm64", "sign-desktop-macos"],
+      ["windows-x64", "sign-desktop-windows-inner"],
+    ].every(([target, signer]) =>
+      [true, false].every((signed) =>
+        downloads.some(
+          (step) =>
+            !step["continue-on-error"] &&
+            step.with?.name === `shuvcode-desktop-${signed ? "signed-" : ""}${target}` &&
+            step.if ===
+              `needs.build-desktop.outputs.enabled == 'true' && needs.${signer}.outputs.signed == '${signed}'`,
+        ),
+      ),
     )
   })
 }
@@ -872,14 +1015,7 @@ async function gate(since: string) {
   )
   if (!desktop || !publish || !desktopReleaseWired(desktop, publish))
     failures.push(".github/workflows: fork Desktop packaging and staging must gate stable publishing")
-  const signer = Bun.file(join(root, ".github/scripts/sign-windows-cli.ps1"))
-  if (
-    !desktop ||
-    !smoke ||
-    !publish ||
-    !(await signer.exists()) ||
-    !signingBoundaryWired(desktop, smoke, publish, await signer.text())
-  )
+  if (!desktop || !smoke || !publish || !signingBoundaryWired(desktop, smoke, publish, await signingScripts()))
     failures.push(
       ".github/workflows: keep Desktop PRs unprivileged and require fork-only manual signing before publishing",
     )

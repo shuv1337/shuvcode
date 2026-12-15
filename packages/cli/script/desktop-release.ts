@@ -48,7 +48,11 @@ export async function stageDesktopAsset(
   const asset = desktopAssets(input).find((item) => item.target === input.target)
   if (!asset)
     throw new Error(`No Desktop release asset is defined for target ${input.target} on the ${input.channel} channel`)
-  const suffixes = asset.platform === "darwin" ? [".app.tar.gz", ".app.tar"] : [".AppImage"]
+  const suffixes = {
+    darwin: [".app.tar.gz", ".app.tar"],
+    linux: [".AppImage"],
+    win32: [`-${asset.target}-setup.exe`],
+  }[asset.platform]
   const packed = (await readdir(input.packed)).filter((file) => suffixes.some((suffix) => file.endsWith(suffix))).sort()
   if (packed.length !== 1)
     throw new Error(
@@ -58,6 +62,7 @@ export async function stageDesktopAsset(
   const source = path.join(input.packed, packed[0])
   const plainTar = source.endsWith(".app.tar")
   if (asset.platform === "darwin") await verifyMacArchive(source, input.version, !plainTar)
+  if (asset.platform === "win32") await DesktopUpdate.verifyWindowsSetup(source)
   await mkdir(input.outdir, { recursive: true })
   if (plainTar) await pipeline(createReadStream(source), createGzip(), createWriteStream(file))
   else await copyFile(source, file)
@@ -66,7 +71,7 @@ export async function stageDesktopAsset(
   return { name: asset.name, file, sha256, source }
 }
 
-/** Checks every Desktop asset's checksum and the macOS bundle's release identity. */
+/** Checks every checksum, the macOS release identity and the Windows installer format. */
 export async function verifyDesktopAssets(input: Release & { readonly directory: string }) {
   const assets = desktopAssets(input)
   const problems = (
@@ -89,6 +94,9 @@ export async function verifyDesktopAssets(input: Release & { readonly directory:
         if (actual !== expected) return `${asset.name} is ${actual}, but its .sha256 file says ${expected}`
         if (asset.platform === "darwin") {
           return verifyMacArchive(file, input.version, true).catch((cause: Error) => cause.message)
+        }
+        if (asset.platform === "win32") {
+          return DesktopUpdate.verifyWindowsSetup(file).catch((cause: Error) => cause.message)
         }
         return undefined
       }),

@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib"
 import { desktopAssets, readRelease, stageDesktopAsset, verifyDesktopAssets } from "../script/desktop-release"
 import { DesktopUpdate } from "../src/services/desktop-update"
 import { testEffect } from "../../core/test/lib/effect"
+import { windowsSetup } from "./fixture/windows-setup"
 
 const it = testEffect(NodeServices.layer)
 const version = "2.5.1-shuv.1"
@@ -16,6 +17,7 @@ const names = [
   "shuvcode-desktop-2.5.1-shuv.1-linux-x64.AppImage",
   "shuvcode-desktop-2.5.1-shuv.1-linux-arm64.AppImage",
   "shuvcode-desktop-2.5.1-shuv.1-darwin-arm64.app.tar.gz",
+  "shuvcode-desktop-2.5.1-shuv.1-windows-x64-setup.exe",
 ]
 
 const workspace = Effect.gen(function* () {
@@ -94,6 +96,8 @@ it.live("stages the AppImage under the name and checksum the upgrade command dow
           return file ? new Response(Bun.file(file)) : new Response("Not Found", { status: 404 })
         },
         extract: () => Effect.die("An AppImage is not unpacked"),
+        windowsRegistry: Effect.die("Linux does not query the registry"),
+        installWindows: () => Effect.die("Linux does not run setup"),
       },
       version,
     )
@@ -153,7 +157,7 @@ it.live("refuses a target without a release asset and an ambiguous pack output",
         catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
       }).pipe(Effect.flip)
 
-    expect(yield* stage("windows-x64")).toContain("No Desktop release asset is defined for target windows-x64")
+    expect(yield* stage("windows-arm64")).toContain("No Desktop release asset is defined for target windows-arm64")
     // A production asset name is only ever given to a production build.
     yield* test.fs.writeFileString(path.join(test.packed, "only.AppImage"), "a preview build")
     expect(yield* stage("linux-x64", "beta")).toContain("on the beta channel")
@@ -163,6 +167,44 @@ it.live("refuses a target without a release asset and an ambiguous pack output",
     yield* test.fs.writeFileString(path.join(test.packed, "a.AppImage"), "a")
     yield* test.fs.writeFileString(path.join(test.packed, "b.AppImage"), "b")
     expect(yield* stage("linux-x64")).toContain("found a.AppImage, b.AppImage")
+    expect(yield* test.fs.exists(test.outdir)).toBe(false)
+  }),
+)
+
+it.live("selects exactly one x64 setup and rejects malformed Windows executables before staging", () =>
+  Effect.gen(function* () {
+    const test = yield* workspace
+    const input = { ...release, target: "windows-x64", packed: test.packed, outdir: test.outdir }
+    const rejected = (reason: string) =>
+      Effect.promise(async () => {
+        await expect(stageDesktopAsset(input)).rejects.toThrow(reason)
+      })
+    yield* test.fs.writeFileString(path.join(test.packed, "other-windows-arm64-setup.exe"), "other")
+    yield* rejected("found none")
+    const source = path.join(test.packed, `Shuvcode-Rune-${version}-windows-x64-setup.exe`)
+    yield* test.fs.writeFileString(source, "small")
+    yield* rejected("smaller than 10 MiB")
+    const extra = path.join(test.packed, "extra-windows-x64-setup.exe")
+    yield* test.fs.writeFileString(extra, "extra")
+    yield* rejected("Expected one")
+    yield* test.fs.remove(extra)
+    const bytes = windowsSetup()
+    for (const [offset, invalid, reason] of [
+      [0, 0, "DOS header"],
+      [60, 2, "DOS header"],
+      [60, 0xffffffff, "DOS header"],
+      [128, 0, "PE32+"],
+      [132, 0xaa64, "PE32+"],
+      [150, 0, "PE32+"],
+      [150, 0x2002, "PE32+"],
+      [152, 0x10b, "PE32+"],
+    ] as const) {
+      const saved = bytes.readUInt32LE(offset)
+      bytes.writeUInt32LE(invalid, offset)
+      yield* test.fs.writeFile(source, bytes)
+      yield* rejected(reason)
+      bytes.writeUInt32LE(saved, offset)
+    }
     expect(yield* test.fs.exists(test.outdir)).toBe(false)
   }),
 )
@@ -235,7 +277,30 @@ it.live("verifies that a directory holds every asset of the release, intact", ()
     yield* Effect.promise(() =>
       stageDesktopAsset({ ...release, target: "darwin-arm64", packed: test.packed, outdir: test.outdir }),
     )
+    expect(yield* verify().pipe(Effect.flip)).toContain(`${names[3]} is missing or empty`)
+    const bytes = windowsSetup()
+    yield* test.fs.writeFile(path.join(test.packed, `Shuvcode-Rune-${version}-windows-x64-setup.exe`), bytes)
+    const setup = yield* Effect.promise(() =>
+      stageDesktopAsset({
+        ...release,
+        target: "windows-x64",
+        packed: test.packed,
+        outdir: test.outdir,
+      }),
+    )
+    expect(setup.name).toBe(names[3])
+    expect(yield* test.fs.readFileString(`${setup.file}.sha256`)).toBe(
+      `${createHash("sha256").update(bytes).digest("hex")}  ${names[3]}\n`,
+    )
     expect(yield* verify()).toEqual(names)
+
+    bytes.writeUInt16LE(0x2002, 150)
+    yield* test.fs.writeFile(setup.file, bytes)
+    yield* test.fs.writeFileString(
+      `${setup.file}.sha256`,
+      `${createHash("sha256").update(bytes).digest("hex")}  ${setup.name}\n`,
+    )
+    expect(yield* verify().pipe(Effect.flip)).toContain("PE32+")
 
     // A matching checksum does not make an invalid archive publishable.
     const invalid = "not a macOS archive"
