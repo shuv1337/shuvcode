@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   OPENCODE_VERSION: ${{ inputs.version }}
@@ -49,6 +49,8 @@ jobs:
   build-cli:
     needs: test
     if: github.repository == 'shuv1337/shuvcode'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -81,6 +83,17 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/shuvcode-cli"
           cp -a packages/cli/dist/shuvcode-* "$RUNNER_TEMP/shuvcode-cli/"
+          cd packages/cli/dist
+          mkdir "$RUNNER_TEMP/win-unsigned-bun"
+          cp --parents shuvcode-windows-*/bin/*.exe "$RUNNER_TEMP/win-unsigned-bun/"
+          cd "$RUNNER_TEMP/win-unsigned-bun"
+          sha256sum shuvcode-windows-*/bin/*.exe > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shuvcode-cli-windows-unsigned
+          path: ${{ runner.temp }}/win-unsigned-bun
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -91,6 +104,8 @@ jobs:
   build-node-cli:
     needs: test
     if: github.repository == 'shuv1337/shuvcode'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -131,6 +146,17 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/shuvcode-node-cli"
           cp -a packages/cli/dist/node/shuvcode-node-* "$RUNNER_TEMP/shuvcode-node-cli/"
+          cd packages/cli/dist/node
+          mkdir "$RUNNER_TEMP/win-unsigned-node"
+          cp --parents shuvcode-node-windows-*/bin/*.exe "$RUNNER_TEMP/win-unsigned-node/"
+          cd "$RUNNER_TEMP/win-unsigned-node"
+          sha256sum shuvcode-node-windows-*/bin/*.exe > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shuvcode-node-cli-windows-unsigned
+          path: ${{ runner.temp }}/win-unsigned-node
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -149,11 +175,207 @@ jobs:
       channel: ${{ inputs.channel || 'latest' }}
       build: ${{ inputs.desktop }}
 
+  sign-cli-windows:
+    needs: [build-cli, build-node-cli]
+    if: github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2'
+    runs-on: windows-2025
+    environment: fork-release
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 25
+    outputs:
+      signed: ${{ steps.gate.outputs.signed }}
+    steps:
+      - name: Check Windows signing configuration
+        id: gate
+        shell: pwsh
+        env:
+          AZURE_SIGNING_RELEASE_ENABLED: ${{ vars.AZURE_SIGNING_RELEASE_ENABLED }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+        run: |
+          $gate = [string]$env:AZURE_SIGNING_RELEASE_ENABLED
+          if ($gate -cin '', 'false') {
+            Write-Host '::notice::Windows CLI signing disabled; unsigned pass-through.'
+            'signed=false' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ($gate -cne 'true') { throw 'AZURE_SIGNING_RELEASE_ENABLED must be empty, false or true (lowercase).' }
+          foreach ($name in 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
+            'AZURE_TRUSTED_SIGNING_ENDPOINT', 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME',
+            'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME', 'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name" }
+          }
+          'signed=true' >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: shuvcode-cli-windows-unsigned
+          path: ${{ runner.temp }}/win-sign/bun
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: shuvcode-node-cli-windows-unsigned
+          path: ${{ runner.temp }}/win-sign/node
+
+      - name: Install and verify TrustedSigning before login
+        if: steps.gate.outputs.signed == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module TrustedSigning -RequiredVersion 0.5.8 -Repository PSGallery -Scope CurrentUser -Force
+          $modules = @(Get-Module -ListAvailable TrustedSigning | Where-Object { $_.Version -eq [version]'0.5.8' })
+          if ($modules.Count -ne 1) { throw 'Expected exactly one TrustedSigning 0.5.8 installation.' }
+          $catalog = Join-Path $modules[0].ModuleBase 'catalog.cat'
+          $signature = Get-AuthenticodeSignature -LiteralPath $catalog
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+            throw 'Invalid TrustedSigning catalog signature or publisher.'
+          }
+          # 0.5.8 signs a catalog of basenames, including nested modules. PowerShellGet adds its own metadata.
+          $files = Get-ChildItem -LiteralPath $modules[0].ModuleBase -File -Force -Recurse |
+            Where-Object { $_.Name -notin 'catalog.cat', 'PSGetModuleInfo.xml' }
+          $validation = Test-FileCatalog -CatalogFilePath $catalog -Path $files.FullName -Detailed
+          if ($validation.Status -ne 'Valid') { throw 'TrustedSigning files do not match the signed catalog.' }
+          Import-Module TrustedSigning -RequiredVersion 0.5.8
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Cache the signing-service token
+        if: steps.gate.outputs.signed == 'true'
+        shell: pwsh
+        run: |
+          $expiry = az account get-access-token --resource https://codesigning.azure.net --query expiresOn --output tsv --only-show-errors
+          if ($LASTEXITCODE -ne 0 -or !$expiry) { throw 'Signing token acquisition failed.' }
+
+      - name: Sign and verify Windows CLI binaries
+        if: steps.gate.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          SIGNING_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          EXPECTED_PUBLISHER: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+        run: ./.github/scripts/sign-windows-cli.ps1
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: shuvcode-cli-windows-signed
+          path: ${{ runner.temp }}/win-sign
+          if-no-files-found: error
+
+  sign-desktop-macos:
+    needs: [build-desktop]
+    if: github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' && needs.build-desktop.outputs.enabled == 'true'
+    runs-on: macos-15
+    environment: fork-release
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.gate.outputs.signed }}
+    steps:
+      - name: Check macOS signing configuration
+        id: gate
+        shell: bash
+        env:
+          APPLE_SIGNING_RELEASE_ENABLED: ${{ vars.APPLE_SIGNING_RELEASE_ENABLED }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+          case "$APPLE_SIGNING_RELEASE_ENABLED" in
+            ''|false)
+              echo "::notice::macOS Desktop signing disabled; unsigned pass-through."
+              echo "signed=false" >> "$GITHUB_OUTPUT"
+              exit 0 ;;
+            true) ;;
+            *) echo "::error::APPLE_SIGNING_RELEASE_ENABLED must be empty, false or true (lowercase)."; exit 1 ;;
+          esac
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID; do
+            [[ ${!name:-} =~ [^[:space:]] ]] || { echo "::error::Missing $name"; exit 1; }
+          done
+          [[ $APPLE_TEAM_ID =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::Invalid APPLE_TEAM_ID"; exit 1; }
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/
+            /packages/desktop/apps/desktop/scripts/smoke-app.sh
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: shuvcode-desktop-darwin-arm64
+          path: ${{ runner.temp }}/mac-unsigned
+
+      - name: Sign, notarize, staple and verify Desktop
+        if: steps.gate.outputs.signed == 'true'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: bash .github/scripts/sign-desktop-macos.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: shuvcode-desktop-signed-darwin-arm64
+          path: ${{ runner.temp }}/mac-signed
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Remove remaining keychain, certificate, API key and notary zip
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/shuvcode-signing"
+          keychain="$RUNNER_TEMP/shuvcode-signing.keychain-db"
+          if [[ -f $keychain ]]; then security delete-keychain "$keychain"; fi
+
   # Wrappers pin every platform package as an exact optional dependency. Publish the platform
   # packages first and wait until npm serves all of them, so no install can resolve a wrapper
   # whose binaries are missing. The wrapper tarballs are built here and published unchanged later.
   stage-npm:
-    if: github.repository == 'shuv1337/shuvcode'
+    if: >-
+      !failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' &&
+      needs.build-cli.result == 'success' && needs.build-node-cli.result == 'success' &&
+      needs.build-desktop.result == 'success' &&
+      needs.sign-cli-windows.result == 'success' &&
+      (needs.sign-cli-windows.outputs.signed == 'true' || needs.sign-cli-windows.outputs.signed == 'false') &&
+      (needs.build-desktop.outputs.enabled == 'false' || (needs.sign-desktop-macos.result == 'success' &&
+      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false')))
     permissions:
       contents: read
       id-token: write
@@ -163,6 +385,8 @@ jobs:
       - build-cli
       - build-node-cli
       - build-desktop
+      - sign-cli-windows
+      - sign-desktop-macos
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -191,11 +415,33 @@ jobs:
           path: packages/cli/dist/node
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.sign-cli-windows.outputs.signed == 'true'
+        with:
+          name: shuvcode-cli-windows-signed
+          path: ${{ runner.temp }}/win-signed
+
+      - name: Apply signed Windows CLI binaries
+        if: needs.sign-cli-windows.outputs.signed == 'true'
+        run: bash .github/scripts/apply-windows-cli.sh
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.build-desktop.outputs.enabled == 'true'
         with:
-          pattern: shuvcode-desktop-*
+          pattern: shuvcode-desktop-linux-*
           path: ${{ runner.temp }}/release-assets
           merge-multiple: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'true'
+        with:
+          name: shuvcode-desktop-signed-darwin-arm64
+          path: ${{ runner.temp }}/release-assets
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'false'
+        with:
+          name: shuvcode-desktop-darwin-arm64
+          path: ${{ runner.temp }}/release-assets
 
       # Every Desktop asset this release lists must be here and intact before npm sees anything.
       - name: Verify Desktop release assets
@@ -218,7 +464,8 @@ jobs:
   # Install the staged wrappers from their tarballs, so the platform packages come from the
   # registry exactly as a user's install would fetch them.
   smoke-npm:
-    if: github.repository == 'shuv1337/shuvcode'
+    # A skipped macOS ancestor is expected on CLI-only releases.
+    if: "!failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' && needs.stage-npm.result == 'success'"
     name: smoke-npm ${{ matrix.label }}
     needs:
       - stage-npm
@@ -276,7 +523,15 @@ jobs:
           grep -q -- --stdio <<<"$help"
 
   publish:
-    if: github.repository == 'shuv1337/shuvcode'
+    if: >-
+      !failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' &&
+      needs.stage-npm.result == 'success' && needs.smoke-npm.result == 'success' &&
+      needs.build-cli.result == 'success' && needs.build-node-cli.result == 'success' &&
+      needs.build-desktop.result == 'success' &&
+      needs.sign-cli-windows.result == 'success' &&
+      (needs.sign-cli-windows.outputs.signed == 'true' || needs.sign-cli-windows.outputs.signed == 'false') &&
+      (needs.build-desktop.outputs.enabled == 'false' || (needs.sign-desktop-macos.result == 'success' &&
+      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false')))
     permissions:
       contents: write
       id-token: write
@@ -286,6 +541,8 @@ jobs:
       - build-cli
       - build-node-cli
       - build-desktop
+      - sign-cli-windows
+      - sign-desktop-macos
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -321,6 +578,16 @@ jobs:
           path: packages/cli/dist/node
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.sign-cli-windows.outputs.signed == 'true'
+        with:
+          name: shuvcode-cli-windows-signed
+          path: ${{ runner.temp }}/win-signed
+
+      - name: Apply signed Windows CLI binaries
+        if: needs.sign-cli-windows.outputs.signed == 'true'
+        run: bash .github/scripts/apply-windows-cli.sh
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: shuvcode-wrappers
           path: ${{ runner.temp }}/shuvcode-wrappers
@@ -328,9 +595,21 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.build-desktop.outputs.enabled == 'true'
         with:
-          pattern: shuvcode-desktop-*
+          pattern: shuvcode-desktop-linux-*
           path: ${{ runner.temp }}/release-assets
           merge-multiple: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'true'
+        with:
+          name: shuvcode-desktop-signed-darwin-arm64
+          path: ${{ runner.temp }}/release-assets
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'false'
+        with:
+          name: shuvcode-desktop-darwin-arm64
+          path: ${{ runner.temp }}/release-assets
 
       # stage-npm already checked these. Check the copies this job uploads, before the wrappers are
       # published, so a damaged download cannot leave npm ahead of a release that never gets created.
@@ -433,7 +712,7 @@ jobs:
 
   notify-discord:
     needs: publish
-    if: success() && github.repository == 'shuv1337/shuvcode'
+    if: "!failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' && needs.publish.result == 'success'"
     uses: ./.github/workflows/notify-discord.yml
     with:
       version: ${{ inputs.version }}

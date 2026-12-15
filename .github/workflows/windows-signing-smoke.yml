@@ -1,0 +1,95 @@
+name: Windows signing smoke (no publication)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signing:
+    if: github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2'
+    runs-on: windows-2025
+    environment: fork-release
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 15
+    steps:
+      - name: Require signing configuration before login
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+        run: |
+          foreach ($name in 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
+            'AZURE_TRUSTED_SIGNING_ENDPOINT', 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME',
+            'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME', 'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name" }
+          }
+
+      - name: Install and verify TrustedSigning before login
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module TrustedSigning -RequiredVersion 0.5.8 -Repository PSGallery -Scope CurrentUser -Force
+          $modules = @(Get-Module -ListAvailable TrustedSigning | Where-Object { $_.Version -eq [version]'0.5.8' })
+          if ($modules.Count -ne 1) { throw 'Expected exactly one TrustedSigning 0.5.8 installation.' }
+          $catalog = Join-Path $modules[0].ModuleBase 'catalog.cat'
+          $signature = Get-AuthenticodeSignature -LiteralPath $catalog
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+            throw 'Invalid TrustedSigning catalog signature or publisher.'
+          }
+          # 0.5.8 signs a catalog of basenames, including nested modules. PowerShellGet adds its own metadata.
+          $files = Get-ChildItem -LiteralPath $modules[0].ModuleBase -File -Force -Recurse |
+            Where-Object { $_.Name -notin 'catalog.cat', 'PSGetModuleInfo.xml' }
+          $validation = Test-FileCatalog -CatalogFilePath $catalog -Path $files.FullName -Detailed
+          if ($validation.Status -ne 'Valid') { throw 'TrustedSigning files do not match the signed catalog.' }
+          Import-Module TrustedSigning -RequiredVersion 0.5.8
+
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Cache the signing-service token
+        shell: pwsh
+        run: |
+          $expiry = az account get-access-token --resource https://codesigning.azure.net --query expiresOn --output tsv --only-show-errors
+          if ($LASTEXITCODE -ne 0 -or !$expiry) { throw 'Signing token acquisition failed.' }
+
+      - name: Compile, sign, verify and execute an isolated fixture
+        shell: pwsh
+        env:
+          SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          SIGNING_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          EXPECTED_PUBLISHER: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'SigningSmoke.cs'
+          $binary = Join-Path $env:RUNNER_TEMP 'SigningSmoke.exe'
+          try {
+            'public class SigningSmoke { public static void Main() { System.Console.WriteLine("Shuvcode signing smoke"); } }' | Set-Content $source
+            & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe "/out:$binary" $source
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture compilation failed.' }
+            Import-Module TrustedSigning -RequiredVersion 0.5.8
+            Invoke-TrustedSigning -Endpoint $env:SIGNING_ENDPOINT -CodeSigningAccountName $env:SIGNING_ACCOUNT `
+              -CertificateProfileName $env:SIGNING_PROFILE -Files $binary -FileDigest SHA256 `
+              -TimestampRfc3161 'http://timestamp.acs.microsoft.com' -TimestampDigest SHA256
+            $signature = Get-AuthenticodeSignature -LiteralPath $binary
+            if ($signature.Status -ne 'Valid') { throw "Invalid signature status: $($signature.Status)" }
+            if ($signature.SignerCertificate.Subject -cne $env:EXPECTED_PUBLISHER) { throw 'Wrong signing publisher.' }
+            if (!$signature.TimeStamperCertificate) { throw 'Missing timestamp.' }
+            & $binary
+            if ($LASTEXITCODE -ne 0) { throw 'Fixture execution failed.' }
+            "Verified Windows signature, publisher, timestamp and execution. No release published." >> $env:GITHUB_STEP_SUMMARY
+          } finally {
+            Remove-Item $source, $binary -Force -ErrorAction SilentlyContinue
+          }
