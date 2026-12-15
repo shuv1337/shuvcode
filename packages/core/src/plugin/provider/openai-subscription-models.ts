@@ -1,6 +1,7 @@
 export * as OpenAISubscriptionModels from "./openai-subscription-models.js"
 
 import { define, type Context } from "@opencode/plugin/effect/plugin"
+import { isRecord } from "@opencode/util/record"
 import { Effect, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { App } from "../../app.js"
@@ -155,10 +156,18 @@ export const isSubscription = (credential: Credential.Value | undefined) =>
 
 const hasCyberProgram = Schema.is(Schema.Struct({ cyber: Schema.String }))
 
+function hasNativeCyberAccess(options: unknown) {
+  return isRecord(options) && (hasCyberProgram(options.accessPrograms) || hasCyberProgram(options.access_programs))
+}
+
 function hasCyberAccess(input: Pick<Provider.Info, "settings" | "body"> | undefined) {
+  const settings = input?.settings
+  const extraBody = settings?.extraBody
   return (
-    hasCyberProgram(input?.settings?.accessPrograms) ||
-    hasCyberProgram(input?.settings?.access_programs) ||
+    hasNativeCyberAccess(settings) ||
+    hasNativeCyberAccess(settings?.native) ||
+    hasNativeCyberAccess(settings?.providerOptions) ||
+    (isRecord(extraBody) && hasCyberProgram(extraBody.access_programs)) ||
     hasCyberProgram(input?.body?.access_programs)
   )
 }

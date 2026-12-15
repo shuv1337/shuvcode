@@ -271,18 +271,26 @@ describe("OpenAIPlugin", () => {
       const plugin = yield* Plugin.Service
       const host = yield* PluginHost.make(plugin, "test")
       yield* OpenAIPlugin.effect(host).pipe(Effect.provideService(ModelsDev.Service, subscriptionCatalog(lists)))
-      const alias = "gpt-6-sol-daybreak-blue"
-      const rawAlias = "gpt-6-sol-daybreak-raw"
       const sol = Model.ID.make("gpt-6-sol")
       const program = { cyber: "daybreak_blue" }
+      const typed = { accessPrograms: program }
+      const raw = { access_programs: program }
+      const aliases = Object.entries({
+        blue: typed,
+        raw,
+        "extra-body": { extraBody: raw },
+        native: { native: typed },
+        "native-raw": { native: raw },
+        "provider-options": { providerOptions: typed },
+        "provider-options-raw": { providerOptions: raw },
+      }).map(([suffix, settings]) => [`${sol}-daybreak-${suffix}`, { modelID: sol, settings }] as const)
       const document = Option.getOrThrow(
         Config.parseInline(
           JSON.stringify({
             providers: {
               openai: {
                 models: {
-                  [alias]: { modelID: sol, settings: { accessPrograms: program } },
-                  [rawAlias]: { modelID: sol, settings: { access_programs: program } },
+                  ...Object.fromEntries(aliases),
                   [sol]: {
                     variants: [
                       { id: "high", settings: { reasoningEffort: "high" } },
@@ -311,8 +319,7 @@ describe("OpenAIPlugin", () => {
       expect(yield* enabled("gpt-6-sol-pro")).toBe(false)
       expect(yield* enabled("gpt-7")).toBe(false)
       expect(yield* enabled("gpt-6-sol")).toBe(true)
-      expect(yield* enabled(alias)).toBe(false)
-      expect(yield* enabled(rawAlias)).toBe(false)
+      for (const [id] of aliases) expect(yield* enabled(id)).toBe(false)
       expect(yield* variants).toEqual(["high"])
       const images = (yield* models.available(["image"])).filter((model) => model.providerID === Provider.ID.openai)
       expect(images.map((model) => model.id)).toEqual([Model.ID.make("gpt-image-2")])
@@ -329,8 +336,7 @@ describe("OpenAIPlugin", () => {
         value: Credential.Key.make({ type: "key", key: "fixture" }),
       })
       yield* drain
-      expect(yield* enabled(alias)).toBe(true)
-      expect(yield* enabled(rawAlias)).toBe(true)
+      for (const [id] of aliases) expect(yield* enabled(id)).toBe(true)
       expect(yield* variants).toEqual(["high", "xhigh", "max", "medium"])
     }),
   )
