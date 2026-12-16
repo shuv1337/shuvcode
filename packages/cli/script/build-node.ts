@@ -13,6 +13,7 @@ import { collectNodeAssets, copyNodeAssets, hashNodeAssets, seaAssetMap } from "
 import { appArchiveAsset, mainConfig } from "../vite.node.config"
 import { nodeExecArgv, nodeTarget, type NodeTarget } from "../src/node/target"
 import { buildAppArchive } from "./app-assets"
+import { assertUnsignedPe, stripPeSignature } from "./pe-signature"
 import { verifyArtifact } from "./verify-artifact"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, compiledModelsSnapshotModule } from "../../core/script/models-snapshot"
@@ -124,10 +125,14 @@ for (const target of targets) {
   const output = path.join(outdir, name, "bin", binary)
   if (!builder) throw new Error("Node SEA builder is unavailable")
   await mkdir(path.dirname(output), { recursive: true })
+  const node = await resolveTargetNode(target, builder)
+  const executable = target.platform === "win32" ? path.join(dir, "dist-node", "node-unsigned.exe") : node
+  // SEA injection can move the resource section over the original certificate table.
+  if (target.platform === "win32") await writeFile(executable, stripPeSignature(await readFile(node)))
   const config = {
     main: "dist-node/opencode.mjs",
     mainFormat: "module",
-    executable: await resolveTargetNode(target, builder),
+    executable,
     output: path.relative(dir, output),
     disableExperimentalSEAWarning: true,
     useSnapshot: false,
@@ -138,6 +143,7 @@ for (const target of targets) {
   }
   await writeFile("dist-node/sea.json", `${JSON.stringify(config, null, 2)}\n`)
   run(builder, ["--build-sea", "dist-node/sea.json"])
+  if (target.platform === "win32") assertUnsignedPe(await readFile(output), output)
   if (target.platform !== "win32") await chmod(output, 0o755)
   await NativeArch.verify(output, target.arch)
   if (target.platform === "darwin" && process.platform === "darwin") run("codesign", ["--sign", "-", output])
