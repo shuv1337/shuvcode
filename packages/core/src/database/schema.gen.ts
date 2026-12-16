@@ -70,6 +70,7 @@ const schema: Omit<DatabaseMigration.Imperative, "id"> = {
           \`expires_at\` integer,
           \`run_count\` integer DEFAULT 0 NOT NULL,
           \`failures\` integer DEFAULT 0 NOT NULL,
+          \`unavailable_runs\` integer DEFAULT 0 NOT NULL,
           \`last_run_at\` integer,
           \`last_message_id\` text,
           \`last_outcome\` text,

@@ -26,6 +26,8 @@ export const AutomationTable = sqliteTable(
     expires_at: integer(),
     run_count: integer().notNull().default(0),
     failures: integer().notNull().default(0),
+    /** Consecutive code runs skipped because a referenced tool was unavailable. */
+    unavailable_runs: integer().notNull().default(0),
     last_run_at: integer(),
     last_message_id: text().$type<SessionMessage.ID>(),
     last_outcome: text().$type<Automation.Outcome>(),

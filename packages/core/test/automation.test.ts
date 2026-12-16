@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { FileSystem } from "@opencode/core/filesystem"
-import { Clock, DateTime, Deferred, Effect, Fiber, Latch, Layer, Queue, Schedule, Schema, Stream } from "effect"
+import { Clock, DateTime, Deferred, Effect, Fiber, Latch, Layer, Logger, Queue, Schedule, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { eq } from "drizzle-orm"
 import { Agent } from "@opencode/core/agent"
@@ -62,6 +62,12 @@ const missingDirectory = "/missing"
 const wakes: Session.ID[] = []
 /** Runs inside the next wake, which happens while an automation is running. */
 let duringWake: Effect.Effect<void> = Effect.void
+const loggedWarnings: unknown[] = []
+const captureWarnings = Logger.layer([
+  Logger.make((entry) => {
+    if (entry.logLevel === "Warn") loggedWarnings.push(entry.message)
+  }),
+])
 const execution = Layer.succeed(
   SessionExecution.Service,
   SessionExecution.Service.of({
@@ -347,6 +353,7 @@ const setup = (directory = enabledDirectory) =>
   Effect.gen(function* () {
     yield* insertSession(sessionID, directory)
     wakes.length = 0
+    loggedWarnings.length = 0
     duringWake = Effect.void
     toggle.on = false
     toggle.reads = 0
@@ -2255,7 +2262,7 @@ describe("Automation", () => {
       }),
     )
 
-    it.effect("skips runs while a tool its program names is unavailable, then runs once it is back", () =>
+    it.effect("skips transient unavailable runs within grace, logs once, and resets on recovery", () =>
       Effect.gen(function* () {
         const automations = yield* setup()
         const automation = yield* automations.create({
@@ -2268,33 +2275,195 @@ describe("Automation", () => {
         const ref = Location.Ref.make({ directory: AbsolutePath.make(enabledDirectory) })
         threadGone = true
         yield* map.invalidate(ref)
-        // More skips than the failures that would pause it.
-        for (const minute of [2, 3, 4]) {
+        for (const minute of [2, 3]) {
           yield* TestClock.adjust("1 minute")
-          yield* automations.tick
+          yield* automations.tick.pipe(Effect.provide(captureWarnings))
           const skipped = yield* automations.get(automation.id)
           expect(skipped).toMatchObject({
             status: "active",
             runCount: 0,
             lastOutcome: "skipped",
             lastOutput: "skipped: slack.read_thread unavailable",
+            unavailableRuns: minute - 1,
           })
           expect(iso(skipped.nextDueAt)).toBe(new Date(minute * 60_000).toISOString())
           expect(yield* failures(automation.id)).toBe(0)
+          expect((yield* automations.list({ sessionID }))[0]).toMatchObject({ unavailableRuns: minute - 1 })
         }
+        expect(loggedWarnings).toEqual([
+          [
+            "automation skipped: tool unavailable",
+            { automationID: automation.id, error: "slack.read_thread unavailable", consecutiveRuns: 1 },
+          ],
+        ])
+        const sessions = yield* Session.Service
+        expect((yield* sessions.inbox(sessionID)).filter((item) => item.type === "synthetic")).toEqual([])
+        expect(wakes).toEqual([])
         expect(slack.reads).toBe(0)
 
         threadGone = false
         yield* map.invalidate(ref)
         slack.replies = 2
         yield* TestClock.adjust("1 minute")
-        yield* automations.tick
-        expect(yield* automations.get(automation.id)).toMatchObject({
+        yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        const recovered = yield* automations.get(automation.id)
+        expect(recovered).toMatchObject({
           status: "active",
           runCount: 1,
           lastOutcome: "fired",
           state: { replies: 2 },
         })
+        expect(recovered.unavailableRuns).toBeUndefined()
+        expect(yield* failures(automation.id)).toBe(0)
+        expect(loggedWarnings).toEqual([
+          [
+            "automation skipped: tool unavailable",
+            { automationID: automation.id, error: "slack.read_thread unavailable", consecutiveRuns: 1 },
+          ],
+          ["automation recovered: tool available again", { automationID: automation.id, consecutiveRuns: 2 }],
+        ])
+        expect(wakes).toEqual([])
+        expect(slack.reads).toBe(1)
+      }),
+    )
+
+    it.effect("escalates sustained unavailable runs, notifies once, backs off, and stops spamming", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const automation = yield* automations.create({
+          sessionID,
+          name: "thread",
+          trigger: every("1 minute"),
+          action: code(`const t = await tools.slack.read_thread({}); return { state: { replies: t.replies } }`),
+        })
+        const map = yield* LocationServiceMap.Service
+        const ref = Location.Ref.make({ directory: AbsolutePath.make(enabledDirectory) })
+        threadGone = true
+        yield* map.invalidate(ref)
+        for (const run of [1, 2, 3]) {
+          yield* TestClock.adjust("1 minute")
+          yield* automations.tick.pipe(Effect.provide(captureWarnings))
+          expect(yield* automations.get(automation.id)).toMatchObject({
+            status: "active",
+            runCount: 0,
+            lastOutcome: "skipped",
+            unavailableRuns: run,
+          })
+          expect(yield* failures(automation.id)).toBe(0)
+        }
+        expect(loggedWarnings).toHaveLength(1)
+        expect(wakes).toEqual([])
+
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          status: "active",
+          runCount: 0,
+          lastOutcome: "failed",
+          lastOutput: "slack.read_thread unavailable for 4 consecutive runs",
+          unavailableRuns: 4,
+        })
+        expect(yield* failures(automation.id)).toBe(1)
+        expect((yield* automations.list({ sessionID }))[0]).toMatchObject({
+          lastOutcome: "failed",
+          unavailableRuns: 4,
+        })
+        const sessions = yield* Session.Service
+        expect((yield* sessions.inbox(sessionID)).filter((item) => item.type === "synthetic")).toMatchObject([
+          {
+            type: "synthetic",
+            payload: {
+              text: `Automation "thread" (${automation.id}) has been unable to run for 4 consecutive runs: slack.read_thread unavailable. It will retry periodically until the tool is available again.`,
+            },
+          },
+        ])
+        expect(wakes).toEqual([sessionID])
+        expect(loggedWarnings).toEqual([
+          [
+            "automation skipped: tool unavailable",
+            { automationID: automation.id, error: "slack.read_thread unavailable", consecutiveRuns: 1 },
+          ],
+          [
+            "automation failed: tool unavailable",
+            {
+              automationID: automation.id,
+              error: "slack.read_thread unavailable",
+              consecutiveRuns: 4,
+              retryAt: 9 * 60_000,
+            },
+          ],
+        ])
+
+        // The five-minute retry backoff leaves the next four minutes alone.
+        for (const _ of [1, 2, 3, 4]) {
+          yield* TestClock.adjust("1 minute")
+          yield* automations.tick.pipe(Effect.provide(captureWarnings))
+          expect(yield* automations.get(automation.id)).toMatchObject({
+            lastOutcome: "failed",
+            unavailableRuns: 4,
+          })
+          expect(yield* failures(automation.id)).toBe(1)
+        }
+        expect(wakes).toEqual([sessionID])
+        expect(loggedWarnings).toHaveLength(2)
+
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          status: "active",
+          lastOutcome: "failed",
+          lastOutput: "slack.read_thread unavailable for 5 consecutive runs",
+          unavailableRuns: 5,
+        })
+        expect(yield* failures(automation.id)).toBe(2)
+        expect((yield* sessions.inbox(sessionID)).filter((item) => item.type === "synthetic")).toHaveLength(1)
+        expect(wakes).toEqual([sessionID])
+        expect(loggedWarnings).toHaveLength(2)
+        expect(slack.reads).toBe(0)
+      }),
+    )
+
+    it.effect("recovers when an escalated unavailable tool becomes available again", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const automation = yield* automations.create({
+          sessionID,
+          name: "thread",
+          trigger: every("1 minute"),
+          action: code(`const t = await tools.slack.read_thread({}); return { state: { replies: t.replies } }`),
+        })
+        const map = yield* LocationServiceMap.Service
+        const ref = Location.Ref.make({ directory: AbsolutePath.make(enabledDirectory) })
+        threadGone = true
+        yield* map.invalidate(ref)
+        for (const _ of [1, 2, 3, 4]) {
+          yield* TestClock.adjust("1 minute")
+          yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        }
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          lastOutcome: "failed",
+          unavailableRuns: 4,
+        })
+        expect(yield* failures(automation.id)).toBe(1)
+
+        threadGone = false
+        yield* map.invalidate(ref)
+        slack.replies = 3
+        yield* TestClock.adjust("5 minutes")
+        yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        const recovered = yield* automations.get(automation.id)
+        expect(recovered).toMatchObject({
+          status: "active",
+          runCount: 1,
+          lastOutcome: "late",
+          state: { replies: 3 },
+        })
+        expect(recovered.unavailableRuns).toBeUndefined()
+        expect(yield* failures(automation.id)).toBe(0)
+        expect(loggedWarnings.at(-1)).toEqual([
+          "automation recovered: tool available again",
+          { automationID: automation.id, consecutiveRuns: 4 },
+        ])
         expect(slack.reads).toBe(1)
       }),
     )

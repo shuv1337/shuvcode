@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "d3461ce2-dcc0-42ce-ac5a-4b2ed2fdc592",
-  "prevIds": ["3fcebf04-5dcd-46fb-806e-30a1ea45c6a4"],
+  "id": "0f92a494-4ebf-414d-903f-e8fda7168f0f",
+  "prevIds": ["d3461ce2-dcc0-42ce-ac5a-4b2ed2fdc592"],
   "ddl": [
     {
       "name": "account_state",
@@ -597,6 +597,16 @@
       "default": "0",
       "generated": null,
       "name": "failures",
+      "entityType": "columns",
+      "table": "automation"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "unavailable_runs",
       "entityType": "columns",
       "table": "automation"
     },
