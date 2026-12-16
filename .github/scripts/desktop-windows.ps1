@@ -69,6 +69,39 @@ function Clear-SigningSession {
   $env:ACTIONS_ID_TOKEN_REQUEST_URL = $null
 }
 
+# Opens the real window in an isolated profile against an unreachable server and lets
+# `--launch-trace-quit` close it once the first frame is presented (10 s fallback for live content
+# plus 2 s). A window-creation deadlock (#598) never presents a frame, so the hard timeout fails it.
+function Assert-DesktopLaunch([string]$exe, [int]$timeoutSeconds = 90) {
+  $root = Join-Path $env:RUNNER_TEMP ("launch-smoke-" + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory $root | Out-Null
+  $trace = Join-Path $root 'launch.jsonl'
+  $start = [Diagnostics.ProcessStartInfo]::new($exe)
+  foreach ($arg in @('--server', 'http://127.0.0.1:9', '--launch-trace', $trace, '--launch-trace-quit', '2000')) {
+    $start.ArgumentList.Add($arg)
+  }
+  $start.UseShellExecute = $false
+  $start.WorkingDirectory = $root
+  $start.Environment['RUNE_DIRS_ROOT'] = $root
+  $start.Environment['OPENCODE_RUNE_OTEL'] = '0'
+  $process = [Diagnostics.Process]::Start($start)
+  try {
+    if (!$process.WaitForExit($timeoutSeconds * 1000)) {
+      $process.Kill($true)
+      throw "Desktop launch did not quit within $timeoutSeconds seconds: $exe"
+    }
+    if ($process.ExitCode -ne 0) { throw "Desktop launch exited with $($process.ExitCode): $exe" }
+  } finally {
+    $process.Dispose()
+  }
+  if (!(Test-Path -LiteralPath $trace)) { throw "Desktop launch wrote no trace: $trace" }
+  $run = Get-Content -LiteralPath $trace | Select-Object -Last 1 | ConvertFrom-Json
+  if ($run.windows -lt 1 -or $null -eq $run.marks_ns.'frame.first.presented' -or $null -eq $run.marks_ns.'quit.requested') {
+    throw "Desktop launch trace has no window, first frame or traced quit: $trace"
+  }
+  Write-Host "Desktop window presented its first frame at $([math]::Round($run.marks_ns.'frame.first.presented' / 1e6)) ms and quit cleanly ($($run.renderer))."
+}
+
 function Assert-DesktopVersion([string]$exe) {
   $reported = (& $exe --version | Out-String).Trim()
   if ($LASTEXITCODE -ne 0 -or $reported -cne "shuvcode-rune $env:OPENCODE_VERSION (stable)") {

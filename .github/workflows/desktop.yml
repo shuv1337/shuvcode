@@ -17,10 +17,14 @@ on:
         value: ${{ jobs.plan.outputs.enabled }}
   pull_request:
     paths:
+      - .github/scripts/desktop-windows.ps1
       - .github/workflows/desktop.yml
       - .github/workflows/publish.yml
       - packages/cli/script/desktop-release.ts
       - packages/cli/src/services/desktop-update.ts
+      - packages/desktop/Cargo.lock
+      - packages/desktop/Cargo.toml
+      - packages/desktop/apps/desktop-thin/**
       - packages/desktop/apps/desktop/scripts/**
       - packages/desktop/apps/installer/**
       - packages/desktop/crates/win-install/**
@@ -177,6 +181,17 @@ jobs:
         run: |
           pwsh -NoProfile -File apps/installer/scripts/package.ps1 `
             -Out "$env:RUNNER_TEMP/raw" -Arch x64 -Profile release-thin
+
+      - name: Smoke-launch Windows Desktop
+        if: matrix.os == 'windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          . ./.github/scripts/desktop-windows.ps1
+          $app = New-Item -ItemType Directory "$env:RUNNER_TEMP/launch-smoke-app"
+          & "$env:SystemRoot\System32\tar.exe" -xf "$env:RUNNER_TEMP/raw/$stem.tar.zst" -C $app.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract Desktop payload.' }
+          Assert-DesktopLaunch "$app/shuvcode-rune.exe"
 
       - name: Stage Desktop release asset
         env:
