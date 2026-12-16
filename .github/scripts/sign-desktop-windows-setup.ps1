@@ -25,3 +25,4 @@ if ((Get-Content -LiteralPath "$smoke/shuvcode-cli.version" -Raw).Trim() -cne $e
 Assert-DesktopSignature "$smoke/shuvcode-rune.exe"
 Assert-DesktopSignature "$smoke/shuvcode-rune.dll"
 Assert-DesktopVersion "$smoke/shuvcode-rune.exe"
+Assert-DesktopLaunch "$smoke/shuvcode-rune.exe"
