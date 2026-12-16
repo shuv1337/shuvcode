@@ -56,6 +56,8 @@ export type History = {
   readonly runCount: number
   /** Consecutive failed code runs. */
   readonly failures: number
+  /** Consecutive code runs skipped because a referenced tool was unavailable. */
+  readonly unavailableRuns: number
   readonly lastRunAt?: number
   readonly lastOutcome?: Automation.Outcome
   readonly lastOutput?: string
@@ -211,6 +213,7 @@ export const decode = (row: Row): Result.Result<Record, string> => {
     history: {
       runCount: row.run_count,
       failures: row.failures,
+      unavailableRuns: row.unavailable_runs,
       ...(row.last_run_at !== null && { lastRunAt: row.last_run_at }),
       ...(columns.success.last_outcome !== null && { lastOutcome: columns.success.last_outcome }),
       ...(row.last_output !== null && { lastOutput: row.last_output }),
@@ -269,6 +272,7 @@ export const encode = (record: Record) => {
     state: record.state,
     run_count: record.history.runCount,
     failures: record.history.failures,
+    unavailable_runs: record.history.unavailableRuns,
     last_run_at: record.history.lastRunAt ?? null,
     last_outcome: record.history.lastOutcome ?? null,
     last_output: record.history.lastOutput ?? null,
@@ -300,7 +304,7 @@ export const create = (
   directory: input.directory,
   ...definition(input),
   state: input.state,
-  history: { runCount: 0, failures: 0 },
+  history: { runCount: 0, failures: 0, unavailableRuns: 0 },
   created: now,
   updated: now,
   schedule: started(input.plan),
@@ -354,6 +358,9 @@ export type Outcome = {
   readonly ran?: number
   readonly note?: Note
   readonly failures?: "reset" | "count"
+  readonly unavailable?: "reset" | "count"
+  /** When an active automation may next run, without moving its slot. */
+  readonly retryAt?: number
   /** The code state it returned. */
   readonly state?: Schema.Json
   /** The code returned `done`. */
@@ -369,16 +376,27 @@ export const settle = (current: Record, run: Run, outcome: Outcome): Record | un
   const status = current.schedule.lifecycle._tag
   if (current.history.runCount !== run.runCount || status === "Done") return undefined
   if (status === "Paused" && outcome.ran === undefined) return undefined
-  const history = noted(current.history, outcome.note, outcome.failures)
+  const history = noted(current.history, outcome.note, outcome.failures, outcome.unavailable)
+  const schedule = isDeepStrictEqual(current.schedule.trigger, run.trigger)
+    ? advance(current, run, outcome.ended, outcome.done === true, status)
+    : held(current.schedule, status)
   return {
     ...current,
     state: outcome.state !== undefined && isDeepStrictEqual(current.state, run.state) ? outcome.state : current.state,
     history: outcome.ran === undefined ? history : { ...history, runCount: run.runCount + 1, lastRunAt: outcome.ran },
     updated: outcome.updated ?? current.updated,
-    schedule: isDeepStrictEqual(current.schedule.trigger, run.trigger)
-      ? advance(current, run, outcome.ended, outcome.done === true, status)
-      : held(current.schedule, status),
+    schedule: outcome.retryAt === undefined ? schedule : retried(schedule, outcome.retryAt),
   }
+}
+
+const retried = (schedule: Schedule, retryAt: number): Schedule => {
+  if (schedule.lifecycle._tag !== "Active") return schedule
+  if (schedule._tag === "Watch")
+    return Watch.make({ ...schedule, lifecycle: WatchActive.make({ cursor: schedule.lifecycle.cursor, retryAt }) })
+  return Timer.make({
+    ...schedule,
+    lifecycle: TimerActive.make({ nextDue: schedule.lifecycle.nextDue, retryAt }),
+  })
 }
 
 const advance = (current: Record, run: Run, ended: number, done: boolean, status: "Active" | "Paused"): Schedule => {
@@ -412,10 +430,18 @@ const timerIn = (status: "Active" | "Paused", nextDue: number) =>
 const watchIn = (status: "Active" | "Paused", cursor: string | null) =>
   status === "Paused" ? WatchPaused.make({ cursor }) : WatchActive.make({ cursor })
 
-const noted = (history: History, note: Note | undefined, failures?: "reset" | "count"): History => ({
+const noted = (
+  history: History,
+  note: Note | undefined,
+  failures?: "reset" | "count",
+  unavailable?: "reset" | "count",
+): History => ({
   ...history,
   ...note,
   ...(failures !== undefined && { failures: failures === "reset" ? 0 : history.failures + 1 }),
+  ...(unavailable !== undefined && {
+    unavailableRuns: unavailable === "reset" ? 0 : history.unavailableRuns + 1,
+  }),
 })
 
 /**
@@ -447,7 +473,11 @@ export const pause = (
 export const resume = (current: Record, now: number): Record | undefined => {
   const schedule = current.schedule
   if (schedule.lifecycle._tag !== "Paused") return undefined
-  const resumed = { ...current, history: { ...current.history, failures: 0 }, updated: now }
+  const resumed = {
+    ...current,
+    history: { ...current.history, failures: 0, unavailableRuns: 0 },
+    updated: now,
+  }
   if (schedule._tag === "Watch") {
     const cursor = schedule.lifecycle.cursor
     return {
@@ -537,7 +567,7 @@ export const edit = (current: Record, change: Change, now: number): Record => {
     directory: current.directory,
     ...definition(change),
     state: change.state === undefined ? current.state : change.state,
-    history: { ...current.history, failures: 0 },
+    history: { ...current.history, failures: 0, unavailableRuns: 0 },
     created: current.created,
     updated: now,
     schedule: replaced ? replace(current.schedule, change.plan) : keep(current.schedule, change),

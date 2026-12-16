@@ -28,6 +28,7 @@ export const View = Schema.Struct({
   lastOutcome: Automation.Outcome.pipe(optional),
   action: Automation.Action,
   lastOutput: Schema.String.pipe(optional),
+  unavailableRuns: Schema.Number.pipe(optional),
   state: Schema.Json.pipe(optional),
 })
 export type View = typeof View.Type
@@ -216,6 +217,7 @@ function summary(view: View) {
     view.timeout && `timeout ${view.timeout}`,
     action,
     view.lastOutput && `output: ${JSON.stringify(clip(view.lastOutput))}`,
+    view.unavailableRuns && `unavailable ${view.unavailableRuns} ${view.unavailableRuns === 1 ? "run" : "runs"}`,
   ]
     .filter(Boolean)
     .join(", ")
@@ -286,6 +288,7 @@ function toView(info: Automation.Info): View {
     lastRunAt: local(info.lastRunAt),
     lastOutcome: info.lastOutcome,
     lastOutput: info.lastOutput,
+    unavailableRuns: info.unavailableRuns,
     state: info.state,
   }
 }

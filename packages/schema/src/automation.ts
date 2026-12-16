@@ -153,6 +153,8 @@ export const Info = Schema.Struct({
   lastRunAt: DateTimeUtcFromMillis.pipe(optional),
   lastOutcome: Outcome.pipe(optional),
   lastOutput: Schema.String.pipe(optional),
+  /** Consecutive code runs skipped because a referenced tool was unavailable. */
+  unavailableRuns: NonNegativeInt.pipe(optional),
   /** A run that takes longer than this is stopped and recorded as failed. */
   timeout: DurationString.pipe(optional),
   /** True while a shell command or code run is in progress on the server that answered. Prompt runs only enqueue. */

@@ -12347,6 +12347,8 @@ pub struct AutomationInfo {
     pub last_outcome: Option<AutomationOutcome>,
     #[serde(rename = "lastOutput", default, skip_serializing_if = "Option::is_none")]
     pub last_output: Option<String>,
+    #[serde(rename = "unavailableRuns", default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_runs: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<AutomationDuration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3382,6 +3382,7 @@ export type AutomationInfo = {
   lastRunAt?: number
   lastOutcome?: AutomationOutcome
   lastOutput?: string
+  unavailableRuns?: number
   timeout?: AutomationDuration
   running?: boolean
   state?: JsonValue

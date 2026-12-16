@@ -159,8 +159,10 @@ const LEADER_KEY = "automation:leader"
 const LEADER_TTL = 2 * MAX_SLEEP
 /** How long a due automation waits before reading config again while automations are disabled there. */
 const DISABLED_RETRY = HOUR
-/** How long an automation whose prompt failed waits before trying again. */
+/** How long an automation whose prompt failed or whose tool stayed unavailable waits before trying again. */
 const FAILED_RETRY = 5 * MINUTE
+/** Consecutive unavailable-tool skips allowed before the outage is recorded as a failure. */
+const UNAVAILABLE_GRACE_RUNS = 3
 /** How many scheduled runs this process works on at once. */
 const RUN_CONCURRENCY = 4
 
@@ -238,6 +240,7 @@ const toInfo = (record: Record, running: boolean): Info => ({
   lastRunAt: optionalTime(record.history.lastRunAt),
   lastOutcome: record.history.lastOutcome,
   lastOutput: record.history.lastOutput,
+  ...(record.history.unavailableRuns > 0 && { unavailableRuns: record.history.unavailableRuns }),
   timeout: record.timeout,
   ...(running && { running }),
   state: record.state ?? undefined,
@@ -436,10 +439,46 @@ const layer = Layer.effect(
       transition(id, (current) => Effect.succeed(change(current)))
 
     const settle = (record: Record, run: Run, outcome: AutomationLifecycle.Outcome) =>
-      apply(record.id, (current) => AutomationLifecycle.settle(current, run, outcome))
+      Effect.gen(function* () {
+        let recoveredRuns: number | undefined
+        const settled = yield* apply(record.id, (current) => {
+          const next = AutomationLifecycle.settle(current, run, outcome)
+          if (next !== undefined && current.history.unavailableRuns > 0 && next.history.unavailableRuns === 0)
+            recoveredRuns = current.history.unavailableRuns
+          return next
+        })
+        if (recoveredRuns !== undefined)
+          yield* Effect.logWarning("automation recovered: tool available again", {
+            automationID: record.id,
+            consecutiveRuns: recoveredRuns,
+          })
+        return settled
+      })
 
     const pauseNotice = (record: Record, reason: string) =>
       `Automation "${record.name}" (${record.id}) paused${reason ? `: ${reason}` : ""}`
+
+    const notifyOwner = Effect.fnUntraced(function* (
+      record: Record,
+      text: string,
+      description: string,
+      metadata: { automation: { id: ID; name: string } },
+    ) {
+      const sessionID = record.sessionID
+      if (!sessionID) return
+      yield* sessions.synthetic({ sessionID, text, description, metadata }).pipe(
+        Effect.catchTag("Session.NotFoundError", () => Effect.void),
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("automation notice failed", {
+                automationID: record.id,
+                sessionID,
+                cause,
+              }),
+        ),
+      )
+    })
 
     /** Pauses with the reason a run couldn't go on, unless another run was recorded since `runCount`. */
     const pauseWith = Effect.fnUntraced(function* (id: ID, runCount: number, now: number, reason: string) {
@@ -449,26 +488,10 @@ const layer = Layer.effect(
         notify = next !== undefined && current.schedule.lifecycle._tag === "Active"
         return next
       })
-      if (!notify || !paused?.sessionID) return paused
-      yield* sessions
-        .synthetic({
-          sessionID: paused.sessionID,
-          text: pauseNotice(paused, reason),
-          description: `Automation "${paused.name}" paused`,
-          metadata: { automation: { id: paused.id, name: paused.name } },
-        })
-        .pipe(
-          Effect.catchTag("Session.NotFoundError", () => Effect.void),
-          Effect.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Effect.interrupt
-              : Effect.logWarning("automation pause notice failed", {
-                  automationID: paused.id,
-                  sessionID: paused.sessionID,
-                  cause,
-                }),
-          ),
-        )
+      if (!notify || !paused) return paused
+      yield* notifyOwner(paused, pauseNotice(paused, reason), `Automation "${paused.name}" paused`, {
+        automation: { id: paused.id, name: paused.name },
+      })
       return paused
     })
 
@@ -545,8 +568,68 @@ const layer = Layer.effect(
         ended,
         updated: ended,
         failures: "count",
+        unavailable: "reset",
         note: { lastOutcome: "failed", lastOutput: AutomationCode.boundedOutput(reason) },
       })
+    })
+
+    const codeUnavailable = Effect.fnUntraced(function* (
+      record: Record,
+      run: Run,
+      outcome: Extract<AutomationCode.Outcome, { ok: false }>,
+      now: number,
+    ) {
+      const ended = yield* Clock.currentTimeMillis
+      let runs = 0
+      let escalated = false
+      const settled = yield* apply(record.id, (current) => {
+        const consecutive = current.history.unavailableRuns + 1
+        escalated = consecutive > UNAVAILABLE_GRACE_RUNS
+        const next = AutomationLifecycle.settle(
+          current,
+          run,
+          escalated
+            ? {
+                ended,
+                updated: ended,
+                failures: "count",
+                unavailable: "count",
+                retryAt: ended + FAILED_RETRY,
+                note: {
+                  lastOutcome: "failed",
+                  lastOutput: AutomationCode.boundedOutput(`${outcome.error} for ${consecutive} consecutive runs`),
+                },
+              }
+            : {
+                ended,
+                updated: now,
+                unavailable: "count",
+                note: { lastOutcome: "skipped", lastOutput: `skipped: ${outcome.error}` },
+              },
+        )
+        if (next) runs = next.history.unavailableRuns
+        return next
+      })
+      if (!settled) return
+      if (runs === 1)
+        yield* Effect.logWarning("automation skipped: tool unavailable", {
+          automationID: record.id,
+          error: outcome.error,
+          consecutiveRuns: runs,
+        })
+      if (!escalated || runs !== UNAVAILABLE_GRACE_RUNS + 1) return
+      yield* Effect.logWarning("automation failed: tool unavailable", {
+        automationID: record.id,
+        error: outcome.error,
+        consecutiveRuns: runs,
+        retryAt: ended + FAILED_RETRY,
+      })
+      yield* notifyOwner(
+        settled,
+        `Automation "${settled.name}" (${settled.id}) has been unable to run for ${runs} consecutive runs: ${outcome.error}. It will retry periodically until the tool is available again.`,
+        `Automation "${settled.name}" tool unavailable`,
+        { automation: { id: settled.id, name: settled.name } },
+      )
     })
 
     const runShell = Effect.fnUntraced(function* (
@@ -640,6 +723,7 @@ const layer = Layer.effect(
           readonly note: AutomationLifecycle.Note
           readonly state?: Schema.Json
           readonly failures?: "reset"
+          readonly unavailable?: "reset"
         }
         // Commit the action result and advance the cursor or timer together, only after any handoff is durable.
         const complete = Effect.fnUntraced(function* (result: Completion, done = false) {
@@ -730,17 +814,13 @@ const layer = Layer.effect(
                 ...(event && { event: AutomationEvent.input(event) }),
               }).pipe(inDirectory(record.directory)),
             )
-            if (!outcome.ok && outcome.unavailable)
-              return yield* settle(record, run, {
-                ended: yield* Clock.currentTimeMillis,
-                updated: now,
-                note: { lastOutcome: "skipped", lastOutput: `skipped: ${outcome.error}` },
-              })
+            if (!outcome.ok && outcome.unavailable) return yield* codeUnavailable(record, run, outcome, now)
             if (!outcome.ok) return yield* codeFailed(record, run, outcome)
 
             const result = {
               ...(outcome.state !== undefined && { state: outcome.state }),
               failures: "reset" as const,
+              unavailable: "reset" as const,
               note: { lastOutput: outcome.output },
             }
             const send = outcome.send
@@ -1091,7 +1171,8 @@ const layer = Layer.effect(
                 ),
                 Effect.onInterrupt(() => interrupted(current, run)),
               )
-              return (yield* find(id)).schedule.lifecycle._tag === "Active"
+              const lifecycle = (yield* find(id)).schedule.lifecycle
+              return lifecycle._tag === "Active" && lifecycle.retryAt === undefined
             }, delivery.withPermit),
           ),
         )

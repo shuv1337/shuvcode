@@ -1168,6 +1168,7 @@ declare module "opencode:plugin" {
     lastRunAt?: number
     lastOutcome?: AutomationOutcome
     lastOutput?: string
+    unavailableRuns?: number
     timeout?: AutomationDuration
     running?: boolean
     state?: unknown
