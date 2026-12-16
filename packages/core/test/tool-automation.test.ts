@@ -385,6 +385,25 @@ describe("AutomationTools", () => {
     }),
   )
 
+  it.effect("surfaces consecutive unavailable runs in View output and text summaries", () =>
+    Effect.gen(function* () {
+      const { registry, rows } = yield* setup()
+      const created = yield* run(registry, "automation_create", {
+        name: "watch",
+        trigger: { type: "every", every: "1 hour" },
+        action: { type: "prompt", prompt: "check" },
+      })
+      const current = rows.get(created.id)!
+      rows.set(created.id, { ...current, lastOutcome: "skipped", unavailableRuns: 1 })
+      expect(yield* run(registry, "automation_list", {})).toMatchObject({
+        automations: [{ id: created.id, lastOutcome: "skipped", unavailableRuns: 1 }],
+      })
+      expect(yield* direct(registry, "automation_list", {})).toContain("unavailable 1 run")
+      rows.set(created.id, { ...current, lastOutcome: "failed", unavailableRuns: 2 })
+      expect(yield* direct(registry, "automation_list", {})).toContain("unavailable 2 runs")
+    }),
+  )
+
   it.effect("formats every trigger and action variant in text summaries", () =>
     Effect.gen(function* () {
       const { registry } = yield* setup()

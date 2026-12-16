@@ -736,6 +736,76 @@ it.effect("skips an event while a tool its program names is unavailable, and run
   }),
 )
 
+it.effect("backs off an event watch after sustained unavailable runs and resumes once the tool returns", () =>
+  Effect.gen(function* () {
+    const f = yield* setup()
+    const locations = yield* LocationServiceMap.Service
+    const transform = (edit: (editor: ToolRegistry.Editor) => void) =>
+      ToolRegistry.Service.use((tools) => tools.transform(edit)).pipe(
+        Effect.provide(locations.get(LocationServiceMap.canonical(f.location))),
+      )
+    yield* transform((editor) =>
+      editor.add({
+        name: "status",
+        description: "Build status",
+        input: Schema.Struct({}),
+        output: Schema.String,
+        options: { namespace: "build" },
+        execute: () => Effect.succeed({ output: "green" }),
+      }),
+    )
+    const watch = yield* f.create({
+      action: { type: "code", code: `return { state: await tools.build.status({}) }` },
+    })
+    yield* f.start
+    const stream = yield* f.opened
+    const gone = yield* transform((editor) => editor.remove("build_status"))
+    for (const [index, run] of [1, 2, 3, 4].entries()) {
+      yield* f.event(stream.id, `missing-${run}`, "pending")
+      expect(yield* f.settled(watch.id, (row) => row.unavailableRuns === run)).toMatchObject(
+        index < 3
+          ? { status: "active", lastOutcome: "skipped", unavailableRuns: run }
+          : { status: "active", lastOutcome: "failed", unavailableRuns: run },
+      )
+    }
+    expect(yield* f.cancelled).toBe(stream.id)
+    expect(f.state.streams).toHaveLength(1)
+    expect((yield* Database.Service.use(({ db }) => db.select().from(AutomationTable).get()))?.retry_at).not.toBeNull()
+
+    // The next scheduler pass sees the future retry time and leaves the watch closed.
+    yield* TestClock.adjust("30 seconds")
+    yield* drain
+    expect(f.state.streams).toHaveLength(1)
+    expect(yield* f.automations.get(watch.id)).toMatchObject({
+      status: "active",
+      lastOutcome: "failed",
+      unavailableRuns: 4,
+    })
+
+    // Once the retry time is reached, the scheduler reopens the watch.
+    const { db } = yield* Database.Service
+    yield* db
+      .update(AutomationTable)
+      .set({ retry_at: yield* Clock.currentTimeMillis })
+      .where(eq(AutomationTable.id, watch.id))
+      .run()
+    yield* f.create({ trigger: { type: "at", at: "in 1 hour" }, action: { type: "prompt", prompt: "Later" } })
+    yield* advance(() => f.state.streams.length > 1)
+    const reopened = yield* f.opened
+    expect(reopened.id).not.toBe(stream.id)
+
+    yield* gone.dispose
+    yield* f.event(reopened.id, "five", "pending")
+    const recovered = yield* f.settled(watch.id, (row) => row.runCount === 1)
+    expect(recovered).toMatchObject({
+      status: "active",
+      lastOutcome: "fired",
+      state: "green",
+    })
+    expect(recovered.unavailableRuns).toBeUndefined()
+  }),
+)
+
 it.effect("records a failed code run, moves past its event and stays active", () =>
   Effect.gen(function* () {
     const f = yield* setup()

@@ -217,7 +217,7 @@ function summary(view: View) {
     view.timeout && `timeout ${view.timeout}`,
     action,
     view.lastOutput && `output: ${JSON.stringify(clip(view.lastOutput))}`,
-    view.unavailableRuns && `unavailable ${view.unavailableRuns} runs`,
+    view.unavailableRuns && `unavailable ${view.unavailableRuns} ${view.unavailableRuns === 1 ? "run" : "runs"}`,
   ]
     .filter(Boolean)
     .join(", ")

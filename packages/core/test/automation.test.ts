@@ -2468,6 +2468,105 @@ describe("Automation", () => {
       }),
     )
 
+    it.effect("update and resume reset consecutive unavailable runs", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const automation = yield* automations.create({
+          sessionID,
+          name: "thread",
+          trigger: every("1 minute"),
+          action: code(`const t = await tools.slack.read_thread({}); return { state: { replies: t.replies } }`),
+        })
+        const map = yield* LocationServiceMap.Service
+        const ref = Location.Ref.make({ directory: AbsolutePath.make(enabledDirectory) })
+        threadGone = true
+        yield* map.invalidate(ref)
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          lastOutcome: "skipped",
+          unavailableRuns: 1,
+        })
+
+        threadGone = false
+        yield* map.invalidate(ref)
+        const updated = yield* automations.update({ id: automation.id, name: "renamed" })
+        expect(updated.unavailableRuns).toBeUndefined()
+        threadGone = true
+        yield* map.invalidate(ref)
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          lastOutcome: "skipped",
+          unavailableRuns: 1,
+        })
+
+        yield* automations.pause(automation.id)
+        expect(yield* automations.get(automation.id)).toMatchObject({ unavailableRuns: 1 })
+        const resumed = yield* automations.resume(automation.id)
+        expect(resumed.unavailableRuns).toBeUndefined()
+        threadGone = false
+        yield* map.invalidate(ref)
+      }),
+    )
+
+    it.effect("grace skips preserve prior failures while code failures clear unavailable runs", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const automation = yield* automations.create({
+          sessionID,
+          name: "thread",
+          trigger: every("1 minute"),
+          action: code(`const t = await tools.slack.read_thread({}); return { state: { replies: t.replies } }`),
+        })
+        slack.failing = true
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          lastOutcome: "failed",
+          lastOutput: "Error: Slack is down\n    at <program>:1:17",
+        })
+        expect(yield* failures(automation.id)).toBe(1)
+
+        const map = yield* LocationServiceMap.Service
+        const ref = Location.Ref.make({ directory: AbsolutePath.make(enabledDirectory) })
+        threadGone = true
+        yield* map.invalidate(ref)
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          lastOutcome: "skipped",
+          unavailableRuns: 1,
+        })
+        expect(yield* failures(automation.id)).toBe(1)
+
+        threadGone = false
+        yield* map.invalidate(ref)
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick.pipe(Effect.provide(captureWarnings))
+        const failedAgain = yield* automations.get(automation.id)
+        expect(failedAgain).toMatchObject({
+          lastOutcome: "failed",
+          lastOutput: "Error: Slack is down\n    at <program>:1:17",
+        })
+        expect(failedAgain.unavailableRuns).toBeUndefined()
+        expect(yield* failures(automation.id)).toBe(2)
+        expect(loggedWarnings.at(-1)).toEqual([
+          "automation recovered: tool available again",
+          { automationID: automation.id, consecutiveRuns: 1 },
+        ])
+
+        slack.failing = false
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick
+        expect(yield* automations.get(automation.id)).toMatchObject({
+          lastOutcome: "fired",
+          state: { replies: 0 },
+        })
+        expect(yield* failures(automation.id)).toBe(0)
+      }),
+    )
+
     const tick = (automations: Automation.Interface) =>
       TestClock.adjust("1 minute").pipe(Effect.andThen(automations.tick))
 
