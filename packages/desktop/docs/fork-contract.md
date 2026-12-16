@@ -23,7 +23,11 @@ compatibility surfaces. None grants ownership of upstream installs.
 CLI bundling is opt-in. There is no Squirrel bridge or legacy executable trampoline.
 The Anomaly updater is disabled, including manual checks and staged applies;
 ordinary Rune handoff still works. Stable publishing builds and verifies the Linux
-x64, Linux arm64 and macOS arm64 Desktop release assets before npm staging.
+x64, Linux arm64, macOS arm64 and Windows x64 Desktop release assets before npm staging.
+The Windows setup embeds `shuvcode-cli.version` beside the loader. With Windows
+signing enabled, sign the loader and DLL first, package them on an unprivileged
+runner, then sign and smoke-install setup. Browser and Office sidecars retain
+their upstream publisher checks.
 
 ## Runtime
 

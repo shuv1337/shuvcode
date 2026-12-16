@@ -5,9 +5,11 @@ import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, FileSystem, PlatformError } from "effect"
 import { ChildProcess } from "effect/process"
 import { createHash } from "node:crypto"
+import { symlink } from "node:fs/promises"
 import path from "node:path"
 import { DesktopUpdate } from "../src/services/desktop-update"
 import { testEffect } from "../../core/test/lib/effect"
+import { windowsSetup } from "./fixture/windows-setup"
 
 const it = testEffect(NodeServices.layer)
 // Symlinks need a privilege Windows accounts usually lack, and Windows keeps no POSIX modes.
@@ -18,6 +20,7 @@ const older = "2.4.4-shuv.1"
 const download = (release: string) => `https://github.com/shuv1337/shuvcode/releases/download/v${release}`
 const linux = (release = version, arch = "x64") => `shuvcode-desktop-${release}-linux-${arch}.AppImage`
 const mac = `shuvcode-desktop-${version}-darwin-arm64.app.tar.gz`
+const windows = `shuvcode-desktop-${version}-windows-x64-setup.exe`
 const production = "dev.shuv.shuvcode.desktop"
 const sha256 = (content: string | Uint8Array) => createHash("sha256").update(content).digest("hex")
 const published = (name: string, content: string, release = version) => ({
@@ -93,6 +96,8 @@ const fixture = (input: {
       },
       // Stands in for tar: the downloaded bytes are not a real archive, so write the files it would hold.
       extract: (_, directory) => write(directory, input.archive ?? {}),
+      windowsRegistry: Effect.succeed({}),
+      installWindows: () => Effect.die("Unexpected Windows setup"),
     }
     const bundle = (directory: string, bundled: string, id?: string) =>
       write(directory, bundleFiles(bundled, id)).pipe(Effect.as(path.join(directory, "Shuvcode.app")))
@@ -118,7 +123,12 @@ describe("desktop release assets", () => {
       checksum: `${download(version)}/${mac}.sha256`,
     })
     expect(DesktopUpdate.asset(version, "darwin", "x64")).toBeUndefined()
-    expect(DesktopUpdate.asset(version, "win32", "x64")).toBeUndefined()
+    expect(DesktopUpdate.asset(version, "win32", "x64")).toEqual({
+      name: windows,
+      url: `${download(version)}/${windows}`,
+      checksum: `${download(version)}/${windows}.sha256`,
+    })
+    expect(DesktopUpdate.asset(version, "win32", "arm64")).toBeUndefined()
   })
 
   test("reads the named file's digest from sha256sum output", () => {
@@ -330,11 +340,182 @@ describe("desktop install detection", () => {
 
   it.live("ignores platforms without a Desktop install layout", () =>
     Effect.gen(function* () {
-      const test = yield* fixture({ platform: "win32" })
+      const test = yield* fixture({ platform: "freebsd" })
       yield* test.fs.writeFileString(path.join(test.applications, linux(older)), "old")
       expect(yield* DesktopUpdate.locate(test.host)).toBeUndefined()
       expect(yield* DesktopUpdate.refresh(test.host, version)).toEqual({ type: "absent" })
       expect(test.events).toEqual(["lock", "unlock"])
+    }),
+  )
+})
+
+describe("Windows Desktop", () => {
+  const url = `${download(version)}/${windows}`
+  const receipt = (root: string) => ({
+    root,
+    app: "shuvcode",
+    artifact: "desktop",
+    channel: "stable",
+    method: "direct",
+  })
+  const direct = Effect.gen(function* () {
+    const test = yield* fixture({ platform: "win32" })
+    const dir = path.join(test.applications, "Shuvcode Desktop")
+    const host = { ...test.host, directories: [dir] }
+    const marker = path.join(dir, "shuvcode-cli.version")
+    const manifest = path.join(dir, "install.json")
+    const exe = path.join(dir, "shuvcode-rune.exe")
+    yield* test.write(dir, {
+      "shuvcode-rune.exe": "loader",
+      "shuvcode-cli.version": `${older}\n`,
+      "install.json": JSON.stringify(receipt(dir)),
+    })
+    const serve = (bytes: Buffer<ArrayBuffer>) => {
+      test.files[url] = new Blob([bytes])
+      test.files[`${url}.sha256`] = `${sha256(bytes)}  ${windows}\n`
+    }
+    return { ...test, dir, host, marker, manifest, exe, serve }
+  })
+
+  it.live("finds a custom registered root and only trusts its display version when the marker is missing", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      const expected = { type: "windows", path: t.dir, version: older } satisfies DesktopUpdate.Install
+      const reg = Effect.succeed({ installLocation: t.dir, displayVersion: version })
+      const custom = { ...t.host, directories: [path.join(t.root, "absent")], windowsRegistry: reg }
+      expect(yield* DesktopUpdate.locate(custom)).toEqual(expected)
+      expect(yield* DesktopUpdate.locate({ ...t.host, windowsRegistry: reg })).toEqual(expected)
+      yield* t.fs.writeFileString(t.manifest, JSON.stringify(receipt(t.dir.toUpperCase())))
+      expect(yield* DesktopUpdate.locate(t.host)).toEqual(expected)
+      yield* t.fs.writeFileString(t.marker, "2.5.0")
+      expect((yield* DesktopUpdate.locate(custom))?.type).toBe("unsupported")
+      yield* t.fs.remove(t.marker)
+      expect(yield* DesktopUpdate.locate(custom)).toEqual({ ...expected, version })
+      const stale = Effect.succeed({ installLocation: path.join(t.root, "missing"), displayVersion: version })
+      expect((yield* DesktopUpdate.locate({ ...t.host, windowsRegistry: stale }))?.type).toBe("unsupported")
+      expect((yield* DesktopUpdate.locate({ ...custom, directories: [t.system] }))?.type).toBe("unsupported")
+      yield* t.fs.remove(t.dir, { recursive: true })
+      expect(yield* DesktopUpdate.refresh(custom, version)).toEqual({ type: "absent" })
+    }),
+  )
+
+  it.live("leaves foreign, incomplete and ambiguous installations alone without downloading", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      for (const change of [
+        { app: "opencode" },
+        { artifact: "cli" },
+        { channel: "dev" },
+        { method: "store" },
+        { root: t.root },
+      ]) {
+        yield* t.fs.writeFileString(t.manifest, JSON.stringify({ ...receipt(t.dir), ...change }))
+        expect((yield* DesktopUpdate.refresh(t.host, version)).type).toBe("skipped")
+      }
+      yield* t.fs.writeFileString(t.manifest, "{")
+      expect((yield* DesktopUpdate.locate(t.host))?.type).toBe("unsupported")
+      yield* t.fs.remove(t.manifest)
+      expect((yield* DesktopUpdate.locate(t.host))?.type).toBe("unsupported")
+      yield* t.fs.writeFileString(t.manifest, JSON.stringify(receipt(t.dir)))
+      yield* t.fs.writeFileString(path.join(t.dir, "OpenCode.exe"), "upstream")
+      expect((yield* DesktopUpdate.locate(t.host))?.type).toBe("unsupported")
+      yield* t.fs.remove(path.join(t.dir, "OpenCode.exe"))
+      yield* t.fs.remove(t.exe)
+      expect((yield* DesktopUpdate.locate(t.host))?.type).toBe("unsupported")
+      expect(t.events.every((event) => event === "lock" || event === "unlock")).toBe(true)
+    }),
+  )
+
+  it.live("rejects a registered Windows install link even with trailing separators", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      const link = path.join(t.root, "linked")
+      yield* Effect.promise(() => symlink(t.dir, link, process.platform === "win32" ? "junction" : "dir"))
+      yield* t.fs.writeFileString(t.manifest, JSON.stringify(receipt(link)))
+      for (const suffix of ["/", "\\", "\\//"]) {
+        const windowsRegistry = Effect.succeed({ installLocation: link + suffix })
+        const found = yield* DesktopUpdate.locate({ ...t.host, directories: [], windowsRegistry })
+        expect(found?.type).toBe("unsupported")
+      }
+    }),
+  )
+
+  unix("rejects linked Windows install roots and launchers", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      const link = path.join(t.root, "linked")
+      yield* t.fs.symlink(t.dir, link)
+      yield* t.fs.writeFileString(t.manifest, JSON.stringify(receipt(link)))
+      expect((yield* DesktopUpdate.locate({ ...t.host, directories: [link] }))?.type).toBe("unsupported")
+      yield* t.fs.writeFileString(t.manifest, JSON.stringify(receipt(t.dir)))
+      yield* t.fs.rename(t.exe, `${t.exe}.original`)
+      yield* t.fs.symlink(`${t.exe}.original`, t.exe)
+      expect((yield* DesktopUpdate.locate(t.host))?.type).toBe("unsupported")
+    }),
+  )
+
+  it.live("runs verified setup under the lock and confirms the new release before reporting success", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      expect((yield* DesktopUpdate.refresh(t.host, older)).type).toBe("current")
+      expect((yield* DesktopUpdate.refresh(t.host, "2.3.0-shuv.1")).type).toBe("skipped")
+      expect((yield* DesktopUpdate.refresh({ ...t.host, arch: "arm64" }, version)).type).toBe("skipped")
+      expect(t.events).toEqual(["lock", "unlock", "lock", "unlock", "lock", "unlock"])
+      t.events.length = 0
+      const bytes = windowsSetup()
+      t.serve(bytes)
+      const host: DesktopUpdate.Host = {
+        ...t.host,
+        installWindows: (file, directory, log) =>
+          Effect.gen(function* () {
+            expect(directory).toBe(t.dir)
+            expect(file.endsWith(".exe")).toBe(true)
+            expect(path.dirname(log)).toBe(path.dirname(file))
+            expect(sha256(yield* t.fs.readFile(file))).toBe(sha256(bytes))
+            t.events.push(file)
+            yield* t.fs.writeFileString(t.marker, `${version}\n`)
+          }),
+      }
+      expect(yield* DesktopUpdate.refresh(host, version, (name) => t.events.push(name))).toEqual({
+        type: "updated",
+        path: t.dir,
+      })
+      expect(t.events).toEqual(["lock", `${url}.sha256`, windows, url, expect.stringMatching(/setup\.exe$/), "unlock"])
+      expect(yield* t.fs.exists(t.events[4])).toBe(false)
+    }),
+  )
+
+  it.live("rejects missing, corrupt or wrong-architecture setup and checks the receipt again after download", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      expect((yield* DesktopUpdate.refresh(t.host, version)).type).toBe("skipped")
+      t.files[`${url}.sha256`] = "bad"
+      const failure = (host: DesktopUpdate.Host) => DesktopUpdate.refresh(host, version).pipe(Effect.flip)
+      expect((yield* failure(t.host)).message).toContain("no SHA-256")
+      const bytes = windowsSetup()
+      bytes.writeUInt16LE(0xaa64, 132)
+      t.serve(bytes)
+      t.files[url] = "corrupt"
+      expect((yield* failure(t.host)).message).toContain("failed its SHA-256")
+      t.serve(bytes)
+      expect((yield* failure(t.host)).message).toContain("PE32+")
+      bytes.writeUInt16LE(0x8664, 132)
+      t.serve(bytes)
+      t.during[url] = () => Bun.write(t.manifest, JSON.stringify(receipt(t.dir), null, 2))
+      expect((yield* DesktopUpdate.refresh(t.host, version)).type).toBe("skipped")
+      t.during[url] = () => Bun.write(t.marker, version)
+      expect((yield* DesktopUpdate.refresh(t.host, version)).type).toBe("skipped")
+    }),
+  )
+
+  it.live("reports setup failure and a successful exit that left the old version installed", () =>
+    Effect.gen(function* () {
+      const t = yield* direct
+      t.serve(windowsSetup())
+      const run = (result: Effect.Effect<void, Error>) =>
+        DesktopUpdate.refresh({ ...t.host, installWindows: () => result }, version).pipe(Effect.flip)
+      expect((yield* run(Effect.fail(new Error("setup log: file in use")))).message).toContain("file in use")
+      expect((yield* run(Effect.void)).message).toContain("did not install")
     }),
   )
 })

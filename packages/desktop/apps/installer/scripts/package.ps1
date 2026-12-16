@@ -246,6 +246,7 @@ if ($Payload) {
     Copy-Item (Join-Path $root $toastIcon) (Join-Path $stage 'notification-icon.png')
     Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE')
     Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') (Join-Path $stage 'THIRD_PARTY_NOTICES.md')
+    Set-Content -LiteralPath (Join-Path $stage 'shuvcode-cli.version') -Value "$version`n" -NoNewline -Encoding utf8NoBOM
 
     if ($StageOnly) {
         if ($isRelease -and $symbols) {

@@ -187,7 +187,8 @@ jobs:
     outputs:
       signed: ${{ steps.gate.outputs.signed }}
     steps:
-      - name: Check Windows signing configuration
+      - &windows-gate
+        name: Check Windows signing configuration
         id: gate
         shell: pwsh
         env:
@@ -202,7 +203,8 @@ jobs:
         run: |
           $gate = [string]$env:AZURE_SIGNING_RELEASE_ENABLED
           if ($gate -cin '', 'false') {
-            Write-Host '::notice::Windows CLI signing disabled; unsigned pass-through.'
+            if ($env:GITHUB_JOB -ceq 'sign-desktop-windows-setup') { throw 'Signing disabled after signing the payload.' }
+            Write-Host '::notice::Windows signing disabled; unsigned pass-through.'
             'signed=false' >> $env:GITHUB_OUTPUT
             exit 0
           }
@@ -214,7 +216,8 @@ jobs:
           }
           'signed=true' >> $env:GITHUB_OUTPUT
 
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - &signing-checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         if: steps.gate.outputs.signed == 'true'
         with:
           persist-credentials: false
@@ -233,7 +236,8 @@ jobs:
           name: shuvcode-node-cli-windows-unsigned
           path: ${{ runner.temp }}/win-sign/node
 
-      - name: Install and verify TrustedSigning before login
+      - &trusted-signing
+        name: Install and verify TrustedSigning before login
         if: steps.gate.outputs.signed == 'true'
         shell: pwsh
         run: |
@@ -253,14 +257,16 @@ jobs:
           if ($validation.Status -ne 'Valid') { throw 'TrustedSigning files do not match the signed catalog.' }
           Import-Module TrustedSigning -RequiredVersion 0.5.8
 
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+      - &azure-login
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         if: steps.gate.outputs.signed == 'true'
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Cache the signing-service token
+      - &signing-token
+        name: Cache the signing-service token
         if: steps.gate.outputs.signed == 'true'
         shell: pwsh
         run: |
@@ -270,7 +276,7 @@ jobs:
       - name: Sign and verify Windows CLI binaries
         if: steps.gate.outputs.signed == 'true'
         shell: pwsh
-        env:
+        env: &signing-env
           SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
           SIGNING_ACCOUNT: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
           SIGNING_PROFILE: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
@@ -364,6 +370,139 @@ jobs:
           keychain="$RUNNER_TEMP/shuvcode-signing.keychain-db"
           if [[ -f $keychain ]]; then security delete-keychain "$keychain"; fi
 
+  sign-desktop-windows-inner:
+    needs: [build-desktop]
+    if: github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' && needs.build-desktop.outputs.enabled == 'true'
+    runs-on: windows-2025
+    environment: fork-release
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 30
+    outputs:
+      signed: ${{ steps.gate.outputs.signed }}
+    steps:
+      - *windows-gate
+      - *signing-checkout
+      - *trusted-signing
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: win-desktop-stage-x64
+          path: ${{ runner.temp }}/win-desktop-stage
+      - *azure-login
+      - *signing-token
+      - name: Sign and verify Windows Desktop payload
+        if: steps.gate.outputs.signed == 'true'
+        shell: pwsh
+        env: *signing-env
+        run: ./.github/scripts/sign-desktop-windows-inner.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: win-desktop-inner-signed-x64
+          path: ${{ runner.temp }}/win-desktop-inner-signed
+          compression-level: 0
+          if-no-files-found: error
+      - &azure-cleanup
+        name: Remove remaining Azure CLI session
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:USERPROFILE '.azure'
+          if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+
+  pack-desktop-windows-setup:
+    needs: [build-desktop, sign-desktop-windows-inner]
+    if: >-
+      !failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' &&
+      needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-windows-inner.outputs.signed == 'true'
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      OPENCODE_RUNE_VERSION: ${{ inputs.version }}
+      OPENCODE_RUNE_BUILD_CHANNEL: stable
+      CARGO_INCREMENTAL: "0"
+      CARGO_BUILD_JOBS: "4"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: win-desktop-inner-signed-x64
+          path: ${{ runner.temp }}/win-desktop-inner-signed
+      - name: Verify signed payload checksum
+        shell: pwsh
+        run: |
+          . ./.github/scripts/desktop-windows.ps1
+          Assert-Checksum "$env:RUNNER_TEMP/win-desktop-inner-signed/$stem.tar.zst"
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/desktop -> target
+          key: desktop-windows-x64
+          cache-bin: false
+      - name: Embed the signed Windows Desktop payload
+        working-directory: packages/desktop
+        shell: pwsh
+        run: |
+          . ../../.github/scripts/desktop-windows.ps1
+          $out = "$env:RUNNER_TEMP/win-setup-unsigned"
+          pwsh -NoProfile -File apps/installer/scripts/package.ps1 -Out $out -Arch x64 -Profile release-thin `
+            -Payload "$env:RUNNER_TEMP/win-desktop-inner-signed/$stem.tar.zst"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows setup packaging failed.' }
+          Write-Checksum "$out/$stem-setup.exe"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: win-desktop-setup-unsigned-x64
+          path: ${{ runner.temp }}/win-setup-unsigned
+          compression-level: 0
+          if-no-files-found: error
+
+  sign-desktop-windows-setup:
+    needs: [build-desktop, sign-desktop-windows-inner, pack-desktop-windows-setup]
+    if: >-
+      !failure() && !cancelled() && github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' &&
+      needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-windows-inner.outputs.signed == 'true' &&
+      needs.pack-desktop-windows-setup.result == 'success'
+    runs-on: windows-2025
+    environment: fork-release
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 25
+    outputs:
+      signed: ${{ steps.gate.outputs.signed }}
+    steps:
+      - *windows-gate
+      - *signing-checkout
+      - *trusted-signing
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: win-desktop-setup-unsigned-x64
+          path: ${{ runner.temp }}/win-setup-unsigned
+      - *azure-login
+      - *signing-token
+      - name: Sign and smoke-install Windows Desktop setup
+        if: steps.gate.outputs.signed == 'true'
+        shell: pwsh
+        env: *signing-env
+        run: ./.github/scripts/sign-desktop-windows-setup.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.gate.outputs.signed == 'true'
+        with:
+          name: shuvcode-desktop-signed-windows-x64
+          path: ${{ runner.temp }}/win-signed
+          compression-level: 0
+          if-no-files-found: error
+      - *azure-cleanup
+
   # Wrappers pin every platform package as an exact optional dependency. Publish the platform
   # packages first and wait until npm serves all of them, so no install can resolve a wrapper
   # whose binaries are missing. The wrapper tarballs are built here and published unchanged later.
@@ -374,8 +513,13 @@ jobs:
       needs.build-desktop.result == 'success' &&
       needs.sign-cli-windows.result == 'success' &&
       (needs.sign-cli-windows.outputs.signed == 'true' || needs.sign-cli-windows.outputs.signed == 'false') &&
-      (needs.build-desktop.outputs.enabled == 'false' || (needs.sign-desktop-macos.result == 'success' &&
-      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false')))
+      (needs.build-desktop.outputs.enabled == 'false' || (needs.build-desktop.outputs.enabled == 'true' &&
+      needs.sign-desktop-macos.result == 'success' &&
+      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false') &&
+      needs.sign-desktop-windows-inner.result == 'success' &&
+      (needs.sign-desktop-windows-inner.outputs.signed == 'false' || (needs.sign-desktop-windows-inner.outputs.signed == 'true' &&
+      needs.pack-desktop-windows-setup.result == 'success' && needs.sign-desktop-windows-setup.result == 'success' &&
+      needs.sign-desktop-windows-setup.outputs.signed == 'true'))))
     permissions:
       contents: read
       id-token: write
@@ -387,6 +531,9 @@ jobs:
       - build-desktop
       - sign-cli-windows
       - sign-desktop-macos
+      - sign-desktop-windows-inner
+      - pack-desktop-windows-setup
+      - sign-desktop-windows-setup
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -441,6 +588,20 @@ jobs:
         if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-macos.outputs.signed == 'false'
         with:
           name: shuvcode-desktop-darwin-arm64
+          path: ${{ runner.temp }}/release-assets
+
+      - &download-signed-windows
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-windows-inner.outputs.signed == 'true'
+        with:
+          name: shuvcode-desktop-signed-windows-x64
+          path: ${{ runner.temp }}/release-assets
+
+      - &download-unsigned-windows
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-windows-inner.outputs.signed == 'false'
+        with:
+          name: shuvcode-desktop-windows-x64
           path: ${{ runner.temp }}/release-assets
 
       # Every Desktop asset this release lists must be here and intact before npm sees anything.
@@ -530,8 +691,13 @@ jobs:
       needs.build-desktop.result == 'success' &&
       needs.sign-cli-windows.result == 'success' &&
       (needs.sign-cli-windows.outputs.signed == 'true' || needs.sign-cli-windows.outputs.signed == 'false') &&
-      (needs.build-desktop.outputs.enabled == 'false' || (needs.sign-desktop-macos.result == 'success' &&
-      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false')))
+      (needs.build-desktop.outputs.enabled == 'false' || (needs.build-desktop.outputs.enabled == 'true' &&
+      needs.sign-desktop-macos.result == 'success' &&
+      (needs.sign-desktop-macos.outputs.signed == 'true' || needs.sign-desktop-macos.outputs.signed == 'false') &&
+      needs.sign-desktop-windows-inner.result == 'success' &&
+      (needs.sign-desktop-windows-inner.outputs.signed == 'false' || (needs.sign-desktop-windows-inner.outputs.signed == 'true' &&
+      needs.pack-desktop-windows-setup.result == 'success' && needs.sign-desktop-windows-setup.result == 'success' &&
+      needs.sign-desktop-windows-setup.outputs.signed == 'true'))))
     permissions:
       contents: write
       id-token: write
@@ -543,6 +709,9 @@ jobs:
       - build-desktop
       - sign-cli-windows
       - sign-desktop-macos
+      - sign-desktop-windows-inner
+      - pack-desktop-windows-setup
+      - sign-desktop-windows-setup
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -610,6 +779,9 @@ jobs:
         with:
           name: shuvcode-desktop-darwin-arm64
           path: ${{ runner.temp }}/release-assets
+
+      - *download-signed-windows
+      - *download-unsigned-windows
 
       # stage-npm already checked these. Check the copies this job uploads, before the wrappers are
       # published, so a damaged download cannot leave npm ahead of a release that never gets created.

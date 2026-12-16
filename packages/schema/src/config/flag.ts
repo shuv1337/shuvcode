@@ -57,7 +57,7 @@ export const registry = {
   mcp_apps:
     "Show MCP Apps (the io.modelcontextprotocol/ui extension) in the desktop app: the interactive view an MCP server attaches to a tool draws in a sandboxed frame under the call, and can call that server's tools with the session's permissions. Tools the server shows only to its app are hidden from the model.",
   desktop_update:
-    "Let shuvcode upgrade also refresh an installed production Shuvcode Desktop app (a Linux AppImage or a macOS app bundle) from the Desktop assets of the stable release it installs; --skip-desktop leaves the app alone for one upgrade. The upgrade command runs without a server, so it resolves this flag from OPENCODE_FLAGS and the global opencode.json and opencode.jsonc only: project, system and managed config do not apply.",
+    "Let shuvcode upgrade also refresh an installed production Shuvcode Desktop app (a Linux AppImage, a macOS app bundle or a direct Windows x64 install) from the Desktop assets of the stable release it installs; --skip-desktop leaves the app alone for one upgrade. Close Desktop first on Windows: setup can terminate a running copy. The upgrade command runs without a server, so it resolves this flag from OPENCODE_FLAGS and the global opencode.json and opencode.jsonc only: project, system and managed config do not apply.",
   sidebar_multi_select:
     "In the desktop and web app sidebar, select several sessions or tabs with shift-click and cmd/ctrl-click and act on them together: archive, delete, pin, mute, mark read, regenerate titles and close tabs.",
   env_secrets:

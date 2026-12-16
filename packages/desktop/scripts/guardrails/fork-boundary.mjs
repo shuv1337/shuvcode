@@ -113,6 +113,7 @@ mustContain("apps/desktop/scripts/build-app.sh", 'stable) PRODUCT_NAME=Shuvcode'
 mustContain("apps/desktop/scripts/build-app.sh", 'DEFAULT_BUNDLE_ID=dev.shuv.shuvcode.desktop DEFAULT_URL_SCHEME=shuvcode', "canonical macOS bundle id");
 mustContain("apps/desktop/scripts/build-app.sh", "OPENCODE_RUNE_BUNDLE_CLI:-0", "fork delta: macOS does not bundle opencode-cli by default");
 mustContain("apps/installer/scripts/package.ps1", '$stem = "Shuvcode-Rune-$version-windows-$Arch"', "canonical Windows artifact stem");
+mustContain("apps/installer/scripts/package.ps1", "Set-Content -LiteralPath (Join-Path $stage 'shuvcode-cli.version') -Value \"$version`n\"", "Windows Desktop release marker");
 
 // 7. Deliberate fork deltas (sidecar disabled, shuvcode discovery, port 4919, upstream updater disabled)
 const sidecarPath = "apps/desktop/src/workspace/servers/sidecar/mod.rs";
