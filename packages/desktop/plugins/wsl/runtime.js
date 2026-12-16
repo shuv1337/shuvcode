@@ -96,6 +96,10 @@ runtime.firstLine = function firstLine(value) {
     return null;
 };
 
+function validVersion(version) {
+    return version === "local" || (/^\d/.test(version) && /^[A-Za-z0-9.+-]+$/.test(version));
+}
+
 // `shuvcode --version`'s version: the word after its last ` v`, or the line.
 // Reject error text that wsl.exe prints to stdout when a distro is missing.
 runtime.parseVersion = function parseVersion(output) {
