@@ -214,12 +214,12 @@ module.exports = plugin.defineApp((ctx) => {
         return [null, null, installedErr || onlineErr];
     }
 
-    // Can the distro run commands, and does it have bash and npm.
+    // Can the distro run commands, and does it have bash, npm and shuvcode.
     async function probeDistro(name) {
         const [out, err] = await wsl(runtime.inDistro(["/bin/true"], name), runtime.TIMEOUT);
         const failure = out ? runtime.failed(out, I18n.T("error.executeDistro")) : err;
         if (failure) {
-            return { name, canExecute: false, hasBash: false, hasCliOrNpm: false, error: failure };
+            return { name, canExecute: false, hasBash: false, hasNpm: false, hasCliOrNpm: false, error: failure };
         }
         async function has(tool) {
             const [o] = await wsl(
@@ -228,7 +228,10 @@ module.exports = plugin.defineApp((ctx) => {
             );
             return o !== null && o.ok && runtime.summarize(o.stdout) === "yes";
         }
-        return { name, canExecute: true, hasBash: await has("bash"), hasCliOrNpm: await has("npm") || await has("shuvcode") };
+        const hasBash = await has("bash");
+        const hasNpm = await has("npm");
+        const hasCliOrNpm = hasNpm || (await has("shuvcode"));
+        return { name, canExecute: true, hasBash, hasNpm, hasCliOrNpm };
     }
 
     // Where the distro's OpenCode is and what version it runs. Any version that runs will do.

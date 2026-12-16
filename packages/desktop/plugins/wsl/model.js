@@ -130,7 +130,9 @@ function status(state, name, probingAddable) {
         return { label: { key: "onboarding.distroStatus.opencodeMissing" }, tone: "warning" };
     }
     if (check.error) {
-        return { label: { key: "onboarding.installOpencode" }, tone: "warning" };
+        return probe.hasNpm
+            ? { label: { key: "onboarding.installOpencode" }, tone: "warning" }
+            : { label: { key: "onboarding.distroStatus.missingTools" }, tone: "warning" };
     }
     return { label: { key: "onboarding.distroStatus.ready" }, tone: "success" };
 }
@@ -148,6 +150,8 @@ function settled(state, selected) {
 
 function primary(state, selected, check, busy, installingOpencode, adding, probingAddable) {
     const isReady = selected !== null && state !== null && ready(state, selected);
+    const probe = selected !== null && state !== null && hasOwn(state.distroProbes, selected) ? state.distroProbes[selected] : null;
+    const canInstall = probe !== null && probe.hasNpm;
     const probingSelected = probingAddable && !settled(state, selected);
     const job = selected && state ? state.distroJobs[selected] : null;
     const probingOpencode = probingSelected || (isReady && (check == null || job === "probing"));
@@ -167,8 +171,8 @@ function primary(state, selected, check, busy, installingOpencode, adding, probi
         return {
             variant: "neutral",
             label: installing ? { key: "onboarding.updatingOpencode" } : { key: "onboarding.installOpencode" },
-            disabled: busy,
-            action: "install-opencode",
+            disabled: busy || !canInstall,
+            action: canInstall ? "install-opencode" : null,
             loading: installing,
             width: 129,
         };
@@ -375,9 +379,10 @@ model.plan = function plan(state, view, busy, selected, addable) {
 model.row = function row(state, distro) {
     const job = state && hasOwn(state.distroJobs, distro) ? state.distroJobs[distro] : null;
     const check = state && hasOwn(state.opencodeChecks, distro) ? state.opencodeChecks[distro] : null;
+    const probe = state && hasOwn(state.distroProbes, distro) ? state.distroProbes[distro] : null;
     let action = null;
     if (check) {
-        if (!check.resolvedPath) {
+        if (!check.resolvedPath && (probe === null || probe.hasNpm)) {
             action = "onboarding.installOpencode";
         }
     }
