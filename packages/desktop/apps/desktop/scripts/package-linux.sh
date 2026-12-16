@@ -353,10 +353,19 @@ if [ -d /usr/share/icons/hicolor ]; then
   fi
 fi
 if [ "\$1" = "0" ] && [ -f /etc/apparmor.d/shuvcode-rune-browser-engine ]; then
-  if command -v apparmor_parser >/dev/null 2>&1 && ! { [ -x /usr/bin/ischroot ] && /usr/bin/ischroot; }; then
-    apparmor_parser --remove /etc/apparmor.d/shuvcode-rune-browser-engine >/dev/null 2>&1 || true
+  other=""
+  for channel in shuvcode-rune shuvcode-rune-dev shuvcode-rune-beta shuvcode-rune-local; do
+    if [ "\$channel" != "$slug" ] && [ -e "/usr/bin/\$channel" ]; then
+      other=1
+      break
+    fi
+  done
+  if [ -z "\$other" ]; then
+    if command -v apparmor_parser >/dev/null 2>&1 && ! { [ -x /usr/bin/ischroot ] && /usr/bin/ischroot; }; then
+      apparmor_parser --remove /etc/apparmor.d/shuvcode-rune-browser-engine >/dev/null 2>&1 || true
+    fi
+    rm -f /etc/apparmor.d/shuvcode-rune-browser-engine
   fi
-  rm -f /etc/apparmor.d/shuvcode-rune-browser-engine
 fi
 EOF
 # Keep __strip a no-op: opencode-cli is a Bun single-file executable whose payload sits at EOF.
@@ -409,12 +418,21 @@ cat > "$root/DEBIAN/postrm" <<'EOF'
 #!/bin/sh
 set -e
 if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
-  DST=/etc/apparmor.d/shuvcode-rune-browser-engine
-  if [ -f "$DST" ]; then
-    if command -v apparmor_parser >/dev/null 2>&1 && ! { [ -x /usr/bin/ischroot ] && /usr/bin/ischroot; }; then
-      apparmor_parser --remove "$DST" >/dev/null 2>&1 || true
+  other=""
+  for channel in shuvcode-rune shuvcode-rune-dev shuvcode-rune-beta shuvcode-rune-local; do
+    if [ "$channel" != "@SLUG@" ] && [ -e "/usr/bin/$channel" ]; then
+      other=1
+      break
     fi
-    rm -f "$DST"
+  done
+  if [ -z "$other" ]; then
+    DST=/etc/apparmor.d/shuvcode-rune-browser-engine
+    if [ -f "$DST" ]; then
+      if command -v apparmor_parser >/dev/null 2>&1 && ! { [ -x /usr/bin/ischroot ] && /usr/bin/ischroot; }; then
+        apparmor_parser --remove "$DST" >/dev/null 2>&1 || true
+      fi
+      rm -f "$DST"
+    fi
   fi
   if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi
   if [ -d /usr/share/icons/hicolor ]; then
@@ -427,7 +445,7 @@ if [ "${1:-}" = "remove" ] || [ "${1:-}" = "purge" ]; then
   fi
 fi
 EOF
-sed -i "s|@SLUG@|$slug|g" "$root/DEBIAN/postinst"
+sed -i "s|@SLUG@|$slug|g" "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
 chmod 0755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm"
 # Use xz (not zstd): Debian 12 ships dpkg 1.21.22 which rejects zstd-compressed .deb archives.
 dpkg-deb "${deb_xz_flags[@]}" --root-owner-group --build "$root" "$stem.deb"

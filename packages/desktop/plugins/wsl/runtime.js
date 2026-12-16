@@ -39,9 +39,19 @@ runtime.versionScript = function versionScript(command) {
     return `if [ -x ${command} ]; then ${command} --version 2>/dev/null || true; fi\n`;
 };
 
-// User-requested installs go through the fork's npm dist-tag.
+// User-requested installs go through the fork's npm dist-tag. Standalone installs without npm
+// fail cleanly instead of invoking a missing npm.
 runtime.installScript = function installScript() {
-    return "set -eu\nnpm install -g shuvcode@latest\nshuvcode --version >/dev/null\n";
+    return [
+        "set -eu",
+        "if ! command -v npm >/dev/null 2>&1; then",
+        "  echo 'npm is required to install or update Shuvcode' >&2",
+        "  exit 1",
+        "fi",
+        "npm install -g shuvcode@latest",
+        "shuvcode --version >/dev/null",
+        "",
+    ].join("\n");
 };
 
 // The server's script: off the Windows PATH, a password, no file watcher, `serve` on `port`.
@@ -85,6 +95,10 @@ runtime.firstLine = function firstLine(value) {
     }
     return null;
 };
+
+function validVersion(version) {
+    return version === "local" || (/^\d/.test(version) && /^[A-Za-z0-9.+-]+$/.test(version));
+}
 
 // `shuvcode --version`'s version: the word after its last ` v`, or the line.
 // Reject error text that wsl.exe prints to stdout when a distro is missing.

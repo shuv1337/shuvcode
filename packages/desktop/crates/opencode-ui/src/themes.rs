@@ -352,9 +352,10 @@ pub fn retry_load() {
 #[cfg(target_arch = "wasm32")]
 pub fn register_waker(waker: rune::Waker) { web::register_waker(waker); }
 
+/// Index of [`DEFAULT`] in [`all`]. Resolved against the live list rather than caching the
+/// bundled desktop index: the wasm catalog can reorder themes around `s2-dark` once fetched.
 fn default_index() -> usize {
-    static INDEX: OnceLock<usize> = OnceLock::new();
-    *INDEX.get_or_init(|| desktop().iter().position(|t| t.id == DEFAULT).expect("missing fork default"))
+    all().iter().position(|t| t.id == DEFAULT).expect("missing fork default")
 }
 
 /// The index of `id` in [`all`], or S2Code Dark's for an unknown id.
