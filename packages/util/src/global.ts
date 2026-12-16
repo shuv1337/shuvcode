@@ -10,25 +10,27 @@ import { Flock } from "./flock.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 
 export const app = "shuvcode"
-const { data, cache, config, state, tmp } = roots(app)
+const base = roots(app)
+const initialTmpOverride = process.env.OPENCODE_TMP_DIR?.trim()
+const initialTmp = initialTmpOverride ? path.resolve(initialTmpOverride) : base.tmp
 
 const paths = {
   get home() {
     return process.env.OPENCODE_TEST_HOME ?? os.homedir()
   },
-  data,
-  bin: path.join(cache, "bin"),
-  log: path.join(data, "log"),
-  repos: path.join(data, "repos"),
-  cache,
-  config,
-  state,
-  tmp,
+  data: base.data,
+  bin: path.join(base.cache, "bin"),
+  log: path.join(base.data, "log"),
+  repos: path.join(base.data, "repos"),
+  cache: base.cache,
+  config: base.config,
+  state: base.state,
+  tmp: initialTmp,
 }
 
 export const Path = paths
 
-Flock.setGlobal({ state })
+Flock.setGlobal({ state: base.state })
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/Global") {}
 
@@ -60,9 +62,16 @@ export function make(input: Partial<Interface> = {}): Interface {
   }
 }
 
+function resolveTmp() {
+  const override = process.env.OPENCODE_TMP_DIR?.trim()
+  if (!override) return base.tmp
+  // Keep the import-time override anchored if the process changes directories.
+  return override === initialTmpOverride ? initialTmp : path.resolve(override)
+}
+
 const acquire = (input: Partial<Interface>) =>
   Effect.gen(function* () {
-    const service = Service.of(make(input))
+    const service = Service.of(make({ ...input, tmp: input.tmp ?? resolveTmp() }))
     yield* Effect.promise(() =>
       Promise.all(
         [service.data, service.config, service.state, service.log, service.bin, service.repos, service.tmp].map(
@@ -70,8 +79,9 @@ const acquire = (input: Partial<Interface>) =>
         ),
       ),
     )
-    const canonicalTmp = yield* Effect.promise(() => fs.promises.realpath(service.tmp))
-    return Service.of({ ...service, tmp: input.tmp ?? canonicalTmp })
+    if (input.tmp !== undefined) return service
+    const tmp = yield* Effect.promise(() => fs.promises.realpath(service.tmp))
+    return Service.of({ ...service, tmp })
   })
 
 const layer = Layer.effect(
