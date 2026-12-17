@@ -143,9 +143,9 @@ fn render_turn_media<S: TimelineHost>(s: &S, p: &Pal, t: &Transcript, reply: usi
         return None;
     }
     let range = crate::media::turn::turn_range(t, reply);
-    let last_text = last_reply_text(&t.messages[reply]).filter(|p| p.may_have_tick()).map_or(std::borrow::Cow::Borrowed(""), opencode_kit::model::ProseText::as_cow);
+    let last_text = last_reply_text(&t.messages[reply]).filter(|p| p.may_have_tick() || s.reply_index(&t.session).is_some()).map_or(std::borrow::Cow::Borrowed(""), opencode_kit::model::ProseText::as_cow);
     let tid = crate::media::turn::turn_id(t, reply);
-    let media = crate::media::turn::turn_gallery_media(tid, &t.messages[range], &last_text, &cfg, s.timeline_detail())?;
+    let media = crate::media::turn::gallery_for_turn(tid, &t.messages[range], &last_text, &cfg, s.timeline_detail(), s.reply_index(&t.session))?;
     crate::media::gallery::turn_gallery(s, p, &t.session, &media, &cfg, crate::style::content_w().max(0.0))
 }
 
@@ -203,7 +203,7 @@ pub(crate) fn thought_row<S: TimelineHost>(s: &S, t: &Transcript, busy: bool, ac
     match settings.placement(crate::detail::Category::Thinking) {
         crate::detail::Placement::Separate => activity == Some(LiveActivity::Thinking),
         crate::detail::Placement::Grouped if busy && s.working_label_for(session).is_none()
-            && s.subagents_awaited(session) == 0 && s.session_revert(session).is_none()
+            && s.session_revert(session).is_none()
             && !matches!(activity, Some(LiveActivity::Retrying | LiveActivity::WaitingUser(_))) =>
         {
             crate::working::walk_trailing_thoughts(&t.messages, &settings, s.is_session_executing(session), |_, _, body, _| body.is_blank())
@@ -255,7 +255,7 @@ pub(crate) fn grouped_live_thoughts<'a, S: TimelineHost>(
 ) -> Option<crate::working::LiveThoughts<'a>> {
     if !turn_running || !is_thinking
         || detail.placement(crate::detail::Category::Thinking) != crate::detail::Placement::Grouped
-        || s.session_revert(&t.session).is_some() || s.subagents_awaited(&t.session) > 0
+        || s.session_revert(&t.session).is_some()
     {
         return None;
     }

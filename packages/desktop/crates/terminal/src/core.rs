@@ -80,6 +80,8 @@ pub struct VtCore {
     pub(crate) written: u64,
     /// True when `row_cache`, `title`, or `pwd` changed since `worker_cache_bytes` was last synced.
     pub(crate) cache_bytes_dirty: bool,
+    /// True when the previous VT chunk ended with `ESC` (`0x1b`) so a split RIS (`\x1bc`) is caught.
+    pending_esc: bool,
 }
 
 impl VtCore {
@@ -124,6 +126,7 @@ impl VtCore {
             scrollback_max_bytes: max_bytes,
             written: 0,
             cache_bytes_dirty: false,
+            pending_esc: false,
         };
         core.apply_theme_colors(&theme);
         Ok(core)
@@ -210,11 +213,32 @@ impl VtCore {
     }
 
     #[inline]
+    fn contains_ris(&mut self, bytes: &[u8]) -> bool {
+        let mut found = self.pending_esc && bytes.first() == Some(&b'c');
+        let mut rest = bytes;
+        while !found && let Some(pos) = memchr::memchr(0x1b, rest) {
+            let next = pos + 1;
+            let Some(&b) = rest.get(next) else { break };
+            if b == b'c' {
+                found = true;
+                break;
+            }
+            rest = &rest[next..];
+        }
+        self.pending_esc = bytes.last() == Some(&0x1b);
+        found
+    }
+
+    #[inline]
     fn feed_vt(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
+        let ris = self.contains_ris(bytes);
         self.term.vt_write(bytes);
+        if ris {
+            self.mouse.reset();
+        }
         self.snapshot_dirty = SnapshotDirty::Dirty;
         let cb = self.cb_mut();
         let title_dirty = std::mem::take(&mut cb.title_dirty);
@@ -274,6 +298,7 @@ impl VtCore {
             self.term.set_scrollback_max_bytes(new_max);
         }
         self.term.resize(cols, rows, cw, ch);
+        self.mouse.reset();
         self.snapshot_dirty = SnapshotDirty::Dirty;
         self.row_cache.clear();
         self.row_lru.clear();
@@ -438,46 +463,8 @@ impl VtCore {
     pub fn mode_enabled(&self, mode: GhosttyMode) -> bool {
         self.term.mode_enabled(mode)
     }
-}
 
-impl crate::TerminalSession {
-    /// Approximate retained heap bytes for this session's `Arc<SharedState>`, published snapshot,
-    /// off-screen worker row cache, queued events, and selection/status strings (strictly
-    /// non-blocking via `try_lock`).
-    pub fn estimated_bytes(&self) -> usize {
-        use std::sync::atomic::Ordering;
-        let snap = self
-            .shared
-            .snapshot
-            .try_lock()
-            .map(|guard| Arc::clone(&*guard))
-            .map_or(0, |s| s.estimated_bytes());
-        let worker = self.shared.worker_cache_bytes.load(Ordering::Relaxed);
-        let selected = self
-            .shared
-            .selected_text
-            .try_lock()
-            .map_or(0, |g| g.as_ref().map_or(0, String::capacity));
-        let status = self.shared.status.try_lock().map_or(0, |g| match &*g {
-            crate::SessionStatus::Failed(msg) => msg.capacity(),
-            _ => 0,
-        });
-        let events = self.shared.events.try_lock().map_or(0, |evs| {
-            let items = evs.capacity().saturating_mul(std::mem::size_of::<VtEvent>());
-            let strings = evs
-                .iter()
-                .map(|e| match e {
-                    VtEvent::TitleChanged(s) | VtEvent::PwdChanged(s) => s.capacity(),
-                    VtEvent::Bell | VtEvent::RenderHold(_) => 0,
-                })
-                .fold(0usize, usize::saturating_add);
-            items.saturating_add(strings)
-        });
-        std::mem::size_of::<crate::pty::SharedState>()
-            .saturating_add(snap)
-            .saturating_add(worker)
-            .saturating_add(selected)
-            .saturating_add(status)
-            .saturating_add(events)
+    pub(crate) fn reset_mouse(&mut self) {
+        self.mouse.reset();
     }
 }

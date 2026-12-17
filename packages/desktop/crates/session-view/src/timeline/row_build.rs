@@ -124,14 +124,13 @@ impl RowSpec {
         let open = prompt_state == Some(crate::disclosure::Disclosure::Open);
         let shutting = matches!(prompt_state, Some(crate::disclosure::Disclosure::Shutting { .. }));
         let fold_user = ctx.fold_user;
-        let past = fold_user && open && crate::fold::is_past(&t.session, id);
         let needs_vp = fold_user && crate::fold::needs_viewport_scan(scan, text.len());
         let viewport = if needs_vp {
             crate::fold::viewport_for_prose(s, &t.session, text, scan)
         } else {
             crate::fold::default_viewport()
         };
-        let fold = crate::fold::Fold { viewport, past };
+        let fold = crate::fold::Fold { viewport };
         let quotes = expanded.stamp_parts("quote-open:", id, ":");
         let fold_spring = (fold_user || prompt_present || quotes != 0)
             .then_some([ctx.fold[1], ctx.fold_bounce_bits]);
@@ -150,11 +149,11 @@ impl RowSpec {
             mentions_h,
             (
                 [above, below, ctx.smooth_timeline, ctx.assistive],
-                [past, fold_user, prompt_present, open, shutting, ctx.springing],
+                [fold_user, prompt_present, open, shutting, ctx.springing],
             ),
             (quotes, fold_spring),
             [fold.viewport.to_bits(), top.to_bits()],
-            (s.user_status_version(id), md_aux),
+            (s.user_status_version(id), md_aux, super::parts::footer_stamp(s, t, id)),
             (turn, more),
         );
         let ver_hash = stamp_cache::hash_content_ver(stamp_cache::TAG_USER, ver);
@@ -320,6 +319,13 @@ impl RowSpec {
                         self.wrap(s, interrupted_divider(s, p, *run))
                     });
                 }
+                RowContent::ForkOrigin(run) => {
+                    let source = s.fork_source(&t.session);
+                    let ver = (cx.base, *run, s.can_open_session(), &source);
+                    return self.memo_row(p, shell, stamp_cache::TAG_FORK_ORIGIN, ver, || {
+                        self.wrap(s, super::fork_origin::view(s, p, source.as_ref(), *run))
+                    });
+                }
                 RowContent::Compaction { message, piece, run } => {
                     if let Message::Compaction(c) = &t.messages[*message as usize]
                         && c.status != model::CompactionStatus::Running
@@ -384,6 +390,10 @@ impl RowSpec {
             RowContent::PendingFooter => parts::pending_footer_row(s, p, parts::pending_tail(proj)),
             RowContent::CompactionQueued(run) => crate::compaction::queued(s, p, *run),
             RowContent::TurnDivider(run) => interrupted_divider(s, p, *run),
+            RowContent::ForkOrigin(run) => {
+                let source = s.fork_source(&t.session);
+                super::fork_origin::view(s, p, source.as_ref(), *run)
+            }
             RowContent::TurnDiff { from, detail: diff } => {
                 crate::turn_diff::view(s, p, &t.session, t.messages[diff.idle as usize].id(), from, &diff.files, diff.pt)
             }

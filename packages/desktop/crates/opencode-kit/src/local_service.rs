@@ -1,6 +1,7 @@
 //! Read the Shuvcode registration in XDG_STATE_HOME/shuvcode first, then the CLI config
 //! in XDG_CONFIG_HOME/shuvcode. Only then try compatibility registrations/configs.
 //! The state and config roots default to ~/.local/state and ~/.config respectively.
+//! Packagers can set `OPENCODE_RUNE_SERVICE_FILE` at build time to match a custom CLI.
 
 use std::ffi::OsString;
 use std::net::Ipv6Addr;
@@ -67,20 +68,32 @@ pub fn parse_service_json(text: &str) -> Option<LocalService> {
     Some(LocalService { base: format!("http://{host}:{port}"), port, password })
 }
 
+const SERVICE_FILE: &str = match option_env!("OPENCODE_RUNE_SERVICE_FILE") {
+    Some(name) => name,
+    None => "service.json",
+};
+
+/// The registration written by the bundled CLI, unless Desktop explicitly uses the local channel.
+pub fn registration_filename(var: impl Fn(&str) -> Option<OsString>) -> &'static str {
+    if var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local") {
+        return "service-local.json";
+    }
+    SERVICE_FILE
+}
+
 /// The files to try, in order, from an environment lookup (see the module docs).
 fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = rune_core::dirs::home_from(&var);
     let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));
-    let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local");
-    let registration = if local { "service-local.json" } else { "service.json" };
+    let registration = registration_filename(&var);
     // shuv1337 fork: our local shuvcode service registers under `shuvcode/`, ahead of OpenCode's.
     [
         xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("shuvcode").join(registration)),
-        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("shuvcode").join("service.json")),
+        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("shuvcode").join(SERVICE_FILE)),
         xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration)),
-        set("OPENCODE_CONFIG_DIR").map(|d| d.join("service.json")),
-        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join("service.json")),
+        set("OPENCODE_CONFIG_DIR").map(|d| d.join(SERVICE_FILE)),
+        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join(SERVICE_FILE)),
     ]
     .into_iter()
     .flatten()

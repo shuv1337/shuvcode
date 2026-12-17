@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, test } from "bun:test"
+import path from "path"
 import { TextareaRenderable } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { onMount } from "solid-js"
@@ -39,7 +40,7 @@ function session(id: string, title: string, updated: number) {
 async function renderSessionList(
   sessions: ReturnType<typeof session>[],
   handler?: FetchHandler,
-  options: { current?: string; running?: string[]; newDesigns?: boolean } = {},
+  options: { current?: string; running?: string[]; newDesigns?: boolean; pinned?: string[] } = {},
 ) {
   const events = createEventStream()
   const calls = createFetch(async (url, request) => {
@@ -55,6 +56,8 @@ async function renderSessionList(
     return json({ data: sessions, cursor: {} })
   }, events)
   const temporary = await tmpdir()
+  if (options.pinned)
+    await Bun.write(path.join(temporary.path, "session.json"), JSON.stringify({ pinned: options.pinned }))
   let storage!: ReturnType<typeof useStorage>
   let local!: ReturnType<typeof useLocal>
   let theme!: ReturnType<typeof useTheme>
@@ -149,6 +152,31 @@ test("pin toggle keeps the cursor on the toggled session", async () => {
   setup.app.mockInput.pressKey("f", { ctrl: true })
   await setup.app.waitForFrame((frame) => !frame.includes("Pinned"))
   expect(setup.local.session.pinned()).toEqual([])
+})
+
+test("restores a pin outside the current directory with its shortcut and rename title", async () => {
+  const now = Date.now()
+  const old = { ...session("ses_old", "Old pin", now), location: { directory: "/elsewhere" } }
+  const archived = session("ses_archived", "Archived pin", now)
+  const pins = [{ ...archived, time: { ...archived.time, archived: now } }, old]
+  await using setup = await renderSessionList(
+    [],
+    async (url, request) => {
+      const pin = pins.find((item) => url.pathname === `/api/session/${item.id}`)
+      return pin && request.method === "GET" ? json({ data: pin }) : undefined
+    },
+    { pinned: ["ses_archived", "ses_old"] },
+  )
+  const frame = await setup.app.waitForFrame((frame) => frame.includes("Old pin"))
+  expect(frame).toMatch(/Pinned\s+1\s+Old pin/)
+  expect(frame).not.toContain("Archived pin")
+
+  setup.app.mockInput.pressKey("r", { ctrl: true })
+  const rename = await setup.app.waitForFrame(
+    (frame) =>
+      frame.includes("Rename session") && setup.app.renderer.currentFocusedRenderable instanceof TextareaRenderable,
+  )
+  expect(rename).toContain("Old pin")
 })
 
 test("rename after arming delete prefills the session title", async () => {
