@@ -17,6 +17,7 @@ pub enum CursorShape {
 }
 
 impl CursorShape {
+    #[cfg_attr(all(target_arch = "wasm32", not(terminal_wasm_guest)), allow(dead_code))]
     pub(crate) fn from_render_style(v: c_int) -> Self {
         match v {
             GHOSTTY_RENDER_STATE_CURSOR_VISUAL_STYLE_BLOCK => Self::Block,
@@ -74,6 +75,7 @@ pub enum UnderlineKind {
 }
 
 impl UnderlineKind {
+    #[cfg_attr(all(target_arch = "wasm32", not(terminal_wasm_guest)), allow(dead_code))]
     pub(crate) fn from_ffi(v: c_int) -> Self {
         match v {
             GHOSTTY_SGR_UNDERLINE_SINGLE => Self::Single,
@@ -197,6 +199,8 @@ pub struct TerminalSnapshot {
     pub selection_alpha: f32,
     pub alt_screen: bool,
     pub mouse_tracking: bool,
+    pub mouse_motion: bool,
+    pub mouse_sgr_pixels: bool,
     pub bracketed_paste: bool,
     pub focus_reporting: bool,
     pub kitty_keyboard_flags: u8,
@@ -210,6 +214,13 @@ pub struct TerminalSnapshot {
     /// Bytes written to the terminal so far: a view tells a write from a scroll or a selection
     /// by it.
     pub written: u64,
+}
+
+/// A command that finished: its exit code (when the shell said it) and its run time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandMark {
+    pub exit: Option<i32>,
+    pub ms: u32,
 }
 
 /// What finding shows: the matches in all, which one is selected (0 is the newest), and the
@@ -245,6 +256,8 @@ impl TerminalSnapshot {
             selection_alpha: theme.selection_alpha,
             alt_screen: false,
             mouse_tracking: false,
+            mouse_motion: false,
+            mouse_sgr_pixels: false,
             bracketed_paste: false,
             focus_reporting: false,
             kitty_keyboard_flags: 0,
@@ -357,7 +370,7 @@ pub enum MouseKind {
     Move,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MouseBtn {
     None,
     Left,

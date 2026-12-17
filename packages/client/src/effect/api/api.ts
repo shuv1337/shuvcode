@@ -19,6 +19,7 @@ import type { Form } from "@opencode/schema/form"
 import type { DateTime } from "effect"
 import type { Skill } from "@opencode/schema/skill"
 import type { SessionContextUsage } from "@opencode/schema/session-context-usage"
+import type { SessionAsset } from "@opencode/schema/session-asset"
 import type { InstructionEntry } from "@opencode/schema/instruction-entry"
 import type { Schema } from "effect"
 import type { Event } from "@opencode/schema/event"
@@ -614,6 +615,26 @@ export type ExperimentalSessionContextRawOutput = SessionContextUsage.RawInfo
 export type ExperimentalSessionContextRawOperation<E = never> = (
   input: ExperimentalSessionContextRawInput,
 ) => Effect.Effect<ExperimentalSessionContextRawOutput, E>
+
+export type ExperimentalSessionAssetInput = {
+  readonly sessionID: Session.ID
+  readonly type?: ReadonlyArray<SessionAsset.Type> | undefined
+  readonly order?: SessionAsset.Order | undefined
+  readonly counts?: boolean | undefined
+  readonly source?: SessionAsset.Source | undefined
+  readonly messageID?: SessionMessage.ID | undefined
+  readonly distinct?: boolean | undefined
+  readonly limit?: number | undefined
+  readonly cursor?: SessionAsset.ListCursor | undefined
+}
+export type ExperimentalSessionAssetOutput = {
+  readonly data: ReadonlyArray<SessionAsset.Info>
+  readonly cursor: { readonly next?: SessionAsset.ListCursor | undefined }
+  readonly counts?: SessionAsset.Counts | undefined
+}
+export type ExperimentalSessionAssetOperation<E = never> = (
+  input: ExperimentalSessionAssetInput,
+) => Effect.Effect<ExperimentalSessionAssetOutput, E>
 
 export type ExperimentalSessionFencePromptInput = {
   readonly sessionID: Session.ID
@@ -1540,6 +1561,7 @@ export interface ExperimentalSessionApi<E = never> {
   readonly wait: ExperimentalSessionWaitOperation<E>
   readonly contextUsage: ExperimentalSessionContextUsageOperation<E>
   readonly contextRaw: ExperimentalSessionContextRawOperation<E>
+  readonly asset: ExperimentalSessionAssetOperation<E>
   readonly fencePrompt: ExperimentalSessionFencePromptOperation<E>
   readonly instructions: {
     readonly entry: {
@@ -1634,6 +1656,7 @@ export type ExperimentalGenerateTranscriptionInput = {
   readonly audio: Generate.File
   readonly language?: string | undefined
   readonly prompt?: string | undefined
+  readonly timestamps?: "segment" | "word" | undefined
 }
 export type ExperimentalGenerateTranscriptionOutput = Generate.TranscriptionResult
 export type ExperimentalGenerateTranscriptionOperation<E = never> = (
@@ -2352,6 +2375,9 @@ export type EventSubscribeInput = {
         | "websearch.updated"
         | "experimental.push.updated"
         | "artifact.updated"
+        | "session.asset.added"
+        | "session.asset.updated"
+        | "session.asset.removed"
         | "env_secret.updated"
         | "session.status"
         | "session.idle"
@@ -3060,6 +3086,9 @@ export type ExperimentalSpaceUnsubscribeOperation<E = never> = (
 export type ExperimentalSpaceResetOutput = void
 export type ExperimentalSpaceResetOperation<E = never> = () => Effect.Effect<ExperimentalSpaceResetOutput, E>
 
+export type ExperimentalLocationScratchOutput = Location.PublicRef
+export type ExperimentalLocationScratchOperation<E = never> = () => Effect.Effect<ExperimentalLocationScratchOutput, E>
+
 export interface ExperimentalApi<E = never> {
   readonly persistentPty: {
     readonly read: ExperimentalPersistentPtyReadOperation<E>
@@ -3141,6 +3170,7 @@ export interface ExperimentalApi<E = never> {
     readonly unsubscribe: ExperimentalSpaceUnsubscribeOperation<E>
     readonly reset: ExperimentalSpaceResetOperation<E>
   }
+  readonly location: { readonly scratch: ExperimentalLocationScratchOperation<E> }
 }
 
 export type ShellListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }

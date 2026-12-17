@@ -375,11 +375,11 @@ pub fn settle<S: TimelineHost>(s: &S, tx: &mut Tx) {
     settle_held(tx, held(s).as_ref());
 }
 
-/// The open timeline's place a settle must keep: its session, its first row showing and where.
+/// The displayed timeline's place a settle must keep: its session, its first row showing and where.
 /// A place read again within a point of the one kept last is that one, so holding it twice puts
 /// it on the same pixel (the drawn rect it's read from is snapped to pixels; the offset isn't).
 pub fn held<S: TimelineHost>(s: &S) -> Option<(String, String, f32)> {
-    let id = s.active_session_id()?;
+    let id = s.displayed_session_id()?;
     let (row, at) = s.ends().place(id)?;
     let mut last = s.ends().held.borrow_mut();
     let at = match last.get(id) {
@@ -530,21 +530,18 @@ pub fn timeline_scroll_with_top<S: TimelineHost>(
         );
     }
     scroll = scroll.scroll_bar_styled(crate::palette::scroll_bar(p).track_offset(top, 0.0).hover_target());
-    let top_mask = (top > 0.0).then(|| {
-        el().key("timeline-top-mask")
-            .pin(Some(0.0), Some(0.0), Some(0.0), None)
-            .h(top)
-            .corners([10.0, 10.0, 0.0, 0.0])
-            .fill(p.bg_base)
-            .inert()
-            .a11y_hidden()
-    });
     // `session-identity-header.tsx:61-64`: 16 pt linear ramp below the header; suppressed only
     // when this session has an active or default-open sticky disclosure header.
-    let top_fade = (top > 0.0 && !crate::timeline::pose::has_sticky_disclosure(s, id)).then(|| {
+    const FADE_HEIGHT: f32 = 16.0;
+    let fade_top = top > 0.0 && !crate::timeline::pose::has_sticky_disclosure(s, id);
+    // A lifted image paints above the overlay. Let it inherit the ramp until it lands,
+    // then return to the fixed overlay so scrolling can reuse the retained layer.
+    let landing = fade_top && matches!(*s.media_store().header_fade, crate::images::viewer::HeaderFade::ImageLanding);
+    let top_fade = (fade_top && !landing).then(|| {
         el().key("timeline-top-fade")
+            .transition(rune::Transition::none())
             .pin(Some(10.0), Some(top), Some(10.0), None)
-            .h(16.0)
+            .h(FADE_HEIGHT)
             .linear_gradient(std::f32::consts::PI, [(0.0, p.bg_base), (1.0, p.bg_base.alpha(0.0))])
             .inert()
             .a11y_hidden()
@@ -567,13 +564,17 @@ pub fn timeline_scroll_with_top<S: TimelineHost>(
             .inert()
             .a11y_hidden()
     });
+    // Matched images inherit the stage clip as they lift and land. Keep the scrollport
+    // full-height so its header spacer, scroll anchors and scrollbar stay in place.
     let stage = col()
         .key(format!("timeline-stage-{id}"))
         .w_full()
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .child(scroll);
+        .mt(top)
+        .clip_fade_linear(0.0, if landing { FADE_HEIGHT } else { 0.0 }, 0.0, 0.0)
+        .child(scroll.mt(-top));
     let fade = col()
         .key(format!("timeline-fade-{id}"))
         .grow(1.0)
@@ -583,7 +584,7 @@ pub fn timeline_scroll_with_top<S: TimelineHost>(
         .fill(p.bg_base)
         .clip_soft(0.0);
     let fade = if top > 0.0 { fade.corners([10.0, 10.0, 0.0, 0.0]) } else { fade };
-    fade.child(stage).children(top_mask).children(top_fade).children(bottom_fade)
+    fade.child(stage).children(top_fade).children(bottom_fade)
 }
 
 /// The timeline `scroll` with the button and the `pills` (the subagent capsule, the todo pill)

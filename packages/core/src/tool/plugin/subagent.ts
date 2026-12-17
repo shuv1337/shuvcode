@@ -23,11 +23,13 @@ import { waitOffered } from "../wait-guidance.js"
 
 export const name = "subagent"
 
-export const backgroundResult = (sessionID: SessionSchema.ID, wait = false) => ({
+export const backgroundResult = (sessionID: SessionSchema.ID, wait = false, join = false) => ({
   sessionID,
   status: "running" as const,
   output: [
-    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
+    join
+      ? `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle.`
+      : `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     wait
       ? "Keep working on other tasks, or call `wait` when you have nothing else to do."
@@ -57,10 +59,12 @@ export const Output = Schema.Struct({
   status: Schema.Literal("running"),
   output: Schema.String,
 })
-export const description = (wait: boolean) =>
+export const description = (wait: boolean, join = false) =>
   [
     "Spawns an agent in a child session to work on the specified task.",
-    'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',
+    join
+      ? 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message when the child goes idle.'
+      : 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',
     wait
       ? "Keep working on non-overlapping tasks, or call `wait` when you have nothing else to do. Do not sleep, poll, or proactively check on the child's progress."
       : "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
@@ -88,11 +92,13 @@ export const Plugin = {
         editor.add({
           name,
           options: { codemode: false },
-          description: description(waitOffered(flags)),
+          description: description(waitOffered(flags), flags.current().subagent_join.enabled),
           input: Input,
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
+              const result = (sessionID: SessionSchema.ID) =>
+                backgroundResult(sessionID, waitOffered(flags), flags.current().subagent_join.enabled)
               const parent = yield* sessions
                 .get(context.sessionID)
                 .pipe(
@@ -120,7 +126,7 @@ export const Plugin = {
               if (prior?.status === "completed" && call?.type === "tool" && call.state.status === "completed") {
                 if (call.state.metadata?.sessionID !== prior.child_session_id)
                   return yield* new ToolFailure({ message: `Subagent result identity mismatch: ${context.id}` })
-                return backgroundResult(prior.child_session_id, waitOffered(flags))
+                return result(prior.child_session_id)
               }
               if (prior?.status !== undefined && (call?.type !== "tool" || call.state.status !== "running"))
                 return yield* new ToolFailure({ message: `Subagent operation state mismatch: ${context.id}` })
@@ -269,6 +275,13 @@ export const Plugin = {
                     ),
                   )
                 : undefined
+              const recovery = {
+                kind: "subagent" as const,
+                parentSessionID: context.sessionID,
+                childSessionID: child.id,
+                agent: agent.name,
+                description: input.description,
+              }
               if (settled && operation) {
                 yield* SubagentCompletion.deliver(sessions, jobs, {
                   status:
@@ -280,30 +293,17 @@ export const Plugin = {
                   output: settled.output,
                   error: settled.status,
                   notificationID: SubagentRecovery.notificationID(operation),
-                  recovery: {
-                    kind: "subagent",
-                    parentSessionID: context.sessionID,
-                    childSessionID: child.id,
-                    agent: agent.name,
-                    description: input.description,
-                  },
+                  recovery,
                   resume: false,
                 }).pipe(
                   Effect.mapError(
                     (error) => new ToolFailure({ message: `Failed to notify subagent completion: ${child.id}`, error }),
                   ),
                 )
-                return backgroundResult(child.id, waitOffered(flags))
+              } else {
+                yield* subagents.start(recovery, operation ? SubagentRecovery.notificationID(operation) : undefined)
               }
-              const recovery = {
-                kind: "subagent" as const,
-                parentSessionID: context.sessionID,
-                childSessionID: child.id,
-                agent: agent.name,
-                description: input.description,
-              }
-              yield* subagents.start(recovery, operation ? SubagentRecovery.notificationID(operation) : undefined)
-              return backgroundResult(child.id, waitOffered(flags))
+              return result(child.id)
             }).pipe(
               Effect.map((output) => ({
                 output,

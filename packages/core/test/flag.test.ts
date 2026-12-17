@@ -110,7 +110,7 @@ describe("Flag.resolve", () => {
     expect(resolve({ mcp_skills: true }, "-mcp_skills,all")).toEqual({ enabled: false, source: "env" })
   })
 
-  test.each(["full_codemode", "codemode_repl", "sqlite_fts", "mcp_apps"] as const)(
+  test.each(["full_codemode", "codemode_repl", "sqlite_fts", "mcp_apps", "subagent_join"] as const)(
     "%s defaults to on in local and dev builds, off in releases, and follows overrides and wildcards",
     (key) => {
       expect(Flag.resolve({ entries: [], channel: "local" })[key]).toEqual({

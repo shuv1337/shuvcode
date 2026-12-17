@@ -632,6 +632,9 @@ impl App {
         let home = (!self.home.is_empty()).then(|| (*self.home).clone());
         self.composer_ext.attach.store.markdown.set_fetch(
             std::sync::Arc::new(move |directory: &str, path: &str| {
+                if let Some(item) = browser_policy::preview::artifact_address(path) {
+                    return files.get_bytes(&browser_policy::preview::artifact_view_path(&item)).map_err(|e| e.kind.to_string());
+                }
                 // A machine's file is on no disk here, local server or not.
                 if opencode_kit::machine_path::is_machine_path(path) {
                     return files.machine_file(path).map_err(|e| e.kind.to_string());
@@ -723,6 +726,9 @@ pub(super) fn connect(s: &mut App, tx: &mut Tx) {
         crate::windows::peer::join(s, Some(inbox_wake.clone()));
         // A window that started in its opener's copy was woken plainly until now.
         crate::windows::peer::set_waker(s, inbox_wake);
+        // apply_first can run before Source::Live. Subscribe first so updates during
+        // the server-wide read are buffered, including on Home and parked servers.
+        crate::subagents::jobs::list_all(s);
         evict::on_live_connected(s, &active_srv, missing_tabs, missing, tx);
     }
 

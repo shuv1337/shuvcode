@@ -34,6 +34,12 @@ import { failedMessageDecode, failedSnapshot, missingMessage, missingSession, sk
 import { FileSystem } from "@opencode/core/filesystem"
 import { SessionContextUsage } from "@opencode/core/session/context-usage"
 
+import { SessionAsset } from "@opencode/core/session/asset"
+import { Flag } from "@opencode/core/flag"
+import { Location } from "@opencode/core/location"
+import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { Global } from "@opencode/util/global"
+
 const promptErrors = {
   "Session.AttachmentError": (error: Session.AttachmentError) =>
     new InvalidRequestError({ message: error.message, field: "files" }),
@@ -52,6 +58,14 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const transfer = yield* SessionTransfer.Service
     const instructions = yield* InstructionEntry.Service
     const instances = yield* Instance.Service
+    const assets = yield* SessionAsset.Service
+    const global = yield* Global.Service
+    const locations = yield* LocationServiceMap.Service
+    // The route has no Location of its own, so the flag is read from the server's base configuration, as machines' is.
+    const assetsEnabled = Flag.enabled("session_asset").pipe(
+      Effect.provide(locations.get(Location.Ref.make({ directory: AbsolutePath.make(global.config) }))),
+      Effect.orElseSucceed(() => false),
+    )
     const requireSession = (sessionID: Session.ID) =>
       session.get(sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
     const withLiveLocation = <A, R>(
@@ -593,6 +607,18 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               SessionContextUsage.raw({ sessionID: ctx.params.sessionID, includePrompt: ctx.query.includePrompt }),
             ),
           }
+        }),
+      )
+      .handle(
+        "session.asset",
+        Effect.fnUntraced(function* (ctx) {
+          // Off, nothing is indexed: the indexer only follows sessions this route listed.
+          if (!(yield* assetsEnabled))
+            return yield* new ServiceUnavailableError({
+              message: "Session assets are off. Turn on the session_asset flag.",
+              service: "session_asset",
+            })
+          return yield* assets.list(yield* requireSession(ctx.params.sessionID), ctx.query)
         }),
       )
       .handle(

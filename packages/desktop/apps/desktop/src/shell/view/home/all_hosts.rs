@@ -102,7 +102,7 @@ pub(crate) fn register(builder: &mut KernelBuilder<App>) {
 }
 
 /// Home offers All hosts: it lists more than one server.
-pub(super) fn offered(s: &App) -> bool {
+pub(crate) fn offered(s: &App) -> bool {
     s.kernel.slots.get(&crate::projects::HOME_STATE).servers.len() > 1
 }
 
@@ -141,7 +141,7 @@ fn poll(s: &mut App, _: f64, _: &mut Tx) -> bool {
         let saved = crate::storage::json(STORE, KEY).and_then(|v| v.as_bool()).unwrap_or(false);
         send(s, Event::Restored(saved));
     }
-    let visible = *s.route == Route::Home && !s.settings_open() && !s.project_navigation() && shown(s);
+    let visible = *s.route == Route::Home && !s.settings_open() && shown(s);
     if !visible {
         if matches!(s.kernel.slots.untracked(&ALL_HOSTS).list, List::Built { .. }) {
             s.kernel.slots.get_mut(&ALL_HOSTS).list = List::Empty;
@@ -304,7 +304,7 @@ pub(super) fn sessions_column(s: &App, p: &Pal, tier: Tier, width: f32, scoped: 
     let labels_w = (width - 12.0 - 12.0 - 16.0 - ROW_GAP).max(0.0);
 
     let now = s.now_minute_ms();
-    let day = |ms: i64| crate::view::sidebar::recent_view::local_day_cached(ms, now);
+    let day = |ms: i64| crate::shell::navigation::view_model::dates::local_day_cached(ms, now);
     let (today, yesterday) = (day(now), day(now.saturating_sub(86_400_000)));
     let mut groups: [Vec<&Row>; 3] = Default::default();
     for r in matching {

@@ -15,7 +15,8 @@ import { Provider } from "../provider.js"
 import { Command } from "../command.js"
 import { Config } from "../config.js"
 import { Credential } from "../credential.js"
-import { aiClient, evaluationClient } from "../effect/app-node-platform.js"
+import { Database } from "../database/database.js"
+import { aiClient, aiHttpClient, evaluationClient } from "../effect/app-node-platform.js"
 import { EnvSecret } from "../env-secret.js"
 import { ConfigAgentPlugin } from "../config/plugin/agent.js"
 import { ConfigCommandPlugin } from "../config/plugin/command.js"
@@ -67,6 +68,7 @@ import { SessionCompaction } from "../session/compaction.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionSearch } from "../session/search.js"
 import { SessionSearchBuild } from "../session/search-build.js"
+import { SessionStore } from "../session/store.js"
 import { SubagentJob } from "../session/subagent-job.js"
 import { SharedCache } from "../shared-cache.js"
 import { Shell } from "../shell.js"
@@ -125,6 +127,7 @@ import { ModelsDevPlugin } from "./models-dev.js"
 import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
 import { ProviderPlugins } from "./provider.js"
 import { ProviderRefresh } from "./provider/refresh.js"
+import { GatewayDiscoveryPlugin } from "./provider/discovery.js"
 import { DynamicProviderPlugin } from "./provider/dynamic.js"
 import { OpenAISubscriptionModels } from "./provider/openai-subscription-models.js"
 import { OpencodePlugin } from "./provider/opencode.js"
@@ -154,6 +157,7 @@ const nodes = [
   Command.node,
   Config.node,
   Credential.node,
+  Database.node,
   EnvSecret.node,
   Bus.node,
   Environment.node,
@@ -177,6 +181,7 @@ const nodes = [
   Job.node,
   KV.node,
   aiClient,
+  aiHttpClient,
   Location.node,
   Machines.node,
   ModelsDev.node,
@@ -195,6 +200,7 @@ const nodes = [
   SessionInstructions.node,
   SessionSearch.node,
   SessionSearchBuild.node,
+  SessionStore.node,
   SubagentJob.node,
   SharedCache.node,
   Shell.node,
@@ -293,6 +299,8 @@ const post = [
   ConfigIdentityPlugin.Plugin,
   ConfigProviderPlugin.Plugin,
   OpenAISubscriptionModels.AccessProgramsPlugin,
+  // After config's plugin, so the providers it discovers for already carry their configured settings and headers.
+  GatewayDiscoveryPlugin,
   // Run the dynamic npm SDK loader after SDK, instance, and external plugins register their `sdk` hooks.
   DynamicProviderPlugin,
   ConfigObservers.websearch,

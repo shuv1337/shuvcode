@@ -58,7 +58,7 @@ const expectedShuvcodeTools = [
   "list_mcp_events",
 ] as const
 
-const expectedSessionTools = ["interrupt", "move", "rename"] as const
+const expectedSessionTools = ["create", "interrupt", "move", "prompt", "rename"] as const
 
 // Upstream gave automation tools their own brand-neutral `automation` namespace (anomalyco/opencode#65001).
 const expectedAutomationTools = ["create", "delete", "list", "pause", "resume", "update"] as const
