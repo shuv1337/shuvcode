@@ -889,7 +889,9 @@ describe("runNonInteractivePrompt", () => {
     })
     expect(persistentOnly.exitCode ?? 0).toBe(0)
     expect(jsonLines(persistentOnly.stdout).some((event) => event.type === "background_wait")).toBe(false)
-    expect(persistentOnly.stderr).toBe("")
+    expect(persistentOnly.stderr).toMatch(
+      /^Connecting event stream\.\.\.\nAdmitting prompt \(session ses_1, request msg_[^)]+\)\.\.\.\n$/,
+    )
 
     const lists: ExperimentalJobListOutput[] = [[persistent, shellJob("sh_train", "python train.py")], []]
     const output = await capture({
