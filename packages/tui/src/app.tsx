@@ -447,7 +447,7 @@ function* runTui(input: TuiInput) {
                                         <ToastProvider>
                                           <RouteProvider
                                             initialRoute={
-                                              input.args.continue && !input.args.sessionID
+                                              input.args.continue && !input.args.sessionID && !input.args.newSessionID
                                                 ? { type: "session", sessionID: pendingContinueSessionID }
                                                 : undefined
                                             }

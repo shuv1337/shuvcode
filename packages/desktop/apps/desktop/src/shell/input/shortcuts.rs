@@ -173,9 +173,13 @@ const TABLE: &[Entry] = &[
     // ── Global (checked ahead of field editing in composer/Home search, and after picker_key) ───
     // Top tabs have no sidebar: the keys pass through, as Desktop registers no command there.
     direct(Bind::Sidebar, Phase::Global, false, |s, tx| s.shows_sidebar() && s.toggle_sidebar(tx)),
-    // The former Home shortcut opens session search.
+    // Home returns to the multi-host home when offered; otherwise it keeps opening session search.
     direct(Bind::Home, Phase::Global, false, |s, tx| {
-        s.open_session_search(tx);
+        if crate::view::home::all_hosts::offered(s) {
+            s.go_home(tx);
+        } else {
+            s.open_session_search(tx);
+        }
         true
     }),
     direct(Bind::Knobs, Phase::Global, cfg!(feature = "knobs"), crate::knobs::toggle),

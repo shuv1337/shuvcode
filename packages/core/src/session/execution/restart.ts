@@ -1234,6 +1234,7 @@ export const layer = (options?: Options) =>
         if (!settled && (yield* jobs.get(child.id))?.status !== "completed")
           yield* SubagentJob.start(jobs, execution, recovery, {
             notificationID: SubagentRecovery.notificationID(operation),
+            stopTree,
           })
         // New launches are always backgrounded upstream. Old prepared foreground calls
         // are also settled as backgrounded, retaining the same child and inbox identity.

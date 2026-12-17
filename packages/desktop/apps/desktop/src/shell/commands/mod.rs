@@ -271,7 +271,8 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             .slash("new")
             .section("session"),
     );
-    // `titlebar.tsx:428-434`: hidden from the palette; its key and Settings keep it.
+    // `titlebar.tsx:428-434`: hidden when Home falls back to session search; its key and
+    // Settings keep it. With All hosts offered, it is listed in the palette.
     b.add_command(
         CommandEntry::<App>::from_key("home", opencode_i18n::key!("home.title"), order::HOME, |s, tx| {
             if crate::view::home::all_hosts::offered(s) {
@@ -281,7 +282,7 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             }
         })
             .bind_id(Bind::Home.id())
-            .hidden(),
+            .when(crate::view::home::all_hosts::offered),
     );
     // `titlebar.tsx:148-160`.
     b.add_command(
