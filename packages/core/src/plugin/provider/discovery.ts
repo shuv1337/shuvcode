@@ -2,6 +2,7 @@ import { AI } from "@opencode/ai/effect"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { ConfigProvider } from "@opencode/schema/config/provider"
 import { Money } from "@opencode/schema/money"
+import { isHiddenProvider } from "@opencode/util/hidden-provider"
 import { Effect, FiberHandle, Option, Result, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { isDeepStrictEqual } from "node:util"
@@ -172,7 +173,7 @@ export const GatewayDiscoveryPlugin = define({
         ),
       )
       const found = yield* Effect.forEach(
-        Array.from(sources).filter(([id]) => !owned.has(id)),
+        Array.from(sources).filter(([id]) => !owned.has(id) && !isHiddenProvider(id)),
         Effect.fnUntraced(function* ([id, source]): Effect.fn.Return<Target | undefined> {
           const folded = foldProvider(entries, id)
           const provider = yield* providers.get(Provider.ID.make(id))

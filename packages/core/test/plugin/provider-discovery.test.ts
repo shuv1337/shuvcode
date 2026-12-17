@@ -189,6 +189,10 @@ describe("GatewayDiscoveryPlugin", () => {
       yield* configure({
         identities: { acme: commandIdentity },
         providers: {
+          "claude-agent": acme(acmeGateway.origin, { discovery: { format: "openai", path: "/hidden" } }),
+          "opencode.provider.claude-agent": acme(acmeGateway.origin, {
+            discovery: { format: "openai", path: "/hidden" },
+          }),
           "acme-ai": acme(acmeGateway.origin, {
             identity: "acme",
             models: { "acme-coder": { name: "Acme Coder", limit: { context: 131_072, output: 16_384 } } },

@@ -1,6 +1,6 @@
 {
   "action.unavailable": "Actualizaciones no disponibles",
-  "autoCheck.description": "Buscar al iniciar OpenCode y cada 10 minutos mientras se ejecuta",
+  "autoCheck.description": "Buscar al iniciar Shuvcode y cada 10 minutos mientras se ejecuta",
   "autoCheck.title": "Buscar actualizaciones automáticamente",
   "check.isolated": "Las actualizaciones están desactivadas en esta ejecución aislada (RUNE_DIRS_ROOT).",
   "check.unavailable": "Esta compilación se actualiza fuera de OpenCode, por ejemplo mediante tu gestor de paquetes.",
@@ -19,15 +19,15 @@
   "pill.title": "Mostrar progreso de la actualización",
   "pill.updating": "Actualizando {{percent}}%",
   "row.downloading.bytes": "{{done}} / {{total}} MB",
-  "toast.applying.description": "OpenCode {{version}} · {{percent}}%",
+  "toast.applying.description": "Shuvcode {{version}} · {{percent}}%",
   "toast.applying.title": "Aplicando actualización…",
   "toast.checking": "Buscando actualizaciones…",
   "toast.downloading.description": "{{done}} / {{total}} MB · {{percent}}%",
-  "toast.downloading.title": "Descargando OpenCode {{version}}…",
+  "toast.downloading.title": "Descargando Shuvcode {{version}}…",
   "toast.downloadingDelta.description": "{{done}} / {{total}} MB · Delta · {{percent}}%",
-  "toast.ready.description": "OpenCode {{version}} está listo para instalar",
+  "toast.ready.description": "Shuvcode {{version}} está listo para instalar",
   "toast.restartNow": "Reiniciar ahora",
   "toast.retry": "Reintentar",
-  "toast.staging.description": "OpenCode {{version}}",
+  "toast.staging.description": "Shuvcode {{version}}",
   "toast.verifying.title": "Verificando actualización…"
 }
