@@ -293,7 +293,7 @@ jobs:
   sign-desktop-macos:
     needs: [build-desktop]
     if: github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' && needs.build-desktop.outputs.enabled == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     environment: fork-release
     permissions:
       contents: read
