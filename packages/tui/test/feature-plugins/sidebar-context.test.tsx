@@ -142,9 +142,20 @@ test("sidebar shows cold start, warm cache hit %, and subagent spend breakdown",
     cost: number
     subagentCost: number
     supportsCache?: boolean
-  }) =>
-    ({
+  }) => {
+    const [collapsed, setCollapsed] = createStore({ root: false })
+    return {
       theme: { text: { base: color, muted: color } },
+      storage: {
+        store: () =>
+          [
+            collapsed,
+            (mutation: (draft: { root: boolean }) => void) => {
+              setCollapsed(produce(mutation))
+              return Promise.resolve()
+            },
+          ] as const,
+      },
       data: {
         session: {
           get: () => ({ location: { directory: "/workspace" }, cost: opts.cost }),
@@ -174,7 +185,8 @@ test("sidebar shows cold start, warm cache hit %, and subagent spend breakdown",
           },
         },
       },
-    }) as unknown as Context
+    } as unknown as Context
+  }
 
   // Non-caching provider (no cache pricing and zero cache tokens) must not show a false "cold start" label.
   const noCache = await testRender(
