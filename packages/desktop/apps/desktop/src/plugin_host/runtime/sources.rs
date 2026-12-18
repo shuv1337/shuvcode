@@ -286,7 +286,7 @@ pub fn scan_roots() -> Vec<(Tier, PathBuf)> {
         if let Some(data) = crate::dirs::data() {
             push(Tier::User, data.join("plugins"));
             if let Some(parent) = data.parent() {
-                push(Tier::User, parent.join("rune-opencode").join("plugins"));
+                push(Tier::User, parent.join("shuvcode-rune").join("plugins"));
             }
         }
         if let Some(cfg_dir) = std::env::var_os("OPENCODE_CONFIG_DIR").filter(|v| !v.is_empty()) {
