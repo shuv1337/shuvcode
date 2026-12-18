@@ -67,7 +67,7 @@ describe("InstructionBuiltIns", () => {
       const load = (id: SessionID) =>
         context.load({ sessionID: id }).pipe(
           Effect.flatMap(readInitial),
-          Effect.map(({ text }) => text.match(/  Use (.+) as this session's scratch directory instead of \/tmp;/)?.[1]),
+          Effect.map(({ text }) => text.match(/^Use (.+) as this session's scratch directory instead of \/tmp;/m)?.[1]),
           Effect.flatMap(Effect.fromNullishOr),
         )
       const first = yield* load(sessionID)
@@ -82,6 +82,32 @@ describe("InstructionBuiltIns", () => {
           expect((yield* fs.stat(path.dirname(directory))).mode & 0o777).toBe(0o700)
         }
       }
+    }),
+  )
+
+  it.live("omits and removes the session scratch directory when running on a paired machine", () =>
+    Effect.gen(function* () {
+      const context = yield* InstructionBuiltIns.Service
+      const sessionID = SessionID.create()
+      const remoteCwd = { path: "gpu:/work/app", machine: "gpu" }
+
+      const remote = yield* readInitial(yield* context.load({ cwd: remoteCwd, sessionID }))
+      expect(remote.values["core/temp-dir"]).toBeUndefined()
+      expect(remote.text).not.toContain("scratch directory")
+
+      const local = yield* readInitial(yield* context.load({ sessionID }))
+      const scratch = local.values["core/temp-dir"]
+      expect(typeof scratch).toBe("string")
+
+      const movedToRemote = yield* readUpdate(yield* context.load({ cwd: remoteCwd, sessionID }), local)
+      expect(movedToRemote.values["core/temp-dir"]).toBeUndefined()
+      expect(movedToRemote.text).toContain(`The session scratch directory ${scratch} no longer applies.`)
+
+      const movedBack = yield* readUpdate(yield* context.load({ sessionID }), movedToRemote)
+      expect(movedBack.values["core/temp-dir"]).toBe(scratch)
+      expect(movedBack.text).toContain(
+        `Use ${scratch} as this session's scratch directory instead of /tmp; it is pre-created, private to this user and approved for external access.`,
+      )
     }),
   )
 

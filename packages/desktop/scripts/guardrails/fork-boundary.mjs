@@ -81,6 +81,8 @@ mustContain("apps/desktop/src/workspace/system/dirs.rs", '"dev.shuv.shuvcode.des
 mustContain("apps/desktop/src/workspace/system/dirs.rs", '"co.anomaly.opencode"', "preserved shared browser engine dir");
 mustContain("apps/desktop/src/workspace/system/dirs.rs", '"ai.opencode.desktop"', "preserved official desktop seed dirs");
 mustNotContain("apps/desktop/src/workspace/system/dirs.rs", 'APP_ID: &str = "rune-opencode"', "retired upstream data dir id");
+mustContain("apps/desktop/src/plugin_host/runtime/sources.rs", 'parent.join("shuvcode-rune").join("plugins")', "canonical base-profile plugin root");
+mustNotContain("apps/desktop/src/plugin_host/runtime/sources.rs", "rune-opencode", "retired upstream plugin profile");
 mustNotContain("apps/desktop/src/workspace/system/dirs.rs", '"anomaly.opencode-rune"', "retired upstream bundle id");
 mustContain("apps/desktop/src/workspace/system/install.rs", 'strip_prefix("dev.shuv.shuvcode.desktop.")', "canonical uninstall folder lookup");
 mustNotContain("apps/desktop/src/workspace/system/install.rs", 'strip_prefix("anomaly.opencode-rune.")', "retired upstream uninstall prefix");

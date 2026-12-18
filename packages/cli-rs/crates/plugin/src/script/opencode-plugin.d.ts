@@ -5256,6 +5256,7 @@ declare module "opencode:plugin" {
         transcription: (input: {
           model: ModelRef
           audio: GenerateFile
+          images?: GenerateImageFile[]
           language?: string
           prompt?: string
           timestamps?: "segment" | "word"
@@ -5288,6 +5289,7 @@ declare module "opencode:plugin" {
       job: {
         cancel: (input: {
           id: string
+          quiet?: boolean
         }) => Promise<void>
         list: (input?: {
           sessionID?: string

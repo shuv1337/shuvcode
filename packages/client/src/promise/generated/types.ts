@@ -4870,6 +4870,7 @@ export type ExperimentalGenerateSpeechOutput = globalThis.Uint8Array
 export type ExperimentalGenerateTranscriptionInput = {
   readonly model: { readonly id: string; readonly providerID: string; readonly variant?: string }
   readonly audio: { readonly data: string; readonly mime: string; readonly name?: string }
+  readonly images?: ReadonlyArray<{ readonly data: string; readonly mime: string; readonly name?: string }> | undefined
   readonly language?: string | undefined
   readonly prompt?: string | undefined
   readonly timestamps?: "segment" | "word" | undefined
@@ -5768,7 +5769,7 @@ export type ExperimentalJobListInput = {
 
 export type ExperimentalJobListOutput = { data: Array<JobInfo> }["data"]
 
-export type ExperimentalJobCancelInput = { readonly id: string }
+export type ExperimentalJobCancelInput = { readonly id: string; readonly quiet?: boolean | undefined }
 
 export type ExperimentalJobCancelOutput = void
 

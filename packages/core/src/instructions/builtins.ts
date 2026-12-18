@@ -49,26 +49,35 @@ const layer = Layer.effect(
             Instructions.make({
               key: Instructions.Key.make("core/environment"),
               codec: Schema.toCodecJson(Schema.String),
-              read: Effect.gen(function* () {
-                const temporary =
-                  scratch && input?.sessionID && !input.cwd?.machine
-                    ? yield* SessionScratch.prepare(fs, scratch, input.sessionID).pipe(
-                        Effect.orElseSucceed(() => undefined),
-                      )
-                    : undefined
-                return environment(input?.cwd, {
+              read: Effect.sync(() =>
+                environment(input?.cwd, {
                   directory: location.directory,
                   projectDirectory: location.project.directory,
                   git: location.vcs?.type === "git" ? "yes" : "no",
                   platform: process.platform,
-                  temporary,
-                })
-              }),
+                }),
+              ),
               render: {
                 initial: (environment) =>
                   ["Here is some useful information about the environment you are running in:", environment].join("\n"),
                 changed: (_previous, environment) =>
                   ["The environment you are running in is now:", environment].join("\n"),
+              },
+            }),
+            Instructions.make({
+              key: Instructions.Key.make("core/temp-dir"),
+              codec: Schema.toCodecJson(Schema.String),
+              read: Effect.gen(function* () {
+                if (!scratch || !input?.sessionID || input.cwd?.machine) return Instructions.removed
+                const directory = yield* SessionScratch.prepare(fs, scratch, input.sessionID).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                )
+                return directory ?? Instructions.removed
+              }),
+              render: {
+                initial: preferTemporary,
+                changed: (_previous, directory) => preferTemporary(directory),
+                removed: (directory) => `The session scratch directory ${directory} no longer applies.`,
               },
             }),
           ]),
@@ -88,7 +97,6 @@ function environment(
     readonly projectDirectory: string
     readonly git: string
     readonly platform: string
-    readonly temporary?: string
   },
 ) {
   if (!cwd || (cwd.machine === undefined && cwd.path === local.directory))
@@ -97,7 +105,6 @@ function environment(
       `  Workspace root folder: ${local.projectDirectory}`,
       `  Is directory a git repo: ${local.git}`,
       `  Platform: ${local.platform}`,
-      ...preferTemporary(local.temporary),
     ])
   if (cwd.machine)
     return box([
@@ -105,17 +112,13 @@ function environment(
       `  Machine: ${cwd.machine}`,
       `  Commands and relative paths run on ${cwd.machine}, not on this server.`,
     ])
-  return box([`  Working directory: ${cwd.path}`, `  Platform: ${local.platform}`, ...preferTemporary(local.temporary)])
+  return box([`  Working directory: ${cwd.path}`, `  Platform: ${local.platform}`])
 }
 
 const box = (lines: ReadonlyArray<string>) => ["<env>", ...lines, "</env>"].join("\n")
 
-const preferTemporary = (directory: string | undefined) =>
-  directory
-    ? [
-        `  Use ${directory} as this session's scratch directory instead of /tmp; it is pre-created, private to this user and approved for external access.`,
-      ]
-    : []
+const preferTemporary = (directory: string) =>
+  `Use ${directory} as this session's scratch directory instead of /tmp; it is pre-created, private to this user and approved for external access.`
 
 export const node = makeLocationNode({
   service: Service,

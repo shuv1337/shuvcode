@@ -293,9 +293,6 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs) -> Vec<Entry> 
         );
     }
     add(Page::General, "settings-navigation-mode", key!("navigation.setting.mode.title"), Some(key!("navigation.page.title")), Some(key!("navigation.setting.mode.description")), "tabs sessions navigation sidebar layout top side vertical horizontal");
-    if s.settings().new_navigation.mode != crate::new_navigation::NavMode::Tabs {
-        add(Page::General, "settings-navigation-row-actions", key!("navigation.setting.rowActions.title"), Some(key!("navigation.page.title")), Some(key!("navigation.setting.rowActions.description")), "hover actions archive pin read hide");
-    }
     if cfg!(windows) {
         add(Page::General, "terminal-marks-pwsh", key!("rune.settings.general.row.terminalMarks.search"), None, None, "terminal shell integration prompt marks osc 133 powershell pwsh cmd git bash wsl");
     }
@@ -308,6 +305,16 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs) -> Vec<Entry> 
         Some(key!("rune.settings.shortcuts.leader.description")),
         "leader terminal prefix shortcuts keybind chord tmux",
     );
+    if pages::experimental::mcp_apps_visible(s) {
+        add(
+            Page::Experimental,
+            "settings-mcp-apps",
+            key!("rune.settings.experimental.row.mcpApps.title"),
+            None,
+            Some(key!("rune.settings.experimental.row.mcpApps.description")),
+            "mcp apps interactive views ui tools widgets",
+        );
+    }
     add(Page::Experimental, "record-glitches", key!("rune.settings.developer.rewind.title"), Some(key!("rune.settings.developer.title")), None, "glitch record frames developer");
     for (tab, id, title, keywords) in [
         (ExtensionsTab::Mcps, "mcps", t!("settings.extensions.tab.mcps"), "model context protocol tools"),

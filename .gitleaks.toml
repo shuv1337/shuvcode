@@ -31,4 +31,7 @@ regexes = [
   '''^3ax9xbti27s5r$''',
   # Same content stamp at 9898e5b273. The previous value remains in the sync audit.
   '''^1p23ukpebznwm$''',
+  # Upstream v2.6.4 console API docs Idempotency-Key placeholder UUID in
+  # services/site/src/docs/content/console/api/management.mdx, not a credential.
+  '''^4f6c1d2e-8a3b-4c5d-9e0f-1a2b3c4d5e6f$''',
 ]

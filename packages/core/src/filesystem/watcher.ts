@@ -6,9 +6,9 @@ import type ParcelWatcher from "@parcel/watcher"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { isRecord } from "@opencode/util/record"
-import { Context, Effect, FiberHandle, FiberSet, Latch, Layer, PubSub, RcMap, Result, Stream } from "effect"
+import { Context, Effect, Fiber, FiberHandle, FiberSet, Latch, Layer, PubSub, RcMap, Result, Stream } from "effect"
 import { lazy } from "../util/lazy.js"
-import { watch } from "node:fs"
+import { type BigIntStats, statSync, watch } from "node:fs"
 import { realpath, stat } from "node:fs/promises"
 import path from "path"
 import loadBinding from "./watcher-binding.js"
@@ -31,6 +31,17 @@ function getBackend() {
 }
 
 export const hasNativeBinding = () => !!watcher()
+
+/** Stable filesystem identity for a directory root, or undefined when it is missing or not a directory. */
+export const directoryIdentity = (target: string): Effect.Effect<string | undefined> =>
+  Effect.sync(() => {
+    try {
+      return identity(statSync(target, { bigint: true }))
+    } catch {
+      return undefined
+    }
+  })
+
 export type Update = ParcelWatcher.Event
 
 const rootChanges = new WeakSet<Update>()
@@ -62,7 +73,11 @@ export interface NativeInterface {
   /** Directory identity; omitted by in-memory backends without filesystem roots. */
   readonly statRoot?: (root: string) => Effect.Effect<string | undefined, unknown>
   readonly subscribe: (
-    input: Target & { readonly publish: (update: Update) => void },
+    input: Target & {
+      readonly publish: (update: Update) => void
+      /** Registers cleanup that settles after an interrupted or timed-out native subscribe finishes closing. */
+      readonly onPendingCleanup?: (cleanup: Promise<void>) => void
+    },
   ) => Effect.Effect<Subscription | undefined, unknown>
 }
 
@@ -98,11 +113,26 @@ export const layer = (options?: Options) =>
       }
       const native = yield* Native
       const active = yield* Latch.make()
-      const roots = new Map<
-        string,
-        { entries: Set<(identity: string | undefined) => Effect.Effect<void>>; failed: boolean }
-      >()
-      const statRoot = native.statRoot ?? (() => Effect.succeed("in-memory"))
+      type Refresh = (identity: string | undefined, wait?: boolean) => Effect.Effect<void>
+      const roots = new Map<string, { entries: Set<Refresh>; failed: boolean }>()
+      // In-memory backends have no root polling; real roots still get identity checks when subscribed.
+      const statRoot =
+        native.statRoot ??
+        ((root: string) => directoryIdentity(root).pipe(Effect.map((identity) => identity ?? "in-memory")))
+      // An interrupted native directory subscribe can close after its caller has gone. Hold its root until
+      // then so the next subscribe on that path does not attach to a Parcel handle that is still closing.
+      const barriers = new Map<string, Promise<void>>()
+      const holdRoot = (root: string, cleanup: Promise<void>) => {
+        const barrier = Promise.all([barriers.get(root), cleanup]).then(() => {
+          if (barriers.get(root) === barrier) barriers.delete(root)
+        })
+        barriers.set(root, barrier)
+      }
+      const awaitRoot = (root: string) =>
+        Effect.suspend(() => {
+          const barrier = barriers.get(root)
+          return barrier ? Effect.promise(() => barrier) : Effect.void
+        })
 
       // Keys compare structurally (effect Equal), so equivalent watches share one entry.
       const watchers = yield* RcMap.make({
@@ -140,13 +170,43 @@ export const layer = (options?: Options) =>
             const rebinding = yield* FiberHandle.make<void, never>()
             const attach = Effect.uninterruptibleMask((restore) => {
               const generation = state.generation
+              const barrier = key.type === "directory"
               return restore(
-                native.subscribe({
-                  ...key,
-                  publish: (update) => {
-                    if (state.generation === generation && state.ready) PubSub.publishUnsafe(pubsub, update)
-                  },
-                }),
+                (barrier ? awaitRoot(root) : Effect.void).pipe(
+                  Effect.andThen(
+                    Effect.suspend(() => {
+                      // Hold the root until this subscribe settles, or until its pending cleanup does.
+                      const settled = Promise.withResolvers<void>()
+                      let cleanup: Promise<void> | undefined
+                      if (barrier) holdRoot(root, settled.promise)
+                      const subscribing = native
+                        .subscribe({
+                          ...key,
+                          publish: (update) => {
+                            if (state.generation === generation && state.ready) PubSub.publishUnsafe(pubsub, update)
+                          },
+                          onPendingCleanup: (pending) => {
+                            cleanup = pending
+                          },
+                        })
+                        .pipe(
+                          Effect.onExit(() =>
+                            Effect.sync(() => {
+                              if (cleanup) void cleanup.then(settled.resolve, settled.resolve)
+                              else settled.resolve()
+                            }),
+                          ),
+                        )
+                      // Start the native subscribe before this fiber can be interrupted, so an interrupt
+                      // always reaches the pending subscribe and lets it register its cleanup.
+                      return Effect.forkChild(subscribing, { startImmediately: true }).pipe(
+                        Effect.flatMap((fiber) =>
+                          Fiber.join(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber))),
+                        ),
+                      )
+                    }),
+                  ),
+                ),
               ).pipe(
                 Effect.flatMap((subscription) => {
                   if (state.generation !== generation) return close(subscription).pipe(Effect.as(undefined))
@@ -171,7 +231,21 @@ export const layer = (options?: Options) =>
                   PubSub.publishUnsafe(pubsub, update)
                 }
               })
-            const attached = yield* Effect.result(attach)
+            let identity = initial.success
+            let attached = yield* Effect.result(attach)
+            if (Result.isSuccess(attached) && attached.success) {
+              // The root may have been replaced while the native subscribe was pending.
+              const after = yield* Effect.result(statRoot(root))
+              if (Result.isSuccess(after) && after.success !== identity) {
+                yield* detach
+                if (after.success === undefined) {
+                  yield* PubSub.shutdown(pubsub)
+                  return pubsub
+                }
+                identity = after.success
+                attached = yield* Effect.result(attach)
+              }
+            }
             if (Result.isFailure(attached) || !attached.success) {
               if (Result.isFailure(attached) && !missing(attached.failure)) {
                 yield* Effect.logError("failed to watch directory", { root, error: attached.failure })
@@ -180,9 +254,9 @@ export const layer = (options?: Options) =>
               return pubsub
             }
             state.ready = true
-            let current: string | undefined = initial.success
+            let current: string | undefined = identity
             let absent = false
-            const refresh = (identity: string | undefined): Effect.Effect<void> =>
+            const refresh = (identity: string | undefined, wait = false): Effect.Effect<void> =>
               Effect.suspend(() => {
                 if (!group.entries.has(refresh)) return Effect.void
                 if (
@@ -224,9 +298,9 @@ export const layer = (options?: Options) =>
                     ),
                   ),
                   { onlyIfMissing: true, startImmediately: true },
-                ).pipe(Effect.asVoid)
+                ).pipe(Effect.andThen(wait ? FiberHandle.awaitEmpty(rebinding) : Effect.void))
               })
-            const group = roots.get(root) ?? { entries: new Set<typeof refresh>(), failed: false }
+            const group = roots.get(root) ?? { entries: new Set<Refresh>(), failed: false }
             yield* Effect.acquireRelease(
               Effect.sync(() => {
                 group.entries.add(refresh)
@@ -273,13 +347,22 @@ export const layer = (options?: Options) =>
         const target = path.resolve(input.path)
         const ignore = [...new Set(input.type === "directory" ? (input.ignore ?? []) : [])].toSorted()
         const names = [...new Set(input.type === "entries" ? input.names : [])].toSorted()
-        yield* Effect.logInfo("watcher subscribe", {
+        yield* Effect.logDebug("watcher subscribe", {
           path: target,
           type: input.type,
           ignores: ignore.length,
         })
         return Stream.unwrap(
           Effect.gen(function* () {
+            // A directory replaced since its watch was acquired is rebound before this caller joins it.
+            const group = input.type === "directory" ? roots.get(target) : undefined
+            if (group && group.entries.size > 0) {
+              const identity = yield* Effect.result(statRoot(target))
+              if (Result.isSuccess(identity))
+                yield* Effect.forEach(Array.from(group.entries), (refresh) => refresh(identity.success, true), {
+                  discard: true,
+                })
+            }
             const pubsub = yield* RcMap.get(watchers, { type: input.type, target, ignore, names })
             const subscription = yield* PubSub.subscribe(pubsub)
             if (yield* PubSub.isShutdown(pubsub)) return Stream.empty
@@ -352,7 +435,7 @@ export const nativeLayer = Layer.effect(
     const subscribeDirectory = parcelSubscriptions(runFork)
     return Native.of({
       statRoot: (root) =>
-        Effect.tryPromise({ try: () => directoryIdentity(root), catch: (error) => error }).pipe(
+        Effect.tryPromise({ try: () => statIdentity(root), catch: (error) => error }).pipe(
           Effect.catchIf(missing, () => Effect.undefined),
         ),
       subscribe: (input) => {
@@ -380,13 +463,18 @@ export const nativeLayer = Layer.effect(
         }
         return Effect.tryPromise({ try: () => realpath(input.target), catch: (error) => error }).pipe(
           Effect.flatMap((directory) =>
-            subscribeDirectory(directory, input.ignore, (update) => {
-              input.publish(
-                directory === input.target
-                  ? update
-                  : { ...update, path: path.join(input.target, path.relative(directory, update.path)) },
-              )
-            }),
+            subscribeDirectory(
+              directory,
+              input.ignore,
+              (update) => {
+                input.publish(
+                  directory === input.target
+                    ? update
+                    : { ...update, path: path.join(input.target, path.relative(directory, update.path)) },
+                )
+              },
+              input.onPendingCleanup,
+            ),
           ),
         )
       },
@@ -406,8 +494,11 @@ function missing(error: unknown) {
   return isRecord(error) && (error.code === "ENOENT" || error.code === "ENOTDIR")
 }
 
-async function directoryIdentity(root: string) {
-  const info = await stat(root, { bigint: true })
+async function statIdentity(root: string) {
+  return identity(await stat(root, { bigint: true }))
+}
+
+function identity(info: BigIntStats) {
   if (!info.isDirectory()) return
   // Linux reports stable creation time when available and can reuse inodes immediately.
   return `${info.dev}:${info.ino}${process.platform === "linux" ? `:${info.birthtimeNs}` : ""}`
@@ -422,7 +513,12 @@ function parcelSubscriptions(runFork: (effect: Effect.Effect<void>) => unknown) 
   }
   const groups = new Map<string, Group>()
 
-  return (directory: string, ignore: readonly string[], publish: (update: Update) => void) =>
+  return (
+    directory: string,
+    ignore: readonly string[],
+    publish: (update: Update) => void,
+    onPendingCleanup?: (cleanup: Promise<void>) => void,
+  ) =>
     Effect.suspend(() => {
       const native = watcher()
       const backend = getBackend()
@@ -454,7 +550,7 @@ function parcelSubscriptions(runFork: (effect: Effect.Effect<void>) => unknown) 
       const pending = predecessor
         .then(async () => {
           if (cancelled) return
-          const identity = await directoryIdentity(directory)
+          const identity = await statIdentity(directory)
           if (cancelled || !identity) return
           // Multiple logical spellings (such as symlinks) or equivalent ignore options
           // can share Parcel's cache. Retire every callback before reusing its path.
@@ -503,7 +599,8 @@ function parcelSubscriptions(runFork: (effect: Effect.Effect<void>) => unknown) 
             cancelled = true
             // Parcel registers the callback before its native promise settles.
             // Retire it before the next attempt can reuse the native cache.
-            void stop?.().catch(() => {})
+            const cleanup = stop ? stop() : pending.then(() => stop?.())
+            onPendingCleanup?.(cleanup.then(() => {}).catch(() => {}))
             release()
           }),
         ),

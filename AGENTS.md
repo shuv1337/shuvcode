@@ -284,6 +284,7 @@ const table = sqliteTable("session", {
 
 ## Checks
 
+- While iterating on a change, don't run compile checks (`cargo check`, `clippy`, `bun typecheck`) or guardrail scripts. The build or run that produces what you're looking at is the only compile needed. Run checks and guardrails once, when preparing a PR.
 - Run `bun run check` from the repository root for lint, type-checking, and the Protocol OpenAPI freshness check.
 - Run `bun run hygiene:gitleaks` on a clean checkout or `git archive` export to match CI's pinned gitleaks scan.
 - When changing `packages/ui`, also run `bun run lint:changed`. Fork CI does not run it; the pre-push hook checks committed changes against `origin/integration-v2`.
