@@ -18,6 +18,7 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import { Bus } from "../bus.js"
 import { Pty } from "@opencode/schema/pty"
 import { Global } from "@opencode/util/global"
+import { scrubSensitiveRuntimeEnv } from "../pty/scrub-env.js"
 import { ShellSelect } from "../shell/select.js"
 import {
   makeDaemonTransport,
@@ -244,7 +245,7 @@ const makeLayer = (options: Options = {}) =>
             cwd,
             title: input.title,
             group_id: sessionID,
-            env: input.env,
+            env: input.env ? scrubSensitiveRuntimeEnv(input.env) : undefined,
             cols: input.cols ?? 80,
             rows: input.rows ?? 24,
           },

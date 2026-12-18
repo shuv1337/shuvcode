@@ -7,7 +7,8 @@ import { Global } from "@opencode/util/global"
 import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { Effect, Option, Redacted, Schema } from "effect"
+import { createRequire } from "node:module"
+import { Deferred, Effect, Option, Redacted, Schema } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -83,19 +84,28 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed())
         yield* RetainedImage.retain(global.cache, "service")
       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
+      const stdioInitEnabled = options.mode === "stdio" && truthy(process.env.OPENCODE_STDIO_INIT)
+      unsetEnvEverywhere("OPENCODE_STDIO_INIT")
+      const stdioInit = stdioInitEnabled ? yield* readStdioInitPayload() : undefined
       const environmentPassword = yield* Env.password
-      // Keep the lease credential out of the environment inherited by tools.
+      const legacyConfigContent = process.env.OPENCODE_CONFIG_CONTENT
+      // Keep server passwords, inline configs, and tunnel credentials out of process.env; inject optional
+      // runtime provider tokens delivered via stdin (scrubbed from child shells & PTYs by scrub-env / hooks).
       if (options.mode === "stdio") {
-        delete process.env.OPENCODE_PASSWORD
-        delete process.env.OPENCODE_SERVER_PASSWORD
+        scrubStartupProcessEnv()
+        if (stdioInit?.env) {
+          for (const [k, v] of Object.entries(stdioInit.env)) {
+            process.env[k] = v
+          }
+        }
       }
       const password =
         options.mode === "service"
           ? config.password || randomBytes(32).toString("base64url")
-          : environmentPassword
-            ? Redacted.value(environmentPassword)
-            : randomBytes(32).toString("base64url")
+          : stdioInit?.password ||
+            (environmentPassword ? Redacted.value(environmentPassword) : randomBytes(32).toString("base64url"))
       if (!password) return yield* Effect.fail(new Error("Missing server password"))
+      const configContent = stdioInit?.configContent ?? legacyConfigContent
       const instanceID = randomUUID()
       const transform = yield* WebUi.handler()
       const remote = { urls: [] as ReadonlyArray<string> }
@@ -131,7 +141,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               truthy(process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS)
             ),
             file: process.env.OPENCODE_CONFIG,
-            content: process.env.OPENCODE_CONFIG_CONTENT,
+            content: configContent,
           },
           instructions: {
             claude: !(
@@ -228,7 +238,46 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             )
       }
       const url = HttpServer.formatAddress(server.address)
-      console.log(options.mode === "stdio" ? JSON.stringify({ url }) : `server listening on ${url}`)
+      let stdioRemoteUrl: string | undefined
+      if (options.mode === "stdio" && stdioInit?.tunnel !== undefined && NetAddress.isInetAddress(server.address)) {
+        const bound = NetAddress.formatIp(server.address.address)
+        const target =
+          bound === "0.0.0.0" || bound === "::"
+            ? `127.0.0.1:${server.address.port}`
+            : NetAddress.formatInet(server.address)
+        const denied = yield* server.remoteAccessDenied
+        if (denied !== undefined) {
+          return yield* Effect.fail(new Error(`${denied}; cannot attach ephemeral remote tunnel`))
+        }
+        const attached = yield* Deferred.make<string, Error>()
+        yield* Effect.forkScoped(
+          RemoteTunnel.runMemory({
+            api: stdioInit.tunnel.api,
+            route: stdioInit.tunnel.route ?? RemoteTunnel.route(),
+            target,
+            identity: stdioInit.tunnel.identity,
+            onURL: (tunnelUrl) => {
+              remote.urls = tunnelUrl === undefined ? [] : [tunnelUrl]
+              if (tunnelUrl !== undefined) Effect.runSync(Deferred.succeed(attached, tunnelUrl))
+            },
+            onFatal: (error) => {
+              const err = error instanceof Error ? error : new Error(String(error))
+              Effect.runSync(Deferred.fail(attached, err))
+            },
+          }),
+        )
+        stdioRemoteUrl = yield* Deferred.await(attached).pipe(
+          Effect.timeoutOrElse({
+            duration: "20 seconds",
+            orElse: () => Effect.fail(new Error("Timed out attaching ephemeral shuvtunnel bridge")),
+          }),
+        )
+      }
+      console.log(
+        options.mode === "stdio"
+          ? JSON.stringify(stdioRemoteUrl ? { url, remoteUrl: stdioRemoteUrl } : { url })
+          : `server listening on ${url}`,
+      )
       if (foreground && !environmentPassword) console.log(`server password ${password}`)
       return yield* options.mode === "service"
         ? server.shutdown
@@ -253,14 +302,184 @@ function addressInUse(error: unknown): boolean {
   return "cause" in error && addressInUse(error.cause)
 }
 
+const StdioTunnelIdentity = Schema.Struct({
+  id: Schema.NonEmptyString,
+  hostname: Schema.NonEmptyString,
+  token: Schema.NonEmptyString,
+  privateKey: Schema.NonEmptyString,
+  certificate: Schema.NonEmptyString,
+  chain: Schema.NonEmptyString,
+  certificateExpiry: Schema.NonEmptyString,
+})
+
+const StdioInitSchema = Schema.Struct({
+  password: Schema.optional(Schema.NonEmptyString),
+  configContent: Schema.optional(Schema.String),
+  env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  tunnel: Schema.optional(
+    Schema.Struct({
+      api: Schema.NonEmptyString,
+      route: Schema.optional(Schema.NonEmptyString),
+      identity: StdioTunnelIdentity,
+    }),
+  ),
+})
+
+const STARTUP_SCRUB_EXACT_ENV = new Set([
+  "OPENCODE_PASSWORD",
+  "OPENCODE_CONFIG_CONTENT",
+  "OPENCODE_STDIO_INIT",
+])
+const STARTUP_SCRUB_PREFIX_ENV = ["SHUVTUNNEL_", "OPENCODE_SERVER_"]
+
+const unsetNativeEnv: (key: string) => void = (() => {
+  if (typeof globalThis.Bun === "undefined") return () => {}
+  try {
+    // Dynamic require keeps server-process portable across Node and Bun runtimes.
+    const { dlopen, FFIType, ptr } = createRequire(import.meta.url)("bun:ffi") as typeof import("bun:ffi")
+    if (process.platform === "win32") {
+      const k32 = dlopen("kernel32.dll", {
+        SetEnvironmentVariableW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+      })
+      const ucrt = (() => {
+        try {
+          return dlopen("ucrtbase.dll", {
+            _putenv_s: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+          })
+        } catch {
+          return undefined
+        }
+      })()
+      const emptyVal = Buffer.from("\0", "utf8")
+      return (key: string) => {
+        if (!key || key.includes("\0") || key.includes("=")) return
+        const wide = Buffer.from(`${key}\0`, "utf16le")
+        k32.symbols.SetEnvironmentVariableW(ptr(wide), null)
+        if (ucrt) {
+          const narrow = Buffer.from(`${key}\0`, "utf8")
+          ucrt.symbols._putenv_s(ptr(narrow), ptr(emptyVal))
+        }
+      }
+    }
+    const candidates = process.platform === "darwin" ? ["libSystem.B.dylib"] : ["libc.so.6", "libc.so"]
+    for (const libName of candidates) {
+      try {
+        const libc = dlopen(libName, {
+          unsetenv: { args: [FFIType.ptr], returns: FFIType.i32 },
+        })
+        return (key: string) => {
+          if (!key || key.includes("\0") || key.includes("=")) return
+          const cstr = Buffer.from(`${key}\0`, "utf8")
+          libc.symbols.unsetenv(ptr(cstr))
+        }
+      } catch {}
+    }
+  } catch {}
+  return () => {}
+})()
+
+function unsetEnvEverywhere(key: string) {
+  delete process.env[key]
+  unsetNativeEnv(key)
+}
+
+function scrubStartupProcessEnv() {
+  for (const key of Object.keys(process.env)) {
+    const upper = key.toUpperCase()
+    if (STARTUP_SCRUB_EXACT_ENV.has(upper) || STARTUP_SCRUB_PREFIX_ENV.some((prefix) => upper.startsWith(prefix))) {
+      unsetEnvEverywhere(key)
+    }
+  }
+}
+
+const MAX_STDIO_INIT_BYTES = 256 * 1024
+
+function readStdioInitPayload() {
+  return Effect.gen(function* () {
+    const line = yield* Effect.callback<string, Error>((resume) => {
+      const chunks: Buffer[] = []
+      let total = 0
+      let settled = false
+
+      const cleanup = () => {
+        process.stdin.off("data", onData)
+        process.stdin.off("end", onEnd)
+        process.stdin.off("close", onEnd)
+        process.stdin.off("error", onError)
+        process.stdin.pause()
+      }
+
+      const fail = (message: string) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resume(Effect.fail(new Error(message)))
+      }
+
+      const onData = (chunk: Buffer | string) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8")
+        const nl = buf.indexOf(0x0a)
+        if (nl !== -1) {
+          const head = buf.subarray(0, nl)
+          const rest = buf.subarray(nl + 1)
+          total += head.length
+          if (total > MAX_STDIO_INIT_BYTES) {
+            fail("OPENCODE_STDIO_INIT payload exceeded 256 KiB")
+            return
+          }
+          chunks.push(head)
+          settled = true
+          cleanup()
+          if (rest.length > 0) process.stdin.unshift(rest)
+          const raw = Buffer.concat(chunks).toString("utf8").replace(/\r$/, "")
+          resume(Effect.succeed(raw))
+          return
+        }
+        total += buf.length
+        if (total > MAX_STDIO_INIT_BYTES) {
+          fail("OPENCODE_STDIO_INIT payload exceeded 256 KiB")
+          return
+        }
+        chunks.push(buf)
+      }
+
+      const onEnd = () => fail("stdin closed before OPENCODE_STDIO_INIT JSON newline arrived")
+      const onError = (err: Error) => fail(`Failed reading OPENCODE_STDIO_INIT stdin: ${err.message}`)
+
+      if (process.stdin.readableEnded || process.stdin.destroyed) {
+        onEnd()
+        return Effect.void
+      }
+      process.stdin.on("data", onData)
+      process.stdin.once("end", onEnd)
+      process.stdin.once("close", onEnd)
+      process.stdin.once("error", onError)
+      process.stdin.resume()
+      return Effect.sync(cleanup)
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: "15 seconds",
+        orElse: () => Effect.fail(new Error("Timed out waiting for OPENCODE_STDIO_INIT JSON line on stdin")),
+      }),
+    )
+
+    return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(StdioInitSchema))(line).pipe(
+      Effect.mapError((cause) => new Error(`Invalid OPENCODE_STDIO_INIT payload: ${String(cause)}`)),
+    )
+  })
+}
+
 function waitForStdinClose() {
   return Effect.callback<void>((resume) => {
     const close = () => resume(Effect.void)
+    const drain = () => {}
+    process.stdin.on("data", drain)
     process.stdin.once("end", close)
     process.stdin.once("close", close)
     process.stdin.resume()
     if (process.stdin.readableEnded || process.stdin.destroyed) close()
     return Effect.sync(() => {
+      process.stdin.off("data", drain)
       process.stdin.off("end", close)
       process.stdin.off("close", close)
       process.stdin.pause()
