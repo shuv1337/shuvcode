@@ -24,7 +24,7 @@ if [ "$PROFILE" = dev-fast ] \
   # Skip `embed-plugins` (host-side `.psbc` precompilation) in local `dev-fast` builds unless an
   # env override forces embedding; `build.rs` emits `disk_builtins` and loads `plugins/` from disk.
   if [ "${OPENCODE_RUNE_EMBED_PLUGINS:-}" != 1 ]; then
-    CARGO_FLAGS+=(--no-default-features --features knobs,office,perf-monitor,stories)
+    CARGO_FLAGS+=(--no-default-features --features "knobs,office,perf-monitor,stories")
   fi
   # Keep English embedded and load the other locales on demand via `OPENCODE_I18N_DEV_DIR`
   # (`OUT_DIR/i18n`, matching `scripts/dev-fast.sh`) without enabling `apps/desktop`'s macOS
