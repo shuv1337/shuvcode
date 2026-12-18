@@ -294,7 +294,7 @@ pub fn scan_roots() -> Vec<(Tier, PathBuf)> {
         } else {
             let home = crate::dirs::home();
             if !home.is_empty() {
-                push(Tier::User, PathBuf::from(home).join(".config").join("opencode").join("plugins"));
+                push(Tier::User, PathBuf::from(home).join(".config").join("shuvcode").join("plugins"));
             }
         }
         tiers

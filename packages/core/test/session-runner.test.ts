@@ -6751,7 +6751,7 @@ describe("SessionRunnerLLM", () => {
         Expected.failedTool({ id: "offline" }, { error: { message: "gpu is offline, command not sent" } }),
         Expected.failedTool(
           { id: "large" },
-          { error: { message: expect.stringMatching(/^x{51200}\n\[showing .+; full output saved to .+\]$/) } },
+          { error: { message: expect.stringMatching(/^x{25600}\n\n\[part of line 1 of 1 cut \(.+\); full output saved to .+\]\n\nx{25600}$/) } },
         ),
       ]),
       { type: "assistant", finish: "stop" },
@@ -6894,13 +6894,13 @@ describe("SessionRunnerLLM", () => {
     const text = (content: ReadonlyArray<{ type: string; text?: string }> | undefined) =>
       content?.flatMap((item) => (item.type === "text" ? [item.text ?? ""] : [])).join("\n") ?? ""
     // Each result spills to its own file, so compare everything except the saved path.
-    const spilled = (value: string) => value.replace(/; full output saved to [^\]]+\]$/, "]")
+    const spilled = (value: string) => value.replace(/; full output saved to [^\]]+\]/, "]")
 
     expect(openSuccess?.status).toBe("completed")
     expect(openFailure?.status).toBe("error")
     expect(openSuccess?.metadata).toMatchObject({ truncated: true })
     expect(openFailure?.metadata).toMatchObject({ truncated: true })
-    expect(text(openSuccess?.content)).toMatch(/\[showing .+ of \d+(?: \(last line cut\))?; full output saved to .+\]$/)
+    expect(text(openSuccess?.content)).toMatch(/\n\[(?:part of )?lines? .+ of \d+ cut \(.+\); full output saved to [^\]]+\]\n/)
     expect(spilled(text(openFailure?.content))).toBe(spilled(text(openSuccess?.content)))
     expect(text(openFailure?.content)).not.toBe(huge)
 
@@ -6941,7 +6941,7 @@ describe("SessionRunnerLLM", () => {
     expect(tool.state.metadata).toMatchObject({ truncated: true })
     expect(
       tool.state.content?.some(
-        (item) => item.type === "text" && /^\[showing .+; full output saved to .+\]$/.test(item.text),
+        (item) => item.type === "text" && /\n\[.+ cut \(.+\); full output saved to [^\]]+\]\n/.test(item.text),
       ),
     ).toBe(true)
     expect(tool.state.content?.some((item) => item.type === "text" && item.text.length >= 60 * 1024)).toBe(false)

@@ -272,10 +272,11 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             .section("session"),
     );
     // `titlebar.tsx:428-434`: hidden from the palette; its key and Settings keep it.
+    // shuv1337 fork: with All hosts offered, it is listed in the palette.
     b.add_command(
         CommandEntry::<App>::from_key("home", opencode_i18n::key!("home.title"), order::HOME, |s, tx| s.open_home(tx))
             .bind_id(Bind::Home.id())
-            .hidden(),
+            .when(crate::view::home::all_hosts::offered),
     );
     // `titlebar.tsx:148-160`.
     b.add_command(

@@ -47,21 +47,21 @@ export const reserved = Effect.fnUntraced(function* (
   return range[1] === range[2] ? range[1] : `${range[1]}-${range[2]}`
 })
 
-// What to do about a port the service can't bind. On Windows the usual holder is an OpenCode server that stopped
+// What to do about a port the service can't bind. On Windows the usual holder is a Shuvcode server that stopped
 // responding, so a new service can't take it over; name the process to end, since few users know about taskkill.
 export function remedy(owner: string | undefined) {
   const holder = owner?.match(/^PID (\d+)(?: \((.+)\))?$/)
   const image = holder?.[2]
-  if (process.platform !== "win32" || (image !== undefined && !/^(opencode.*|bun)\.exe$/i.test(image)))
-    return "Configure another port with `opencode service set port <port>` and start the service again."
-  const configure = "configure another port with `opencode service set port <port>`. Then start the service again."
+  if (process.platform !== "win32" || (image !== undefined && !/^(shuvcode.*|opencode.*|bun)\.exe$/i.test(image)))
+    return "Configure another port with `shuvcode service set port <port>` and start the service again."
+  const configure = "configure another port with `shuvcode service set port <port>`. Then start the service again."
   if (!holder)
-    return `If an OpenCode process stopped responding, end opencode.exe, opencode-cli.exe or bun.exe in Task Manager's Details tab, or ${configure}`
+    return `If a Shuvcode process stopped responding, end shuvcode.exe or bun.exe in Task Manager's Details tab, or ${configure}`
   const end = `end it in Task Manager's Details tab or with \`taskkill /PID ${holder[1]} /F\``
-  // Without the image name (tasklist failed), the PID may or may not be OpenCode.
+  // Without the image name (tasklist failed), the PID may or may not be Shuvcode.
   if (image === undefined || image.toLowerCase() === "bun.exe")
-    return `If it is an OpenCode process that stopped responding, ${end}; otherwise ${configure}`
-  return `It is likely an OpenCode process that stopped responding: ${end}, or ${configure}`
+    return `If it is a Shuvcode process that stopped responding, ${end}; otherwise ${configure}`
+  return `It is likely a Shuvcode process that stopped responding: ${end}, or ${configure}`
 }
 const run = Effect.fnUntraced(function* (command: string, args: ReadonlyArray<string>, timeout: Duration.Input) {
   const appProcess = yield* AppProcess.Service

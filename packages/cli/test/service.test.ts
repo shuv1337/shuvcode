@@ -321,19 +321,20 @@ test.skipIf(reservedPort === undefined)("port owner names the range Windows rese
   expect(await run(PortOwner.reserved(listener.port ?? 0, "127.0.0.1"))).toBeUndefined()
 })
 
-test.skipIf(process.platform !== "win32")("port owner remedy names the OpenCode process to end on Windows", () => {
-  expect(PortOwner.remedy("PID 20788 (opencode-cli.exe)")).toContain("taskkill /PID 20788 /F")
-  expect(PortOwner.remedy("PID 20788 (opencode-cli.exe)")).toStartWith("It is likely an OpenCode process")
-  expect(PortOwner.remedy("PID 20788 (bun.exe)")).toStartWith("If it is an OpenCode process")
+test.skipIf(process.platform !== "win32")("port owner remedy names the Shuvcode process to end on Windows", () => {
+  expect(PortOwner.remedy("PID 20788 (shuvcode.exe)")).toContain("taskkill /PID 20788 /F")
+  expect(PortOwner.remedy("PID 20788 (shuvcode.exe)")).toStartWith("It is likely a Shuvcode process")
+  expect(PortOwner.remedy("PID 20788 (opencode-cli.exe)")).toStartWith("It is likely a Shuvcode process")
+  expect(PortOwner.remedy("PID 20788 (bun.exe)")).toStartWith("If it is a Shuvcode process")
   expect(PortOwner.remedy("PID 20788 (bun.exe)")).toContain("taskkill /PID 20788 /F")
-  expect(PortOwner.remedy("PID 20788")).toStartWith("If it is an OpenCode process")
+  expect(PortOwner.remedy("PID 20788")).toStartWith("If it is a Shuvcode process")
   expect(PortOwner.remedy("PID 20788")).toContain("taskkill /PID 20788 /F")
-  expect(PortOwner.remedy(undefined)).toContain("opencode-cli.exe or bun.exe in Task Manager")
+  expect(PortOwner.remedy(undefined)).toContain("shuvcode.exe or bun.exe in Task Manager")
   expect(PortOwner.remedy("PID 4 (System)")).toBe(
-    "Configure another port with `opencode service set port <port>` and start the service again.",
+    "Configure another port with `shuvcode service set port <port>` and start the service again.",
   )
-  for (const owner of [undefined, "PID 20788", "PID 20788 (opencode-cli.exe)", "PID 20788 (bun.exe)"])
-    expect(PortOwner.remedy(owner)).toContain("opencode service set port <port>")
+  for (const owner of [undefined, "PID 20788", "PID 20788 (shuvcode.exe)", "PID 20788 (bun.exe)"])
+    expect(PortOwner.remedy(owner)).toContain("shuvcode service set port <port>")
 })
 
 test("port owner is unknown for a free port", async () => {

@@ -1,5 +1,5 @@
 //! Discovery and live reloading of user and project custom `desktop-theme.json` files on native
-//! Desktop (`~/.config/opencode/themes/*.json` or `$OPENCODE_CONFIG_DIR/themes/*.json`, plus
+//! Desktop (`~/.config/shuvcode/themes/*.json` or `$OPENCODE_CONFIG_DIR/themes/*.json`, plus
 //! `<active_project>/.opencode/themes/*.json`, with project themes overriding user themes by id).
 //!
 //! Because `opencode_ui::themes` holds one process-wide catalog and `warm_launch_theme` runs
@@ -345,8 +345,8 @@ mod native {
             && !id.chars().any(char::is_control)
     }
 
-    /// Resolves the global OpenCode themes folder matching CLI config discovery
-    /// (`OPENCODE_CONFIG_DIR/themes`, else `<XDG_CONFIG_HOME || <home>/.config>/opencode/themes`).
+    /// Resolves the global Shuvcode themes folder matching CLI config discovery
+    /// (`OPENCODE_CONFIG_DIR/themes`, else `<XDG_CONFIG_HOME || <home>/.config>/shuvcode/themes`).
     fn user_themes_dir() -> Option<PathBuf> {
         if let Some(custom) = std::env::var_os("OPENCODE_CONFIG_DIR").filter(|v| !v.is_empty()) {
             return Some(PathBuf::from(custom).join("themes"));
@@ -355,7 +355,7 @@ mod native {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| rune::dirs::home_from(|k| std::env::var_os(k)).map(|home| home.join(".config")))?;
-        Some(base.join("opencode").join("themes"))
+        Some(base.join("shuvcode").join("themes"))
     }
 
     fn parse_theme_file(path: &Path) -> Option<ThemeEntry> {

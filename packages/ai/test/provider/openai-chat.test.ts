@@ -760,7 +760,9 @@ describe("OpenAI Chat route", () => {
         body.messages.filter((message) => message.role === "user").flatMap((message) => message.content)
       expect(attachments(failure.body)).toEqual(attachments(success.body))
       expect(attachments(success.body)).toEqual([
+        { type: "text", text: "shot.png" },
         { type: "image_url", image_url: { url: https } },
+        { type: "text", text: "local.png" },
         { type: "image_url", image_url: { url: image } },
       ])
     }),
@@ -801,7 +803,10 @@ describe("OpenAI Chat route", () => {
       expect(typeof tool?.content === "string" ? tool.content : "").not.toContain("data:")
       expect(messages.at(-1)).toMatchObject({
         role: "user",
-        content: [{ type: "image_url", image_url: { url: uri } }],
+        content: [
+          { type: "text", text: "shot.png" },
+          { type: "image_url", image_url: { url: uri } },
+        ],
       })
     }),
   )

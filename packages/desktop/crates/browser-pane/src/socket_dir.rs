@@ -105,7 +105,7 @@ pub(crate) fn validate(path: &Path, uid: u32) -> Result<PathBuf, String> {
     Ok(path)
 }
 /// Validates the primary Linux socket `path`, falling back fail-closed to a private `0700`
-/// `opencode` directory under `XDG_RUNTIME_DIR` when set to a non-empty absolute path without `..`.
+/// `shuvcode` directory under `XDG_RUNTIME_DIR` when set to a non-empty absolute path without `..`.
 ///
 /// Both `XDG_RUNTIME_DIR` (before directory creation) and the final socket path must pass
 /// [`validate`]; symlink, ownership, and permission checks are never bypassed. When both fail,
@@ -143,9 +143,9 @@ fn try_xdg_runtime_socket(
             runtime_dir.display()
         ));
     }
-    let dir = runtime_dir.join("opencode");
+    let dir = runtime_dir.join("shuvcode");
     // Validate `runtime_dir` (owned by `uid`, mode `0700`, real directory chain) before creating
-    // `opencode/` so we never traverse a symlink or create directories inside an untrusted folder.
+    // `shuvcode/` so we never traverse a symlink or create directories inside an untrusted folder.
     validate(&dir, uid)?;
     let mut builder = std::fs::DirBuilder::new();
     builder.mode(0o700);
