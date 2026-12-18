@@ -23,6 +23,7 @@ import { Bus } from "./bus.js"
 import { Watcher } from "./filesystem/watcher.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { EnvironmentHost } from "./environment/host.js"
 import { Location } from "./location.js"
 import { AbsolutePath } from "./schema.js"
 import { ConfigVariable } from "./config/variable.js"
@@ -166,6 +167,7 @@ export const layer = (options?: Options) =>
     Service,
     Effect.gen(function* () {
       const fs = yield* FSUtil.Service
+      const host = yield* EnvironmentHost.Service
       const location = yield* Location.Service
       const watcher = yield* Watcher.Service
       const bus = yield* Bus.Service
@@ -639,7 +641,12 @@ export const layer = (options?: Options) =>
         Effect.forkScoped({ startImmediately: true }),
       )
       yield* syncWellknownPoll
-      yield* reloadLock.withPermit(reconcile(sources))
+      // Config.node builds concurrently with FileSystem.node; skip watching ancestor/global roots when a local
+      // location directory is missing so failed Location boots do not subscribe before FileSystem rejects them.
+      // Shuvcode applies this at boot only: a running Location keeps its watches so root recovery sees the
+      // directory return.
+      if (location.workspaceID !== undefined || !host.available || (yield* fs.isDir(location.directory)))
+        yield* reloadLock.withPermit(reconcile(sources))
 
       const update = Effect.fn("Config.update")(
         function* (patch: Patch) {
@@ -709,6 +716,7 @@ export function configured(options?: Options) {
     deps: [
       Watcher.node,
       Bus.node,
+      EnvironmentHost.node,
       FSUtil.node,
       Global.node,
       Location.node,

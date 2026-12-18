@@ -61,8 +61,38 @@ function isAllowedServiceEnv(key, value) {
     );
 }
 
-// A standalone Shuvcode CLI works even when npm isn't installed.
-runtime.DISCOVER_SCRIPT = 'command -v shuvcode || true\n';
+// A standalone Shuvcode CLI works even when npm isn't installed. Skip Windows-interop PATH
+// entries, then try standard install locations (so package-managed installs like
+// `/usr/bin/shuvcode` are discovered).
+runtime.DISCOVER_SCRIPT = [
+    'cli=""',
+    '__oc_rest="${PATH:-}:"',
+    'while [ -n "$__oc_rest" ]; do',
+    '  __oc_dir="${__oc_rest%%:*}"',
+    '  __oc_rest="${__oc_rest#*:}"',
+    '  case "$__oc_dir" in',
+    '    /mnt|/mnt/*) continue ;;',
+    '    /*) ;;',
+    '    *) continue ;;',
+    '  esac',
+    '  __oc_dir="${__oc_dir%/}"',
+    '  if [ -f "$__oc_dir/shuvcode" ] && [ -x "$__oc_dir/shuvcode" ]; then',
+    '    cli="$__oc_dir/shuvcode"',
+    '    break',
+    '  fi',
+    'done',
+    'if [ -z "$cli" ]; then',
+    '  if [ -n "${HOME:-}" ] && [ -f "$HOME/.local/bin/shuvcode" ] && [ -x "$HOME/.local/bin/shuvcode" ]; then',
+    '    cli="$HOME/.local/bin/shuvcode"',
+    '  elif [ -f /usr/local/bin/shuvcode ] && [ -x /usr/local/bin/shuvcode ]; then',
+    '    cli=/usr/local/bin/shuvcode',
+    '  elif [ -f /usr/bin/shuvcode ] && [ -x /usr/bin/shuvcode ]; then',
+    '    cli=/usr/bin/shuvcode',
+    '  fi',
+    'fi',
+    'if [ -n "$cli" ]; then printf \'%s\\n\' "$cli"; fi',
+    "",
+].join("\n");
 
 // Prints the saved `service.json` (or `service-local.json` for local builds) inside a
 // format-split sentinel so login-shell startup output cannot corrupt JSON parsing. Matches

@@ -271,18 +271,11 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             .slash("new")
             .section("session"),
     );
-    // `titlebar.tsx:428-434`: hidden when Home falls back to session search; its key and
-    // Settings keep it. With All hosts offered, it is listed in the palette.
+    // `titlebar.tsx:428-434`: hidden from the palette; its key and Settings keep it.
     b.add_command(
-        CommandEntry::<App>::from_key("home", opencode_i18n::key!("home.title"), order::HOME, |s, tx| {
-            if crate::view::home::all_hosts::offered(s) {
-                s.go_home(tx);
-            } else {
-                s.open_session_search(tx);
-            }
-        })
+        CommandEntry::<App>::from_key("home", opencode_i18n::key!("home.title"), order::HOME, |s, tx| s.open_home(tx))
             .bind_id(Bind::Home.id())
-            .when(crate::view::home::all_hosts::offered),
+            .hidden(),
     );
     // `titlebar.tsx:148-160`.
     b.add_command(
@@ -386,6 +379,16 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             s.reopen_tab(tx);
         })
         .bind_id(Bind::TabReopen.id()),
+    );
+    b.add_command(
+        CommandEntry::<App>::from_key(
+            "tab.closedSearch",
+            opencode_i18n::key!("session.tabs.closed.search"),
+            order::TAB_CLOSED_SEARCH,
+            crate::recently_closed::toggle,
+        )
+        .bind_id(Bind::TabClosedSearch.id())
+        .when(|s| !s.window.is_settings()),
     );
     // Beyond Desktop, which forgets a closed window: the newest one kept opens again.
     #[cfg(not(target_arch = "wasm32"))]

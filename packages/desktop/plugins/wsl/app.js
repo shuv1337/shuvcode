@@ -255,7 +255,7 @@ module.exports = plugin.defineApp((ctx) => {
         return [{ distro, resolvedPath: path, version }, null];
     }
 
-    async function hostJob(attempt, job) {
+    async function hostJob(attempt, job, resetProbes) {
         if (job === "probe-runtime") {
             dispatch({ type: "runtime.probed", attempt, runtime: await probeRuntime() });
             return;
@@ -266,7 +266,11 @@ module.exports = plugin.defineApp((ctx) => {
                 dispatch({ type: "host.failed", attempt, message: err });
                 return;
             }
-            dispatch({ type: "distros.listed", attempt, installed, online });
+            const event = { type: "distros.listed", attempt, installed, online };
+            if (resetProbes) {
+                event.resetProbes = true;
+            }
+            dispatch(event);
             return;
         }
         // WSL itself, elevated through PowerShell (preferring %SystemRoot%\System32\wsl.exe when present).
@@ -555,7 +559,7 @@ module.exports = plugin.defineApp((ctx) => {
             });
         } else if (t === "host") {
             task.spawn(async () => {
-                await hostJob(effect.attempt, effect.job);
+                await hostJob(effect.attempt, effect.job, effect.resetProbes);
             });
         } else if (t === "probe-distro") {
             task.spawn(async () => {
@@ -633,7 +637,10 @@ module.exports = plugin.defineApp((ctx) => {
                     : kind === "refreshDistros"
                       ? "refresh-distros"
                       : "install-wsl";
-            return call([(a) => ({ type: "host", attempt: a, job })]);
+            const resetProbes = kind === "refreshDistros" && Boolean(arg && arg.resetProbes);
+            return call([
+                (a) => (resetProbes ? { type: "host", attempt: a, job, resetProbes: true } : { type: "host", attempt: a, job }),
+            ]);
         }
         if (kind === "installDistro") {
             return call([(a) => ({ type: "install-distro", distro: arg, attempt: a })]);
