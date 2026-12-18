@@ -9,6 +9,7 @@ import { EnvironmentHost } from "./environment/host.js"
 import { Environment } from "./environment/index.js"
 import { Location } from "./location.js"
 import { ShellSelect } from "./shell/select.js"
+import { scrubSensitiveRuntimeEnv } from "./pty/scrub-env.js"
 import { lazy } from "./util/lazy.js"
 
 const BUFFER_LIMIT = 1024 * 1024 * 2
@@ -182,8 +183,8 @@ const layer = Layer.effect(
       const args = ShellSelect.login(command) ? [...(input.args ?? []), "-l"] : [...(input.args ?? [])]
       const cwd = input.cwd || location.directory
       const env = {
-        ...process.env,
-        ...input.env,
+        ...scrubSensitiveRuntimeEnv(process.env),
+        ...(input.env ? scrubSensitiveRuntimeEnv(input.env) : {}),
         TERM: "xterm-256color",
         OPENCODE_TERMINAL: "1",
       } as Record<string, string>

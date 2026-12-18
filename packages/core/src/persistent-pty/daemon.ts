@@ -15,6 +15,7 @@ import {
   resolveExecutable,
   type Launch,
 } from "./launch.js"
+import { scrubSensitiveRuntimeEnv } from "../pty/scrub-env.js"
 
 const ProtocolVersion = 9
 const MaxFrameBytes = 8 * 1024 * 1024
@@ -361,6 +362,7 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
             detached: true,
             windowsHide: true,
             stdio: "ignore",
+            env: scrubSensitiveRuntimeEnv(process.env),
           })
           child.once("spawn", () => {
             child.unref()

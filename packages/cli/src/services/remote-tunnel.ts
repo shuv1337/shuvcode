@@ -64,6 +64,80 @@ export const run = Effect.fnUntraced(function* (input: {
   )
 })
 
+export type EphemeralIdentityInput = {
+  readonly id: string
+  readonly hostname: string
+  readonly token: string
+  readonly privateKey: string
+  readonly certificate: string
+  readonly chain: string
+  readonly certificateExpiry: string
+}
+
+// Attaches an ephemeral tunnel identity strictly from in-memory storage (0 files written to disk).
+export const runMemory = Effect.fnUntraced(function* (input: {
+  readonly api: string
+  readonly route: string
+  readonly target: string
+  readonly identity: EphemeralIdentityInput
+  readonly onURL: (url: string | undefined) => void
+  readonly onFatal?: (error: unknown) => void
+}) {
+  const { OpenTunnelClient, OpenTunnelStorage, OpenTunnelAttachError } = yield* Effect.promise(
+    () => import("@opentunnel/client/effect"),
+  )
+  const expiry = new Date(input.identity.certificateExpiry)
+  if (Number.isNaN(expiry.getTime())) {
+    const err = new Error(`Invalid tunnel certificateExpiry: ${input.identity.certificateExpiry}`)
+    input.onFatal?.(err)
+    return yield* Effect.fail(err)
+  }
+  const storage = OpenTunnelStorage.memory()
+  yield* storage.save("default", {
+    id: input.identity.id,
+    hostname: input.identity.hostname,
+    token: input.identity.token,
+    privateKey: input.identity.privateKey,
+    certificate: input.identity.certificate,
+    chain: input.identity.chain,
+    certificateExpiry: expiry,
+  })
+  const fatal = (error: OpenTunnelError) =>
+    error._tag === "OpenTunnelClientError" &&
+    (error.cause instanceof OpenTunnelAttachError ||
+      error.message.startsWith("Certificate issuance failed") ||
+      /UnauthorizedError|Invalid bearer token|HTTP 401|HTTP 403|unsupported proxy scheme|not a valid proxy URL/.test(
+        error.message,
+      ))
+  yield* Effect.gen(function* () {
+    const client = yield* OpenTunnelClient
+    const connection = yield* client.tunnel.connect({
+      profile: "default",
+      routes: { [input.route]: input.target },
+    })
+    input.onURL(`https://${input.route}.${connection.tunnel.hostname}`)
+    yield* connection.closed
+  }).pipe(
+    Effect.scoped,
+    Effect.ensuring(Effect.sync(() => input.onURL(undefined))),
+    Effect.tapError((error) =>
+      fatal(error)
+        ? Effect.sync(() => input.onFatal?.(error))
+        : Effect.logWarning("ephemeral remote tunnel unavailable; retrying", { cause: error }),
+    ),
+    Effect.retry({
+      while: (error) => !fatal(error),
+      schedule: Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("15 seconds")]),
+    }),
+    Effect.provide(OpenTunnelClient.layer({ api: input.api, storage })),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.logError("ephemeral remote tunnel stopped", { cause }),
+    ),
+  )
+})
+
 // A device without a tunnel creates its shared one here, in the foreground, because issuing the certificate
 // takes a while; the service then only attaches its route on start. An interrupted issuance resumes next time.
 export const ensure = Effect.fnUntraced(function* () {
