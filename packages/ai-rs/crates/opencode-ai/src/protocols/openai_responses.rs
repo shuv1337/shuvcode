@@ -4819,7 +4819,11 @@ mod access_programs_unit_tests {
             Request::prompt(OpenAi::from_env().api_key("test").chat("gpt-4o-mini"), "Hi");
         chat.native
             .insert("accessPrograms".into(), json!({ "cyber": "daybreak_blue" }));
-        let body = crate::protocols::openai_chat::encode_request(&chat).unwrap();
+        let body = crate::protocols::openai_chat::encode_request_with_hooks(
+            &chat,
+            &crate::protocols::openai_chat::LoweringHooks::default(),
+        )
+        .unwrap();
         assert!(body.get("accessPrograms").is_none());
         assert!(body.get("access_programs").is_none());
     }
