@@ -38,15 +38,19 @@ runtime.quote = function quote(value) {
 };
 
 // Format-split sentinel so shell startup echoing the command line cannot forge a match.
-const PATH_PROBE_CMD = "printf '\\n__OC_%s__=%s\\n' PATH \"$PATH\"";
-const FISH_PATH_PROBE_CMD = "printf '\\n__OC_%s__=%s\\n' PATH (string join : -- $PATH)";
+const PATH_PROBE_CMD =
+    "printf '\\n__OC_%s__=%s\\n' PATH \"${PATH:-}\"; printf '\\n__OC_%s__=%s\\n' XDG_STATE_HOME \"${XDG_STATE_HOME:-}\"";
+const FISH_PATH_PROBE_CMD =
+    "printf '\\n__OC_%s__=%s\\n' PATH (string join : -- $PATH); printf '\\n__OC_%s__=%s\\n' XDG_STATE_HOME \"$XDG_STATE_HOME\"";
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Sidecar-authoritative keys that saved `service.json` `env` may not override
+// (`XDG_STATE_HOME` matches `packages/cli/src/services/service-config.ts` `processEnv`).
 const RESERVED_ENV_KEYS = new Set([
-    "XDG_STATE_HOME",
     "OPENCODE_SERVER_PASSWORD",
     "OPENCODE_CLIENT",
     "WSLENV",
+    "XDG_STATE_HOME",
 ]);
 
 function isAllowedServiceEnv(key, value) {
@@ -94,19 +98,23 @@ runtime.DISCOVER_SCRIPT = [
     "",
 ].join("\n");
 
-// Prints the saved `service.json` (or `service-local.json` for local builds) inside a
-// format-split sentinel so login-shell startup output cannot corrupt JSON parsing. Matches
-// `shell_env.rs` config-dir resolution: `OPENCODE_CONFIG_DIR`, else `<XDG_CONFIG_HOME ||
-// $HOME/.config>/shuvcode`. Prints nothing when absent or unreadable.
+// Prints the saved `service.json` (or `service-local.json` falling back to `service.json` for
+// local builds) inside a format-split sentinel so login-shell startup output cannot corrupt JSON
+// parsing. Matches `shell_env.rs` config-dir resolution: `OPENCODE_CONFIG_DIR`, else
+// `<XDG_CONFIG_HOME || $HOME/.config>/shuvcode`. Prints nothing when absent or unreadable.
 runtime.serviceConfigScript = function serviceConfigScript(packaged, marker) {
-    const file = packaged ? "service.json" : "service-local.json";
     const lines = [
         '__oc_d="${OPENCODE_CONFIG_DIR:-}"',
         '[ -n "$__oc_d" ] || [ -z "${XDG_CONFIG_HOME:-}" ] || __oc_d="$XDG_CONFIG_HOME/shuvcode"',
         '[ -n "$__oc_d" ] || [ -z "${HOME:-}" ] || __oc_d="$HOME/.config/shuvcode"',
-        `__oc_f="$__oc_d/${file}"`,
-        'if [ -n "$__oc_d" ] && [ -f "$__oc_f" ] && [ -r "$__oc_f" ]; then',
+        packaged ? '__oc_f="$__oc_d/service.json"' : '__oc_f="$__oc_d/service-local.json"',
     ];
+    if (!packaged) {
+        lines.push('if [ -n "$__oc_d" ] && { [ ! -f "$__oc_f" ] || [ ! -r "$__oc_f" ]; }; then');
+        lines.push('  __oc_f="$__oc_d/service.json"');
+        lines.push("fi");
+    }
+    lines.push('if [ -n "$__oc_d" ] && [ -f "$__oc_f" ] && [ -r "$__oc_f" ]; then');
     if (marker) {
         lines.push(`  printf '\\n__OC_%s__\\n' ${runtime.quote(`SVC_BEGIN_${marker}`)}`);
     }
@@ -118,50 +126,49 @@ runtime.serviceConfigScript = function serviceConfigScript(packaged, marker) {
     return lines.join("\n");
 };
 
-// Extracts valid string-to-string entries from a `service.json` payload's top-level `env`
-// object, skipping reserved sidecar keys and NUL bytes. Returns an empty map on missing,
-// non-object, or malformed JSON.
-runtime.parseServiceEnv = function parseServiceEnv(output, marker) {
-    const out = Object.create(null);
+// Parses a `service.json` payload into `{ env, disabled }`, keeping only valid string-to-string
+// `env` entries (skipping reserved sidecar keys and NUL bytes) and `disabled === true`.
+runtime.parseServiceConfig = function parseServiceConfig(output, marker) {
+    const env = Object.create(null);
+    const empty = { env, disabled: false };
     if (typeof output !== "string" || output.length === 0) {
-        return out;
+        return empty;
     }
     let text = output;
     if (marker) {
         const begin = `\n__OC_SVC_BEGIN_${marker}__\n`;
         const end = `\n__OC_SVC_END_${marker}__\n`;
-        const normalized = text.replace(/\r\n/g, "\n");
+        const normalized = text.replace(/\r\n?/g, "\n");
         const start = normalized.indexOf(begin);
         if (start === -1) {
-            return out;
+            return empty;
         }
         const from = start + begin.length;
         const stop = normalized.indexOf(end, from);
         if (stop === -1) {
-            return out;
+            return empty;
         }
         text = normalized.slice(from, stop);
     }
     const parsed = decode(text);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return empty;
+    }
+    const disabled = parsed.disabled === true;
     if (
-        parsed === null ||
-        typeof parsed !== "object" ||
-        Array.isArray(parsed) ||
-        !Object.prototype.hasOwnProperty.call(parsed, "env")
+        Object.prototype.hasOwnProperty.call(parsed, "env") &&
+        parsed.env !== null &&
+        typeof parsed.env === "object" &&
+        !Array.isArray(parsed.env)
     ) {
-        return out;
-    }
-    const env = parsed.env;
-    if (env === null || typeof env !== "object" || Array.isArray(env)) {
-        return out;
-    }
-    for (const key of Object.keys(env)) {
-        const value = env[key];
-        if (isAllowedServiceEnv(key, value)) {
-            out[key] = value;
+        for (const key of Object.keys(parsed.env)) {
+            const value = parsed.env[key];
+            if (isAllowedServiceEnv(key, value)) {
+                env[key] = value;
+            }
         }
     }
-    return out;
+    return { env, disabled };
 };
 
 runtime.versionScript = function versionScript(command) {
@@ -186,11 +193,11 @@ runtime.installScript = function installScript() {
     ].join("\n");
 };
 
-// The server's script: bounded login-shell PATH probe (merged ahead of inherited PATH and
-// deduplicated), standard user bin dirs, Windows `/mnt/*` stripped, saved `shuvcode service set
-// env` applied before loopback `NO_PROXY`/`no_proxy` merge and sidecar-authoritative overrides,
-// then `serve` on `port`.
-runtime.sidecarScript = function sidecarScript(opencode, password, port, packaged, serviceEnv) {
+// Shared bash environment prelude: bounded login-shell PATH probe (merged ahead of inherited
+// PATH and deduplicated), standard user bin dirs, Windows `/mnt/*` stripped, saved
+// `shuvcode service set env` applied before loopback `NO_PROXY`/`no_proxy` merge and
+// sidecar-authoritative overrides.
+function envPreludeLines(serviceEnv) {
     const envLines = [];
     if (serviceEnv !== null && typeof serviceEnv === "object" && !Array.isArray(serviceEnv)) {
         for (const key of Object.keys(serviceEnv)) {
@@ -213,6 +220,7 @@ runtime.sidecarScript = function sidecarScript(opencode, password, port, package
     return [
         "set -euo pipefail",
         'cd "${HOME:-/}" || cd /',
+        '__oc_probed_state=""',
         "__oc_user=$(id -un 2>/dev/null || true)",
         '__oc_shell=""',
         'if [ -n "$__oc_user" ]; then',
@@ -248,6 +256,8 @@ runtime.sidecarScript = function sidecarScript(opencode, password, port, package
         "          __oc_probe_rc=0",
         '          timeout "${__oc_timeout_args[@]}" "$__oc_shell" "$__oc_probe_flag" "$__oc_probe_cmd" </dev/null >"$__oc_probe_file" 2>/dev/null || __oc_probe_rc=$?',
         '          __oc_probed_path=$(awk \'/^__OC_PATH__=/{sub(/^__OC_PATH__=/, ""); val=$0} END{printf "%s", val}\' "$__oc_probe_file" 2>/dev/null || true)',
+        '          __oc_cand_state=$(awk \'/^__OC_XDG_STATE_HOME__=/{sub(/^__OC_XDG_STATE_HOME__=/, ""); val=$0} END{printf "%s", val}\' "$__oc_probe_file" 2>/dev/null || true)',
+        '          if [ -z "$__oc_probed_state" ] && [ -n "$__oc_cand_state" ]; then __oc_probed_state="$__oc_cand_state"; fi',
         '          rm -f -- "$__oc_probe_file"',
         '          if [ -n "$__oc_probed_path" ]; then',
         '            PATH="${__oc_probed_path}${PATH:+:$PATH}"',
@@ -306,8 +316,16 @@ runtime.sidecarScript = function sidecarScript(opencode, password, port, package
         'export NO_PROXY="$__oc_no_proxy"',
         'export no_proxy="$__oc_no_proxy"',
         "export OPENCODE_CLIENT=desktop",
+        'if [ -z "${XDG_STATE_HOME:-}" ] && [ -n "$__oc_probed_state" ]; then XDG_STATE_HOME="$__oc_probed_state"; fi',
+        'export XDG_STATE_HOME="${XDG_STATE_HOME:-${HOME:-}/.local/state}"',
+    ];
+}
+
+// Standalone sidecar fallback script: runs `shuvcode serve` directly on `port`.
+runtime.sidecarScript = function sidecarScript(opencode, password, port, packaged, serviceEnv) {
+    return [
+        ...envPreludeLines(serviceEnv),
         `export OPENCODE_SERVER_PASSWORD=${runtime.quote(password)}`,
-        'export XDG_STATE_HOME="${HOME:-}/.local/state"',
         `exec ${runtime.quote(opencode)} --log-level ${packaged ? "warn" : "info"} serve --hostname 0.0.0.0 --port ${port}`,
         "",
     ].join("\n");
@@ -317,7 +335,6 @@ function trim(s) {
     return s.trim();
 }
 
-// Non-empty lines, trimmed, joined.
 runtime.summarize = function summarize(value) {
     const lines = [];
     for (const line of value.split(/[\r\n]+/)) {

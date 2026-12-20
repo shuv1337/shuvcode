@@ -31,8 +31,8 @@ pub struct WireProject {
     pub(super) sandboxes: Vec<String>,
 }
 
-/// Matches `int_of(v: &Value)`: `v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).unwrap_or(0)`.
-struct StrictLossyI64(i64);
+/// Matches `opt_int_of(v: &Value)`: `v.as_i64().or_else(|| v.as_f64().filter(|f| f.is_finite() && *f >= 0.0).map(|f| f as i64))`.
+struct StrictLossyI64(Option<i64>);
 
 impl<'de> Deserialize<'de> for StrictLossyI64 {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -43,33 +43,33 @@ impl<'de> Deserialize<'de> for StrictLossyI64 {
                 f.write_str("any JSON value")
             }
             fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(StrictLossyI64(0))
+                Ok(StrictLossyI64(None))
             }
             fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(StrictLossyI64(0))
+                Ok(StrictLossyI64(None))
             }
             fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(StrictLossyI64(0))
+                Ok(StrictLossyI64(None))
             }
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
-                Ok(StrictLossyI64(v))
+                Ok(StrictLossyI64(Some(v)))
             }
             fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
-                Ok(StrictLossyI64(i64::try_from(v).unwrap_or(v as f64 as i64)))
+                Ok(StrictLossyI64(Some(i64::try_from(v).unwrap_or(v as f64 as i64))))
             }
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
-                Ok(StrictLossyI64(v as i64))
+                Ok(StrictLossyI64((v.is_finite() && v >= 0.0).then_some(v as i64)))
             }
             fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(StrictLossyI64(0))
+                Ok(StrictLossyI64(None))
             }
             fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
                 strict_drain_seq(seq)?;
-                Ok(StrictLossyI64(0))
+                Ok(StrictLossyI64(None))
             }
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 strict_drain_map(map)?;
-                Ok(StrictLossyI64(0))
+                Ok(StrictLossyI64(None))
             }
         }
         d.deserialize_any(V)
@@ -108,32 +108,19 @@ fn read_worktree_seq<'de, A: SeqAccess<'de>>(
     mut seq: A,
     root_trimmed: &str,
 ) -> Result<(Vec<String>, Vec<String>), A::Error> {
-    let mut dirs: Vec<String> = Vec::new();
-    let mut managed: Vec<String> = Vec::new();
+    let mut dirs = crate::path::directories::PathDedup::default();
+    let mut managed = crate::path::directories::PathDedup::default();
     while let Some(item) = seq.next_element::<WorktreeItem>()? {
         let Some(dir) = item.directory else { continue };
-        let dt = crate::path::trim(&dir);
-        if crate::path::same(dt, root_trimmed) {
+        if crate::path::same(crate::path::trim(&dir), root_trimmed) {
             continue;
         }
-        let add_dir = !dirs
-            .iter()
-            .any(|x| crate::path::same(crate::path::trim(x), dt));
-        let add_managed = item.managed
-            && !managed
-                .iter()
-                .any(|x| crate::path::same(crate::path::trim(x), dt));
-        match (add_dir, add_managed) {
-            (true, true) => {
-                managed.push(dir.clone());
-                dirs.push(dir);
-            }
-            (true, false) => dirs.push(dir),
-            (false, true) => managed.push(dir),
-            (false, false) => {}
+        if item.managed {
+            managed.insert_with(crate::path::trim(&dir), || dir.clone());
         }
+        dirs.insert_owned(dir);
     }
-    Ok((dirs, managed))
+    Ok((dirs.into_vec(), managed.into_vec()))
 }
 
 struct WorktreeSeqSeed<'a>(&'a str);
@@ -222,8 +209,8 @@ strict_map!('de, WireCommands, WireCommands::default(), |map| {
 
 #[derive(Default)]
 struct WireProjectTime {
-    active: i64,
-    updated: i64,
+    active: Option<i64>,
+    updated: Option<i64>,
 }
 
 strict_map!('de, WireProjectTime, WireProjectTime::default(), |map| {
@@ -318,23 +305,18 @@ strict_map!('de, WireProjectItem, WireProjectItem(None), |map| {
     let fallback = Some(crate::path::basename(&dir)).filter(|n| !n.is_empty()).unwrap_or(&dir);
     let name = if trimmed_name.is_empty() { fallback } else { trimmed_name }.to_owned();
 
-    let mut sandboxes: Vec<String> = Vec::new();
+    let mut sandboxes = crate::path::directories::PathDedup::default();
     if let Some(items) = raw_sandboxes {
         let dir_trimmed = crate::path::trim(&dir);
         for s in items {
-            if s.is_empty() {
-                continue;
-            }
-            let st = crate::path::trim(&s);
-            if !crate::path::same(st, dir_trimmed)
-                && !sandboxes.iter().any(|x| crate::path::same(crate::path::trim(x), st))
-            {
-                sandboxes.push(s);
+            if !s.is_empty() && !crate::path::same(crate::path::trim(&s), dir_trimmed) {
+                sandboxes.insert_owned(s);
             }
         }
     }
+    let sandboxes = sandboxes.into_vec();
 
-    let active = if time.active > 0 { time.active } else { time.updated };
+    let active = time.active.filter(|a| *a >= 0).or(time.updated).unwrap_or(0);
     let project = Project { id, name, directory: dir, active, icon };
     Ok(WireProjectItem(Some(WireProject { project, has_vcs, is_git, meta, sandboxes })))
 });

@@ -14,6 +14,7 @@
 #![deny(unsafe_code)]
 
 mod cli;
+pub mod host;
 mod probe;
 mod process;
 mod pty_handoff;
@@ -34,6 +35,7 @@ use opencode_kit::servers::HttpBase;
 use opencode_servers::sidecar::{self as machine, ConnectMode, Effect, Event, ReplyId};
 use rune::machine::Attempt;
 
+use host::SidecarHost;
 pub(crate) use version_notice::VERSION_NOTICE;
 
 /// How `ensure_service` enforces the bundled CLI version requirement.
@@ -168,7 +170,7 @@ pub fn disable() {
     let Some(file) = registration_file(false, isolated, Some(&env)) else { return };
     let _ = std::thread::Builder::new().name("opencode-sidecar-stop".into()).spawn(move || {
         let _guard = STOP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !super::local_server_disabled() {
+        if !host::local_server_disabled() {
             return;
         }
         if let Err(err) = service::stop(&file, service::PtyMode::Clear, service::DEFAULT_TIMING) {
@@ -310,7 +312,7 @@ pub fn observe_running_service(pid: Option<u32>, version: &str, expected_gen: u6
 }
 
 /// Handles the "Restart local server" action button on the version-mismatch toast.
-pub fn restart_from_toast(s: &mut crate::App, tx: &mut rune::Tx) {
+pub fn restart_from_toast(host: &mut dyn SidecarHost, tx: &mut rune::Tx) {
     if !managed() {
         return;
     }
@@ -318,21 +320,17 @@ pub fn restart_from_toast(s: &mut crate::App, tx: &mut rune::Tx) {
     if !m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active {
         return;
     }
-    if version_notice::restart_from_toast(s, tx) {
+    if version_notice::restart_from_toast(host, tx) {
         restart_bundled();
         wake_all();
     }
 }
 
 /// Records that toast `id` closed in this window so a dismissed mismatch is not re-emitted.
-pub fn toast_closed(s: &mut crate::App, id: u64) {
-    version_notice::toast_closed(s, id);
-}
+pub fn toast_closed(host: &mut dyn SidecarHost, id: u64) { version_notice::toast_closed(host, id); }
 
 /// Surfaces any pending sidecar retry notice or version-mismatch toast transition in this window.
-pub fn poll_notice(s: &mut crate::App, tx: &mut rune::Tx) {
-    version_notice::poll(s, tx, managed());
-}
+pub fn poll_notice(host: &mut dyn SidecarHost, tx: &mut rune::Tx) { version_notice::poll(host, tx, managed()); }
 
 fn report_retry_notice(notice: service::RetryNotice) {
     let Some(m) = MANAGER.get() else { return };
@@ -691,7 +689,7 @@ fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, 
         }
         return service::state_dir_with(var).map(|d| d.join("opencode").join("service.json"));
     }
-    let state = if isolated { crate::dirs::data()? } else { service::state_dir_with(var)? };
+    let state = if isolated { host::data_dir()? } else { service::state_dir_with(var)? };
     let name = opencode_kit::local_service::registration_filename(var);
     Some(state.join("shuvcode").join(name))
 }

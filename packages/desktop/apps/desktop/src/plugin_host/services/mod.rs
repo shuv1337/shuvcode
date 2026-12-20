@@ -14,6 +14,8 @@ pub mod browser_contract;
 pub mod comments;
 pub mod composer_state;
 pub mod diag;
+mod fs_net_adapter;
+mod fs_net_host;
 mod i18n;
 pub mod images;
 mod net;
@@ -509,15 +511,10 @@ pub fn dep_version(app: &App, dep: &Dep) -> u64 {
         Dep::Shaders => shaders::version(app).hash(&mut h),
         Dep::Registry(id) => store::registry_generation(id).hash(&mut h),
         Dep::ComposerAgent => {
-            use crate::pickers::PickerHost as _;
-            app.selection().agent.hash(&mut h);
+            app.with_selection(|agent, _, _, _| agent.hash(&mut h));
         }
         Dep::ComposerSelection => app.composer.range().hash(&mut h),
-        Dep::ComposerEmpty => (
-            app.composer.text.is_empty(),
-            app.composer_ext.attach.any(),
-            app.kernel.slots.get(&crate::quote::QUOTE).any(),
-        ).hash(&mut h),
+        Dep::ComposerEmpty => app.composer_draft_is_empty().hash(&mut h),
         Dep::Sessions => return watch::sessions_dep_hash(app),
         Dep::Model(provider, model) => session::model_version(app, provider, model).hash(&mut h),
         Dep::Models => session::models_version(app).hash(&mut h),
@@ -621,27 +618,27 @@ pub fn dep_version(app: &App, dep: &Dep) -> u64 {
         Dep::AuxWindow(plugin, id) => super::aux_windows::version(app, plugin, id).hash(&mut h),
         Dep::AuxWindows(plugin) => super::aux_windows::list_version(app, plugin).hash(&mut h),
         Dep::Composer => {
-            use crate::pickers::PickerHost as _;
-            let sel = app.selection();
             let sid = app.active_session_id();
             let revert = sid.and_then(|id| app.session(id).and_then(opencode_kit::model::SessionInfo::revert));
             let steering =
                 sid.is_some_and(|id| app.inbox_for(id).is_some_and(|i| i.steering().next().is_some()));
-            (
-                app.has_composer(),
-                app.settings_open(),
-                app.kernel.slots.get(&crate::add_menu::ADD_MENU).shell(),
-                app.settings.follow_up as u8,
-                (revert, steering),
-                app.composer_directory(),
-                sel.model.provider,
-                sel.model.id,
-                sel.model.variant,
-                app.composer_ext.pickers.catalog.models.len(),
-                app.composer_ext.pickers.open().map(crate::pickers::Kind::key),
-                crate::quote::QuoteHost::quote_session(app).is_some(),
-            )
-                .hash(&mut h);
+            app.with_selection(|_, provider, id, variant| {
+                (
+                    app.has_composer(),
+                    app.settings_open(),
+                    app.kernel.slots.get(&crate::add_menu::ADD_MENU).shell(),
+                    app.settings.follow_up as u8,
+                    (revert, steering),
+                    crate::mentions::composer_dir(app).unwrap_or_default(),
+                    provider,
+                    id,
+                    variant,
+                    app.composer_ext.pickers.catalog.models.len(),
+                    app.composer_ext.pickers.open().map(crate::pickers::Kind::key),
+                    crate::quote::QuoteHost::quote_session(app).is_some(),
+                )
+                    .hash(&mut h);
+            });
         }
         Dep::ComposerText => {
             app.composer.text.hash(&mut h);
@@ -698,4 +695,40 @@ pub fn servers_version(app: &App) -> u64 {
 pub fn with_app<R>(what: &str, f: impl FnOnce(&App) -> JsResult<R>) -> JsResult<R> {
     cx::with_app(f)
         .unwrap_or_else(|| Err(JsError::runtime(format!("{what} can only be read while the plugin runs"))))
+}
+
+/// Whether a plugin whose origin server is `origin` may observe events for `server` (`"local"` or URL).
+pub(crate) fn origin_allows_server(origin: Option<&str>, server: &str) -> bool {
+    origin.is_none_or(|o| session_peer::origin_matches_key(o, &session_peer::resolve_server_key(server)))
+}
+
+/// Whether a plugin whose origin server is `origin` matches the active server of `app`.
+pub(crate) fn origin_matches_app(origin: Option<&str>, app: &App) -> bool {
+    origin.is_none_or(|o| session_peer::origin_matches_key(o, crate::servers::runtime::active(app)))
+}
+
+/// Rejects calls from a server-scoped plugin when the bound window's active server differs from
+/// its origin, or when no window is bound.
+pub(crate) fn require_active_server(origin: Option<&str>, api: &str) -> JsResult<()> {
+    let Some(origin) = origin else { return Ok(()); };
+    let ok = cx::with_app(|app| session_peer::origin_matches_key(origin, crate::servers::runtime::active(app)))
+        .unwrap_or(false);
+    if !ok {
+        return Err(JsError::runtime(format!("{api}: remote plugin cannot access another server")));
+    }
+    Ok(())
+}
+
+/// Whether a plugin with `origin` may inspect or reveal paths on the local OS.
+pub(crate) fn can_reveal_for_origin(origin: Option<&str>) -> bool {
+    let Some(origin) = origin else { return true; };
+    cx::with_app(|app| {
+        session_peer::origin_matches_key(origin, crate::servers::runtime::active(app)) && app.can_reveal_outside()
+    })
+    .unwrap_or(false)
+}
+
+/// Looks up a window-mounted plugin's origin server by bare id for UI nodes (`ui.image`, `ui.video`).
+pub(crate) fn window_plugin_origin<'a>(app: &'a App, plugin: &str) -> Option<&'a str> {
+    app.plugins.list.iter().find(|p| *p.half.id == *plugin).and_then(|p| p.half.server.as_deref())
 }

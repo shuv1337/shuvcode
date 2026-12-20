@@ -47,6 +47,19 @@ impl ProjectsHost for App {
         fn server_client(&self, conn: &ServerConn) -> Option<Server> = server_for;
     );
 
+    fn set_project_active(&mut self, idx: usize, now: i64) {
+        if Tracked::untracked(&self.projects).get(idx).is_none_or(|p| p.active == now) {
+            return;
+        }
+        let id = Tracked::id(&self.projects);
+        let before = Tracked::version(&self.projects);
+        if let Some(p) = self.projects.get_mut(idx) {
+            p.active = now;
+        }
+        let after = Tracked::version(&self.projects);
+        crate::session_cost::record_project_active_only_bump(id, before, after);
+    }
+
     fn has_listed_worktrees(&self, project_id: &str) -> bool {
         self.kernel.slots.get(&crate::new_worktree::NEW_WORKTREE).is_listed(project_id)
     }
@@ -543,6 +556,7 @@ impl Feature<App> for ProjectsFeature {
         );
         builder.register_overlay(
             OverlayRegistration::<App>::new(crate::view::home::browse::OVERLAY_ID)
+                .with_is_open(|s| !matches!(s.kernel.slots.get(&HOME_STATE).browser, crate::view::home::browse::Browser::Closed))
                 .with_render(crate::overlays::layer::SURFACE_POPOVER, |s, cx| {
                     let p = &crate::palette::pal(s.dark(cx));
                     crate::view::home::browse::view(s, p, cx)
@@ -553,6 +567,7 @@ impl Feature<App> for ProjectsFeature {
         );
         builder.register_overlay(
             OverlayRegistration::<App>::new("overlay.home_projects")
+                .with_is_open(|s| s.route == Route::Home && s.project_state.home_menu_open)
                 .with_render(crate::overlays::layer::SURFACE_POPOVER, |s, cx| {
                     let p = &crate::palette::pal(s.dark(cx));
                     crate::view::home::home_projects_popover(s, p).into_iter().flatten().collect()

@@ -2379,6 +2379,7 @@ export function createData(config: CreateDataInput) {
                 }
                 current.set(id, request)
               })
+              if (current.size === 0 && !store.session.permission[sessionID]?.length) return
               setStore("session", "permission", sessionID, [...current.values()])
             } finally {
               if (permissionUpdates.get(sessionID) === updates) permissionUpdates.delete(sessionID)
@@ -2444,6 +2445,7 @@ export function createData(config: CreateDataInput) {
                 }
                 current.set(id, form)
               })
+              if (current.size === 0 && !store.session.form[sessionID]?.length) return
               setStore("session", "form", sessionID, [...current.values()])
             } finally {
               if (formUpdates.get(sessionID) === updates) formUpdates.delete(sessionID)

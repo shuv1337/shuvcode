@@ -36,6 +36,8 @@ pub struct Half {
     pub options: RefCell<Arc<serde_json::Value>>,
     /// Optional provenance label (e.g. npm package name/version) shown in trust UI and Settings.
     pub provenance: RefCell<Option<String>>,
+    /// Originating server key for remote package plugins (None for local or built-in plugins).
+    pub server: Option<Arc<str>>,
     /// Ownership token tracked by process-wide services (`askpass`) to prune entries when dropped.
     pub token: Rc<()>,
     /// A migrated bundled half explicitly invalidates its surfaces; other 1.0 plugins keep the implicit redraw.
@@ -58,9 +60,9 @@ pub struct Half {
     /// `Server.OnEvent(prefix, options?)` signals, by VM: `(vm_id, prefix, server_filter, signal)`.
     pub events: RefCell<Vec<(u64, String, Option<String>, JsVal)>>,
     /// Fires a script signal, by VM: `(signal, ...args) => signal.Fire(...args)`.
-    pub fire: RefCell<HashMap<u64, JsFn>>,
+    pub fire: RefCell<FxHashMap<u64, JsFn>>,
     /// Per-VM count of unsettled host async Promises (`async_method` / `tracked_async_fn`).
-    pub in_flight_async: RefCell<HashMap<u64, Arc<AtomicU32>>>,
+    pub in_flight_async: RefCell<FxHashMap<u64, Arc<AtomicU32>>>,
     /// Optional `ctx.BindHotState` save hook for the active VM.
     pub hot_save: RefCell<Option<JsFn>>,
     /// Optional `ctx.BindHotState` load hook for the active VM.
@@ -74,7 +76,7 @@ pub struct Half {
     /// Monotonic answer generation counter for `Server.Resource` (never resets across invalidations).
     pub resource_generation: Cell<i64>,
     /// What each surface read when it last ran, by surface id.
-    pub reads: RefCell<HashMap<String, Vec<Dep>>>,
+    pub reads: RefCell<FxHashMap<String, Vec<Dep>>>,
     pub catalogs: Rc<RefCell<crate::plugin_host::Catalogs>>,
     /// Supervised processes (`Process.Spawn` and `Process.RunAsync`) owned by this half.
     #[cfg(not(target_arch = "wasm32"))]
@@ -282,6 +284,7 @@ impl Half {
         capabilities: CapabilitySet,
         options: Arc<serde_json::Value>,
         provenance: Option<String>,
+        server: Option<Arc<str>>,
     ) -> Rc<Half> {
         Rc::new(Half {
             instance_id: NEXT_HALF_INSTANCE.fetch_add(1, Ordering::Relaxed),
@@ -291,6 +294,7 @@ impl Half {
             capabilities: Cell::new(capabilities),
             options: RefCell::new(options),
             provenance: RefCell::new(provenance),
+            server,
             token: Rc::new(()),
             owns_redraw: super::redraw::explicit(tier, id),
             made: RefCell::default(),

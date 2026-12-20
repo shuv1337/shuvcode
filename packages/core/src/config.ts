@@ -829,5 +829,15 @@ function pruneEmptyObjectPath(text: string, [rootKey, childKey]: readonly [strin
 }
 
 function editConfigJson(text: string, jsonPath: string[], value: unknown) {
+  if (value === undefined && !hasConfigPath(text, jsonPath)) return text
   return applyEdits(text, modify(text, jsonPath, value, { formattingOptions: { tabSize: 2, insertSpaces: true } }))
+}
+
+function hasConfigPath(text: string, jsonPath: string[]) {
+  let current: unknown = parse(text, [], { allowTrailingComma: true })
+  for (const segment of jsonPath) {
+    if (!isRecord(current) || !Object.hasOwn(current, segment)) return false
+    current = current[segment]
+  }
+  return true
 }

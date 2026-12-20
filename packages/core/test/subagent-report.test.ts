@@ -21,6 +21,7 @@ import { ProjectTable } from "@opencode/core/project/sql"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { SessionEvent } from "@opencode/core/session/event"
+import { SessionDoorbell } from "@opencode/core/session/doorbell"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { SubagentReport } from "@opencode/core/session/execution/subagent-report"
 import { SessionBackground } from "@opencode/core/session/background"
@@ -1259,7 +1260,7 @@ describe("SubagentReport under subagent_join", () => {
         store,
         jobs,
         inbox,
-        wake: () => Effect.void,
+        poke: () => Effect.void,
         draining: Effect.succeed(new Set()),
         active: Effect.succeed(new Set()),
         isActive: () => Effect.succeed(false),
@@ -1319,7 +1320,7 @@ describe("SubagentReport under subagent_join", () => {
           unacknowledgedBackground: jobs.unacknowledgedBackground,
         },
         inbox,
-        wake: () => Effect.void,
+        poke: () => Effect.void,
         draining: Effect.succeed(new Set()),
         active: Effect.succeed(new Set()),
         isActive: () => Effect.succeed(false),
@@ -1350,6 +1351,39 @@ describe("SubagentReport under subagent_join", () => {
       expect(text(reports[0])).toContain("Race answer")
       yield* jobs.wait({ id: child })
       expect((yield* jobs.get(child))?.status).toBeUndefined()
+    }),
+  )
+
+  it.effect("wakes a held subagent with a pending prompt", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const jobs = yield* Job.Service
+      const inbox = yield* SessionInbox.Service
+      const store = yield* SessionStore.Service
+      const child = sessionID("ses_join_wake_child")
+      yield* seedSessions(database, [child], { agent: "explore", title: "Held wake" })
+      yield* inbox.admit({
+        id: SessionMessage.ID.create(),
+        sessionID: child,
+        item: { type: "user", payload: { text: "pending prompt" }, delivery: "queue" },
+      })
+      const pokes: SessionID[] = []
+      const report = SubagentReport.make({
+        store,
+        jobs,
+        inbox,
+        ring: (id) => SessionDoorbell.ring(database.db, id),
+        poke: (id) => Effect.sync(() => void pokes.push(id)),
+        draining: Effect.succeed(new Set()),
+        active: Effect.succeed(new Set()),
+        isActive: () => Effect.succeed(false),
+        subagentJoinEnabled: () => Effect.succeed(true),
+        pending: (id) => SessionBackground.pendingInbox(database.db, store, id),
+      })
+      yield* report.restoreHeld(child)
+      yield* report.recheck(child, { restart: true })
+      expect(yield* SessionDoorbell.peek(database.db, child)).toBe(true)
+      expect(pokes).toEqual([child])
     }),
   )
 })
@@ -1457,7 +1491,7 @@ describe("SubagentReport outbox", () => {
         inbox,
         draining: Effect.succeed(new Set([grandchild])),
         isActive: () => Effect.succeed(false),
-        wake: (sessionID) => Effect.sync(() => void wakes.push(sessionID)),
+        poke: (sessionID) => Effect.sync(() => void wakes.push(sessionID)),
       })
       const job = yield* jobs.start({
         id: child,
@@ -1554,7 +1588,7 @@ describe("SubagentReport outbox", () => {
         inbox,
         draining: Effect.succeed(new Set()),
         isActive: () => Effect.succeed(false),
-        wake: () => Effect.void,
+        poke: () => Effect.void,
       })
 
       for (const afterCommit of [false, true]) {

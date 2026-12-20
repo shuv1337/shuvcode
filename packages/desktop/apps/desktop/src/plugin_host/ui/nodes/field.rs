@@ -471,7 +471,14 @@ pub(crate) fn filter_open_review_impl(app: &mut App, sid: &str, path: &str, tx: 
 
 pub(crate) fn filter_set_highlight_impl(app: &mut App, is_files: bool, sid: &str, path: Option<String>, tx: Option<&mut Tx>) {
     if is_files {
-        if let Some(ws) = app.kernel.slots.get_mut(&crate::files::FILES).sessions.get_mut(sid) {
+        if app
+            .kernel
+            .slots
+            .try_untracked(&crate::files::FILES)
+            .and_then(|f| f.sessions.get(sid))
+            .is_some_and(|ws| ws.highlighted_filter_path != path)
+            && let Some(ws) = app.kernel.slots.get_mut(&crate::files::FILES).sessions.get_mut(sid)
+        {
             ws.highlighted_filter_path.clone_from(&path);
         }
         if let (Some(next), Some(tx)) = (path, tx) { tx.scroll_into_view(format!("ff:{next}")); }
@@ -566,7 +573,7 @@ fn filter_field(a: &NodeArgs, edit: &TextEdit, plugin: String, index: usize, see
             if [Bind::TabPrev, Bind::TabNext, Bind::PaneTabPrev, Bind::PaneTabNext].iter().any(|b| b.matches_tx(ev, tx)) {
                 return app.panels_key(ev, tx);
             }
-            if matches!(ev.key, Key::Down | Key::Up) && ev.mods == rune::Mods::default() {
+            if let Some(step) = opencode_ui::popover::nav_step_tx(ev, false, tx) {
                 if crate::plugin_host::editors::is_composing(app, &on_key, index) {
                     return false;
                 }
@@ -578,7 +585,7 @@ fn filter_field(a: &NodeArgs, edit: &TextEdit, plugin: String, index: usize, see
                     return false;
                 };
                 let (list, cur) = target.candidates(app, &sid, &query);
-                if let Some(next) = step_filter_highlight(&list, cur.as_deref(), ev.key == Key::Down) {
+                if let Some(next) = step_filter_highlight(&list, cur.as_deref(), step > 0) {
                     tx.instant();
                     target.set_highlight(app, &sid, Some(next), Some(tx));
                     bump_scope(SurfaceScope::Panels);

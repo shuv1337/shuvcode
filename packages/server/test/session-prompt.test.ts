@@ -24,6 +24,7 @@ const idle = (record: SessionExecution.Interface["wake"] = () => Effect.void) =>
           isActive: () => Effect.succeed(false),
           resume: record,
           wake: record,
+          poke: record,
           interrupt: () => Effect.succeed(false),
           awaitIdle: () => Effect.void,
         }),

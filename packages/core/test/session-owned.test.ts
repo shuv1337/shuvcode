@@ -130,6 +130,22 @@ const setup = Effect.fnUntraced(function* (options?: {
           .pipe(Effect.orDie)
         wakes.push({ sessionID: id, pending: pending.map((item) => item.id), enqueued: events.length })
       }),
+    poke: (id) =>
+      Effect.gen(function* () {
+        const pending = yield* SessionInbox.list(database.db, id)
+        const events = yield* database.db
+          .select({ id: EventTable.id })
+          .from(EventTable)
+          .where(
+            and(
+              eq(EventTable.aggregate_id, id),
+              eq(EventTable.type, Bus.versionedType(SessionEvent.InboxEnqueued.type, 1)),
+            ),
+          )
+          .all()
+          .pipe(Effect.orDie)
+        wakes.push({ sessionID: id, pending: pending.map((item) => item.id), enqueued: events.length })
+      }),
   })
   const services = Layer.mergeAll(
     Layer.succeed(PluginHooks.Service, hooks),
@@ -648,6 +664,8 @@ describe("Session-owned handles", () => {
               yield* coordinator.run(id)
             }),
           wake: coordinator.wake,
+          // The in-memory doorbell never hears SQLite rings, so a poke rings it.
+          poke: (sessionID) => coordinator.wake(sessionID),
           awaitIdle: coordinator.awaitIdle,
           interrupt: (id, options) =>
             Effect.sync(() => void interrupts.push({ sessionID: id, options })).pipe(
@@ -755,7 +773,7 @@ describe("Session-owned handles", () => {
     }),
   )
 
-  it.live("serializes a fence with a wake already underway for the same ID only", () =>
+  it.live("serializes a fence with a poke already underway for the same ID only", () =>
     Effect.gen(function* () {
       const waking = yield* Deferred.make<void>()
       const release = yield* Deferred.make<void>()
@@ -763,7 +781,7 @@ describe("Session-owned handles", () => {
       const fixture = yield* setup({
         execution: {
           ...execution,
-          wake: () => Deferred.succeed(waking, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          poke: () => Deferred.succeed(waking, undefined).pipe(Effect.andThen(Deferred.await(release))),
         },
       })
       const handle = fixture.sessions.forSession(sessionID)
@@ -1267,7 +1285,7 @@ describe("SessionInbox command contracts", () => {
         })
         .pipe(
           Effect.satisfiesSuccessType<SessionInbox.User>(),
-          Effect.satisfiesErrorType<SessionInbox.LifecycleConflict>(),
+          Effect.satisfiesErrorType<SessionInbox.LifecycleConflict | NotFoundError>(),
         )
       const synthetic = yield* admission
         .admit({

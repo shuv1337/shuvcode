@@ -474,7 +474,7 @@ module.exports = plugin.defineApp((ctx) => {
             } else if (!cfg.ok) {
                 log(true, `wsl service config skipped for ${distro}: ${runtime.failed(cfg, "non-zero exit")}`);
             } else {
-                serviceEnv = runtime.parseServiceEnv(cfg.stdout, marker);
+                serviceEnv = runtime.parseServiceConfig(cfg.stdout, marker).env;
             }
             const port = System.FreePort();
             if (port === null || port === undefined) {
