@@ -46,7 +46,6 @@ pii:packages/desktop/apps/desktop/src/shell/view/sidebar/auto_sections.rs
 pii:packages/desktop/apps/desktop/src/stories/demo_script.rs
 pii:packages/desktop/apps/desktop/src/stories/shell/project.rs
 pii:packages/desktop/apps/desktop/src/stories/shell/quick_open.rs
-pii:packages/desktop/apps/desktop/src/surfaces/automations/samples.rs
 pii:packages/desktop/apps/desktop/src/surfaces/files/link_tip_stories.rs
 pii:packages/desktop/apps/desktop/src/workspace/system/deep_links/mod.rs
 pii:packages/desktop/crates/opencode-kit/src/machine_path.rs
@@ -54,6 +53,11 @@ pii:packages/desktop/crates/session-view/src/images/markdown.rs
 pii:packages/desktop/features/files/src/data.rs
 pii:packages/desktop/features/files/src/links.rs
 pii:packages/desktop/features/projects/src/remote_picker/paths.rs
+# Upstream v2.6.7 synthetic homes in automation samples, benchmarks and completion tests.
+pii:packages/desktop/features/automations/src/samples.rs
+pii:packages/desktop/perf/mock-server.ts
+pii:packages/cli-rs/crates/tui/src/prompt/autocomplete/reference.rs
+pii:packages/cli-rs/crates/tui/tests/all/complete.rs
 # Guardrail documentation: placeholder tailnet and CGNAT range endpoint.
 pii:packages/desktop/AGENTS.md
 pii:packages/desktop/scripts/guardrails/private-strings.mjs
