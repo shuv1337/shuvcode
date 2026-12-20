@@ -169,6 +169,78 @@ impl<'de> Deserialize<'de> for ReasoningContext {
     }
 }
 
+/// Cyber access program (`access_programs.cyber`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CyberAccessProgram {
+    /// Daybreak Blue variant.
+    DaybreakBlue,
+    /// Daybreak Red variant.
+    DaybreakRed,
+    /// Other variant.
+    Other(String),
+}
+
+impl CyberAccessProgram {
+    /// Return the canonical string representation.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::DaybreakBlue => "daybreak_blue",
+            Self::DaybreakRed => "daybreak_red",
+            Self::Other(s) => s,
+        }
+    }
+}
+
+impl From<&str> for CyberAccessProgram {
+    fn from(s: &str) -> Self {
+        match s {
+            "daybreak_blue" => Self::DaybreakBlue,
+            "daybreak_red" => Self::DaybreakRed,
+            other => Self::Other(other.to_owned()),
+        }
+    }
+}
+
+impl Serialize for CyberAccessProgram {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for CyberAccessProgram {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        String::deserialize(d).map(|s| Self::from(s.as_str()))
+    }
+}
+
+/// OpenAI access programs (`accessPrograms` native option), sent as `access_programs` on
+/// generation and in-band compaction. An empty value sends nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AccessPrograms {
+    /// Cyber access program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cyber: Option<CyberAccessProgram>,
+    /// Programs this crate does not type yet, sent as written. Set `cyber` through its own field.
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+impl AccessPrograms {
+    /// Set the cyber access program.
+    pub fn cyber(mut self, program: impl Into<CyberAccessProgram>) -> Self {
+        self.cyber = Some(program.into());
+        self
+    }
+
+    /// Set a program this crate does not type yet.
+    pub fn program(mut self, name: impl Into<String>, value: Value) -> Self {
+        self.other.insert(name.into(), value);
+        self
+    }
+}
+
 /// Text verbosity.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -385,6 +457,13 @@ pub struct OpenAiResponsesOptions {
     )]
     /// Context management.
     pub context_management: Option<Vec<ContextManagementEntry>>,
+    #[serde(
+        rename = "accessPrograms",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    /// Access programs.
+    pub access_programs: Option<AccessPrograms>,
     /// Experimental options. They may change without compatibility guarantees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experimental: Option<OpenAiResponsesExperimental>,
@@ -512,6 +591,12 @@ impl OpenAiResponsesOptions {
     /// Set context management.
     pub fn context_management(mut self, entries: Vec<ContextManagementEntry>) -> Self {
         self.context_management = Some(entries);
+        self
+    }
+
+    /// Set access programs.
+    pub fn access_programs(mut self, programs: AccessPrograms) -> Self {
+        self.access_programs = Some(programs);
         self
     }
 
@@ -768,6 +853,27 @@ fn validate_context_management(native: &NativeOptions) -> Result<Option<Vec<Valu
         out.push(Value::Object(wire));
     }
     Ok(Some(out))
+}
+
+/// The `access_programs` wire object from the `accessPrograms` native option. An empty one sends nothing.
+fn validate_access_programs(native: &NativeOptions) -> Result<Option<Map<String, Value>>> {
+    let Some(raw) = native.get("accessPrograms") else {
+        return Ok(None);
+    };
+    let Some(programs) = raw.as_object() else {
+        return Err(AiError::invalid_request(
+            "Invalid accessPrograms option: expected an object",
+        ));
+    };
+    if programs
+        .get("cyber")
+        .is_some_and(|cyber| !cyber.is_string())
+    {
+        return Err(AiError::invalid_request(
+            "Invalid accessPrograms option: `cyber` must be a string",
+        ));
+    }
+    Ok((!programs.is_empty()).then(|| programs.clone()))
 }
 
 /// The persistent reasoning deadline from the `experimental.persistentReasoning` native option.
@@ -2005,6 +2111,7 @@ pub(crate) fn insert_generation_fields(
 
 pub(crate) fn encode_openai_responses_body(request: &Request) -> Result<Map<String, Value>> {
     let management = validate_context_management(&request.native)?;
+    let programs = validate_access_programs(&request.native)?;
     let persistent = persistent_reasoning_deadline(&request.native)?;
     let mut options = resolve_options(&request.native);
     if persistent.is_some() && options.truncation.as_deref() == Some("auto") {
@@ -2091,6 +2198,9 @@ pub(crate) fn encode_openai_responses_body(request: &Request) -> Result<Map<Stri
 
     if let Some(edits) = management {
         body.insert("context_management".into(), Value::Array(edits));
+    }
+    if let Some(programs) = programs {
+        body.insert("access_programs".into(), Value::Object(programs));
     }
     if !top_tools.is_empty() {
         body.insert("tools".into(), Value::Array(top_tools));
@@ -4602,6 +4712,120 @@ mod ws_driver_unit_tests {
         let mut d6 = (ws_support.make_driver)(&body_no_budget).unwrap();
         let c6 = d6.create(Some(&cp)).unwrap();
         assert_eq!(c6.mode, ChannelMode::Full);
+    }
+
+    #[test]
+    fn keeps_access_programs_on_matching_continuations_and_rebuilds_when_they_change() {
+        let ws_support = crate::protocols::openai_responses::OpenAiResponsesProtocol
+            .websocket_support()
+            .unwrap();
+        let user = |text: &str| json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": text }] });
+        let body = schema_obj(json!({
+            "model": "gpt-6-sol",
+            "input": [user("Hello")],
+            "access_programs": { "cyber": "daybreak_blue" }
+        }));
+        let mut first = (ws_support.make_driver)(&body).unwrap();
+        let create = first.create(None).unwrap();
+        first
+            .observe(
+                &create,
+                r#"{"type":"response.created","response":{"id":"resp_1"}}"#,
+            )
+            .unwrap();
+        let saved = match first
+            .observe(
+                &create,
+                r#"{"type":"response.completed","response":{"id":"resp_1"}}"#,
+            )
+            .unwrap()
+        {
+            ChannelObservation::Completed { checkpoint, .. } => checkpoint.unwrap(),
+            other => panic!("expected Completed, got {other:?}"),
+        };
+
+        let next = schema_obj(json!({
+            "model": "gpt-6-sol",
+            "input": [user("Hello"), user("Continue")],
+            "access_programs": { "cyber": "daybreak_blue" }
+        }));
+        let matching = (ws_support.make_driver)(&next)
+            .unwrap()
+            .create(Some(&saved))
+            .unwrap();
+        assert_eq!(matching.mode, ChannelMode::Incremental);
+        let message: Value = serde_json::from_str(&matching.message).unwrap();
+        assert_eq!(message["previous_response_id"], "resp_1");
+        assert_eq!(message["access_programs"], body["access_programs"]);
+
+        let mut changed = next;
+        changed.insert("access_programs".into(), json!({ "cyber": "daybreak_red" }));
+        let rebuilt = (ws_support.make_driver)(&changed)
+            .unwrap()
+            .create(Some(&saved))
+            .unwrap();
+        assert_eq!(rebuilt.mode, ChannelMode::Full);
+        let message: Value = serde_json::from_str(&rebuilt.message).unwrap();
+        assert!(message.get("previous_response_id").is_none());
+        assert_eq!(message["input"], changed["input"]);
+        assert_eq!(message["access_programs"], changed["access_programs"]);
+    }
+}
+
+#[cfg(all(test, feature = "openai"))]
+mod access_programs_unit_tests {
+    use serde_json::json;
+
+    use crate::AiErrorReason;
+    use crate::providers::openai::OpenAi;
+    use crate::schema::request::Request;
+
+    fn request() -> Request {
+        Request::prompt(
+            OpenAi::from_env().api_key("test").model("gpt-4.1-mini"),
+            "hi",
+        )
+    }
+
+    #[test]
+    fn omits_an_empty_access_program_object_and_rejects_malformed_options() {
+        let mut empty = request();
+        empty.native.insert("accessPrograms".into(), json!({}));
+        let body = super::encode_openai_responses_body(&empty).unwrap();
+        assert!(body.get("access_programs").is_none());
+        assert!(body.get("accessPrograms").is_none());
+
+        for malformed in [
+            json!(null),
+            json!("daybreak_blue"),
+            json!(["daybreak_blue"]),
+            json!({ "cyber": 123 }),
+            json!({ "cyber": null }),
+        ] {
+            let mut bad = request();
+            bad.native
+                .insert("accessPrograms".into(), malformed.clone());
+            let err = super::encode_openai_responses_body(&bad).unwrap_err();
+            assert!(
+                matches!(err.reason(), AiErrorReason::InvalidRequest { .. }),
+                "for {malformed}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn omits_responses_access_programs_from_openai_chat_completions_requests() {
+        let mut chat =
+            Request::prompt(OpenAi::from_env().api_key("test").chat("gpt-4o-mini"), "Hi");
+        chat.native
+            .insert("accessPrograms".into(), json!({ "cyber": "daybreak_blue" }));
+        let body = crate::protocols::openai_chat::encode_request_with_hooks(
+            &chat,
+            &crate::protocols::openai_chat::LoweringHooks::default(),
+        )
+        .unwrap();
+        assert!(body.get("accessPrograms").is_none());
+        assert!(body.get("access_programs").is_none());
     }
 }
 
