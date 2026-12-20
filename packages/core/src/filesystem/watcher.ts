@@ -119,8 +119,9 @@ export const layer = (options?: Options) =>
       const statRoot =
         native.statRoot ??
         ((root: string) => directoryIdentity(root).pipe(Effect.map((identity) => identity ?? "in-memory")))
-      // An interrupted native directory subscribe can close after its caller has gone. Hold its root until
-      // then so the next subscribe on that path does not attach to a Parcel handle that is still closing.
+      // A native directory handle can finish closing after its holder has gone: an interrupted subscribe, or
+      // the last release of a watch. Hold its root until then so the next subscribe on that path does not
+      // attach to a Parcel handle that is still closing.
       const barriers = new Map<string, Promise<void>>()
       const holdRoot = (root: string, cleanup: Promise<void>) => {
         const barrier = Promise.all([barriers.get(root), cleanup]).then(() => {
@@ -128,10 +129,11 @@ export const layer = (options?: Options) =>
         })
         barriers.set(root, barrier)
       }
-      const awaitRoot = (root: string) =>
+      // Another waiter can take the root as soon as a barrier clears, so check again after each one.
+      const awaitRoot = (root: string): Effect.Effect<void> =>
         Effect.suspend(() => {
           const barrier = barriers.get(root)
-          return barrier ? Effect.promise(() => barrier) : Effect.void
+          return barrier ? Effect.promise(() => barrier).pipe(Effect.andThen(awaitRoot(root))) : Effect.void
         })
 
       // Keys compare structurally (effect Equal), so equivalent watches share one entry.
@@ -154,7 +156,17 @@ export const layer = (options?: Options) =>
             }
             const close = (subscription: Subscription | undefined) =>
               subscription
-                ? Effect.tryPromise(() => subscription.unsubscribe()).pipe(
+                ? Effect.tryPromise(() => {
+                    const closing = subscription.unsubscribe()
+                    // The RcMap drops an idle key before this finishes, so a new subscribe on the same
+                    // directory would otherwise overlap the native unsubscribe.
+                    if (key.type === "directory")
+                      holdRoot(
+                        root,
+                        closing.catch(() => {}),
+                      )
+                    return closing
+                  }).pipe(
                     Effect.catch((error) => Effect.logDebug("failed to stop watcher", { root, error })),
                     Effect.andThen(Effect.logInfo("watcher stopped", { path: key.target, type: key.type })),
                   )

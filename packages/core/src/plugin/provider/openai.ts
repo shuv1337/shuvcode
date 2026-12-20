@@ -58,6 +58,16 @@ const Claims = Schema.fromJsonString(
   }),
 )
 const decodeClaims = Schema.decodeUnknownOption(Claims)
+// OpenAI answers a refresh it will never accept again with one of these codes.
+const decodeRefreshRejected = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.Struct({
+        code: Schema.Literals(["refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated"]),
+      }),
+    }),
+  ),
+)
 
 const browser = (app: App.Info) =>
   ({
@@ -540,16 +550,25 @@ function exchange(code: string, redirect: string, pkce: OauthLoopback.Pkce, app:
   })
 }
 
-function refresh(methodID: Integration.MethodID, value: Pick<Credential.OAuth, "refresh" | "metadata">, app: App.Info) {
-  return request<TokenResponse>(`${issuer}/oauth/token`, {
-    method: "POST",
-    headers: headers("application/x-www-form-urlencoded", app),
-    body: new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: value.refresh,
-      client_id: clientID,
-    }).toString(),
-  }).pipe(
+export function refresh(
+  methodID: Integration.MethodID,
+  value: Pick<Credential.OAuth, "refresh" | "metadata">,
+  app: App.Info,
+  url = `${issuer}/oauth/token`,
+) {
+  return request<TokenResponse>(
+    url,
+    {
+      method: "POST",
+      headers: headers("application/x-www-form-urlencoded", app),
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: value.refresh,
+        client_id: clientID,
+      }).toString(),
+    },
+    "Your ChatGPT sign-in expired. Run /connect to sign in to OpenAI again.",
+  ).pipe(
     Effect.map((tokens) => {
       const next = credential(methodID, tokens)
       return Credential.OAuth.make({ ...next, metadata: next.metadata ?? value.metadata })
@@ -557,12 +576,14 @@ function refresh(methodID: Integration.MethodID, value: Pick<Credential.OAuth, "
   )
 }
 
-function request<A>(url: string, init: RequestInit) {
+// `rejected` replaces the error when OpenAI refuses the refresh token for good, which only signing in again fixes.
+function request<A>(url: string, init: RequestInit, rejected?: string) {
   return Effect.tryPromise({
     try: async (signal) => {
       const response = await fetch(url, { ...init, signal })
-      if (!response.ok) throw new Error(`Request failed: ${response.status}`)
-      return response.json() as Promise<A>
+      if (response.ok) return response.json() as Promise<A>
+      if (rejected && Option.isSome(decodeRefreshRejected(await response.text()))) throw new Error(rejected)
+      throw new Error(`Request failed: ${response.status}`)
     },
     catch: (cause) => cause,
   })

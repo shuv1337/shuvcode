@@ -13,6 +13,7 @@ import { compileRequest } from "@opencode/ai/testing"
 import { openai } from "@opencode/ai/providers/openai"
 import { describe, expect } from "bun:test"
 import { Context, DateTime, Effect, Option } from "effect"
+import { App } from "@opencode/core/app"
 import { Config } from "@opencode/core/config"
 import { ConfigProviderPlugin } from "@opencode/core/config/plugin/provider"
 import { TestClock } from "effect/testing"
@@ -27,7 +28,7 @@ import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { GithubCopilotPlugin } from "@opencode/core/plugin/provider/github-copilot"
-import { OpenAIPersistentRemindersPlugin, OpenAIPlugin } from "@opencode/core/plugin/provider/openai"
+import { OpenAIPersistentRemindersPlugin, OpenAIPlugin, refresh } from "@opencode/core/plugin/provider/openai"
 import { OpenAISubscriptionModels } from "@opencode/core/plugin/provider/openai-subscription-models"
 import { Project } from "@opencode/core/project"
 import { Provider } from "@opencode/core/provider"
@@ -120,6 +121,49 @@ describe("OpenAIPlugin", () => {
           label: "Codex device code (legacy)",
         },
       ])
+    }),
+  )
+
+  it.live("asks to sign in again only when OpenAI rejects the ChatGPT refresh token for good", () =>
+    Effect.gen(function* () {
+      const rejection = (code: string) =>
+        Response.json(
+          { error: { message: "Could not refresh the token.", type: "invalid_request_error", param: null, code } },
+          { status: 401 },
+        )
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({
+            port: 0,
+            routes: {
+              "/refresh_token_expired": rejection("refresh_token_expired"),
+              "/refresh_token_reused": rejection("refresh_token_reused"),
+              "/refresh_token_invalidated": rejection("refresh_token_invalidated"),
+              "/other": rejection("invalid_client"),
+              "/unreadable": new Response("unauthorized", { status: 401 }),
+              "/error": new Response("unavailable", { status: 500 }),
+            },
+            fetch: () => new Response(null, { status: 404 }),
+          }),
+        ),
+        (server) => Effect.sync(() => server.stop()),
+      )
+      const failure = (route: string) =>
+        refresh(
+          Integration.MethodID.make("chatgpt-browser"),
+          { refresh: "refresh-token", metadata: { accountID: "account" } },
+          App.make(),
+          `http://localhost:${server.port}/${route}`,
+        ).pipe(Effect.flip)
+
+      for (const code of ["refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated"])
+        expect(yield* failure(code)).toHaveProperty(
+          "message",
+          "Your ChatGPT sign-in expired. Run /connect to sign in to OpenAI again.",
+        )
+      expect(yield* failure("other")).toHaveProperty("message", "Request failed: 401")
+      expect(yield* failure("unreadable")).toHaveProperty("message", "Request failed: 401")
+      expect(yield* failure("error")).toHaveProperty("message", "Request failed: 500")
     }),
   )
 
