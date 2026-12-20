@@ -41,7 +41,6 @@ if [ "${OPENCODE_DEV_SCCACHE:-0}" = "1" ]; then
   fi
   CFG_HAS_BASEDIRS="0"
   CFG_BASEDIRS=""
-  CFG_HAS_VERBATIM="0"
   CFG_VERBATIM=""
   CFG_HAS_BUILD_RF="0"
   CFG_UNPARSEABLE="0"
@@ -103,7 +102,7 @@ if has_vb: print("VERBATIM\t" + vb)
           HAS_BUILD_RF) CFG_HAS_BUILD_RF="1" ;;
           UNPARSEABLE)  CFG_UNPARSEABLE="1" ;;
           BASEDIRS)     CFG_HAS_BASEDIRS="1"; CFG_BASEDIRS="$v" ;;
-          VERBATIM)     CFG_HAS_VERBATIM="1"; CFG_VERBATIM="$v" ;;
+          VERBATIM)     CFG_VERBATIM="$v" ;;
         esac
       done <<< "$TOML_LINES"
     fi

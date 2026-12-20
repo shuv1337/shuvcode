@@ -127,7 +127,7 @@ esac
 # `-no_deduplicate`); set OPENCODE_RUNE_DEDUPLICATE=0 to opt out.
 dedup=()
 if [ "${OPENCODE_RUNE_DEDUPLICATE:-1}" = 1 ] && [ "$apple_ld" = 1 ]; then
-  dedup=(-Wl,-deduplicate)
+  dedup=("-Wl,-deduplicate")
 fi
 # Keep only __mh_execute_header in the main executable's export trie so -Zshare-generics=yes
 # does not leave default-visibility Rust generics in LC_DYLD_EXPORTS_TRIE (Apple's strip leaves
@@ -136,7 +136,7 @@ fi
 # OPENCODE_RUNE_EXPORT_ALL=1 to opt out.
 exp=()
 if [ "$is_exe" = 1 ] && [ "$is_dylib" = 0 ] && [ "${OPENCODE_RUNE_LAYERS:-0}" != 1 ] && [ "$apple_ld" = 1 ] && [ "$has_export_flag" = 0 ] && [ "${OPENCODE_RUNE_EXPORT_ALL:-0}" != 1 ]; then
-  exp=(-Wl,-exported_symbol,__mh_execute_header)
+  exp=("-Wl,-exported_symbol,__mh_execute_header")
 fi
 [ "${#exp[@]}" -eq 0 ] || link+=("${exp[@]}")
 run_cc() {

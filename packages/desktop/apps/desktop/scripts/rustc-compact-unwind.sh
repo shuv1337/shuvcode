@@ -196,7 +196,7 @@ if [ "${OPENCODE_RUNE_REMAP_PATHS:-1}" = 1 ] \
     /*)
       case "$script_path" in
         *//* | */./* | */../* | */. | */..)
-          desktop_root=$(CDPATH= cd -- "${script_path%/*}/../../.." 2>/dev/null && pwd -P) || desktop_root=
+          desktop_root=$(CDPATH='' cd -- "${script_path%/*}/../../.." 2>/dev/null && pwd -P) || desktop_root=
           ;;
         *)
           desktop_root=${script_path%/*}
@@ -206,8 +206,8 @@ if [ "${OPENCODE_RUNE_REMAP_PATHS:-1}" = 1 ] \
           ;;
       esac
       ;;
-    */*) desktop_root=$(CDPATH= cd -- "${script_path%/*}/../../.." 2>/dev/null && pwd -P) || desktop_root= ;;
-    *) desktop_root=$(CDPATH= cd -- "../../.." 2>/dev/null && pwd -P) || desktop_root= ;;
+    */*) desktop_root=$(CDPATH='' cd -- "${script_path%/*}/../../.." 2>/dev/null && pwd -P) || desktop_root= ;;
+    *) desktop_root=$(CDPATH='' cd -- "../../.." 2>/dev/null && pwd -P) || desktop_root= ;;
   esac
   pwd_alias=
   if [ -n "$desktop_root" ] && [ "$desktop_root" != "/" ] && [ -f "$desktop_root/Cargo.toml" ]; then

@@ -264,7 +264,7 @@ if [ "$mode" = "desktop" ]; then
   # `apps/desktop/scripts/build-app.sh`. Respect caller-supplied `RUSTC_WRAPPER` (including empty
   # `RUSTC_WRAPPER=""`) and `CARGO_BUILD_RUSTC_WRAPPER`; opt out via `OPENCODE_RUNE_SHARE_GENERICS=0`.
   if [ -z "${RUSTC_WRAPPER+x}" ] && [ -z "${CARGO_BUILD_RUSTC_WRAPPER+x}" ] && [ "${OPENCODE_RUNE_SHARE_GENERICS:-1}" = 1 ]; then
-    wrapper="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd -P)/apps/desktop/scripts/rustc-compact-unwind.sh"
+    wrapper="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." >/dev/null && pwd -P)/apps/desktop/scripts/rustc-compact-unwind.sh"
     if [ -f "$wrapper" ] && [ -x "$wrapper" ]; then
       export_var "RUSTC_WRAPPER" "$wrapper"
     else

@@ -103,7 +103,7 @@ if [ -n "$ld_path" ]; then
   esac
 elif [ -n "$fuse_ld" ]; then
   case "${fuse_ld##*/}" in
-    lld | lld-* | ld.lld | ld.lld-* | ld64.lld | lld-link) lld=1; mold=0 ;;
+    lld | lld-* | ld.lld | ld.lld-* | ld64.lld) lld=1; mold=0 ;;
     mold | mold-* | ld.mold) lld=0; mold=1 ;;
     *) lld=0; mold=0 ;;
   esac
@@ -175,7 +175,7 @@ case "$(basename "${out:-none}")" in
   *) run_link "$@" ;;
 esac
 if [ "${OPENCODE_RUNE_ICF:-1}" = 1 ] && [ "$has_icf" = 0 ] && [ "$zig_cc" = 0 ] && { [ "$lld" = 1 ] || [ "$mold" = 1 ]; }; then
-  icf_args=(-Wl,--icf=safe)
+  icf_args=("-Wl,--icf=safe")
 fi
 [ "${OPENCODE_RUNE_LINK_ORDER:-1}" = 1 ] || run_link "$@"
 
@@ -190,7 +190,7 @@ if [ "$zig_cc" = 1 ] && [ -z "${OPENCODE_RUNE_LINK_ORDER:-}" ] && [ "${OPENCODE_
   run_link "$@"
 fi
 
-pgo_dir=$(CDPATH= cd -- "$(dirname "$0")" >/dev/null && pwd)/../pgo
+pgo_dir=$(CDPATH='' cd -- "$(dirname "$0")" >/dev/null && pwd)/../pgo
 if [ -n "${OPENCODE_RUNE_ORDER_LIST:-}" ]; then
   list=$OPENCODE_RUNE_ORDER_LIST
 elif [ -s "$pgo_dir/startup-order-linux.txt" ]; then
