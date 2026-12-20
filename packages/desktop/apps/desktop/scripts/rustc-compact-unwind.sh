@@ -263,6 +263,8 @@ if [ "${OPENCODE_RUNE_REMAP_PATHS:-1}" = 1 ] \
               if [ -n "$repo_dir" ] && [ -n "$rev_dir" ]; then
                 h='[0-9a-f]'
                 h4="$h$h$h$h"
+                # The suffix is a glob matching Cargo’s 16 hex digits. Quoting would match literal brackets.
+                # shellcheck disable=SC2295
                 repo_name=${repo_dir%-$h4$h4$h4$h4}
                 [ -n "$repo_name" ] || repo_name=$repo_dir
                 # `rustc` splits `--remap-path-prefix` on the last `=`; fall back to `git` if the
