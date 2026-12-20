@@ -751,6 +751,145 @@ describe("Watcher lifecycle", () => {
     ),
   )
 
+  // The RcMap forgets an idle key before its release finishes, so only the root barrier orders these two.
+  it.live("holds the path barrier until the last holder's release finishes unsubscribing", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) => {
+        const root = path.join(tmp.path, "skills")
+        return Effect.promise(() => fs.mkdir(root, { recursive: true })).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              const readyFirst = yield* Deferred.make<void>()
+              const readySecond = yield* Deferred.make<void>()
+              const unsubStarted = yield* Deferred.make<void>()
+              let releaseUnsub!: () => void
+              const unsubGate = new Promise<void>((resolve) => {
+                releaseUnsub = resolve
+              })
+              const { native, order, blindCalls, emit } = parcelLikeNative({
+                onUnsubscribe: async (call) => {
+                  if (call === 1) {
+                    Deferred.doneUnsafe(unsubStarted, Exit.void)
+                    await unsubGate
+                  }
+                },
+              })
+              yield* Effect.gen(function* () {
+                const watcher = yield* Watcher.Service
+                const first = yield* watcher
+                  .subscribe({ path: root, type: "directory" }, Deferred.succeed(readyFirst, undefined))
+                  .pipe(Effect.flatMap(Stream.runDrain), Effect.forkScoped({ startImmediately: true }))
+                yield* Deferred.await(readyFirst)
+
+                // The release stays in its native unsubscribe while a new consumer asks for the same directory.
+                const released = yield* Fiber.interrupt(first).pipe(Effect.forkScoped({ startImmediately: true }))
+                yield* Deferred.await(unsubStarted)
+                const second = yield* watcher
+                  .subscribe({ path: root, type: "directory" }, Deferred.succeed(readySecond, undefined))
+                  .pipe(Effect.flatMap(Stream.runHead), Effect.forkScoped({ startImmediately: true }))
+                yield* Effect.yieldNow
+                expect(order).toEqual(["subscribe:1", "unsubscribe:1:start"])
+                expect(yield* Deferred.isDone(readySecond)).toBe(false)
+
+                releaseUnsub()
+                yield* Deferred.await(readySecond)
+                yield* Fiber.join(released)
+                expect(order).toEqual(["subscribe:1", "unsubscribe:1:start", "unsubscribe:1:end", "subscribe:2"])
+                expect(blindCalls).toEqual([])
+
+                const update: Watcher.Update = { path: path.join(root, "after.txt"), type: "create" }
+                yield* emit(root, update)
+                expect(Option.getOrUndefined(yield* Fiber.join(second))).toEqual(update)
+              }).pipe(Effect.ensuring(Effect.sync(() => releaseUnsub())), withNative(native))
+            }),
+          ),
+        )
+      }),
+    ),
+  )
+
+  it.live("admits one waiting subscribe at a time when the path barrier clears", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) => {
+        const root = path.join(tmp.path, "skills")
+        return Effect.promise(() => fs.mkdir(root, { recursive: true })).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              const readyFirst = yield* Deferred.make<void>()
+              const unsubStarted = yield* Deferred.make<void>()
+              const subscribing = yield* Deferred.make<void>()
+              const admit = yield* Deferred.make<void>()
+              const ready = [yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+              let releaseUnsub!: () => void
+              const unsubGate = new Promise<void>((resolve) => {
+                releaseUnsub = resolve
+              })
+              const { native, order } = parcelLikeNative({
+                onSubscribe: (call) =>
+                  call === 2
+                    ? Deferred.succeed(subscribing, undefined).pipe(Effect.andThen(Deferred.await(admit)))
+                    : Effect.void,
+                onUnsubscribe: async (call) => {
+                  if (call === 1) {
+                    Deferred.doneUnsafe(unsubStarted, Exit.void)
+                    await unsubGate
+                  }
+                },
+              })
+              yield* Effect.gen(function* () {
+                const watcher = yield* Watcher.Service
+                const first = yield* watcher
+                  .subscribe({ path: root, type: "directory" }, Deferred.succeed(readyFirst, undefined))
+                  .pipe(Effect.flatMap(Stream.runDrain), Effect.forkScoped({ startImmediately: true }))
+                yield* Deferred.await(readyFirst)
+                yield* Fiber.interrupt(first).pipe(Effect.forkScoped({ startImmediately: true }))
+                yield* Deferred.await(unsubStarted)
+
+                // Different ignore lists are separate watches of the same root, so both wait on its barrier.
+                yield* Effect.forEach(
+                  ready,
+                  (deferred, index) =>
+                    watcher
+                      .subscribe(
+                        { path: root, type: "directory", ignore: [`ignored-${index}`] },
+                        Deferred.succeed(deferred, undefined),
+                      )
+                      .pipe(Effect.flatMap(Stream.runDrain), Effect.forkScoped({ startImmediately: true })),
+                  { discard: true },
+                )
+                yield* Effect.yieldNow
+                expect(order).toEqual(["subscribe:1", "unsubscribe:1:start"])
+
+                releaseUnsub()
+                yield* Deferred.await(subscribing)
+                yield* Effect.yieldNow
+                expect(order).toEqual(["subscribe:1", "unsubscribe:1:start", "unsubscribe:1:end", "subscribe:2"])
+
+                yield* Deferred.succeed(admit, undefined)
+                yield* Effect.forEach(ready, (deferred) => Deferred.await(deferred), { discard: true })
+                expect(order).toEqual([
+                  "subscribe:1",
+                  "unsubscribe:1:start",
+                  "unsubscribe:1:end",
+                  "subscribe:2",
+                  "subscribe:3",
+                ])
+              }).pipe(
+                Effect.ensuring(
+                  Effect.suspend(() => {
+                    releaseUnsub()
+                    return Deferred.succeed(admit, undefined)
+                  }),
+                ),
+                withNative(native),
+              )
+            }),
+          ),
+        )
+      }),
+    ),
+  )
+
   // Shuvcode rebinds a replaced root in place, so the first stream stays open instead of ending with a retired PubSub.
   it.live("completes the rebind and the barrier if the caller that started it is interrupted", () =>
     Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
