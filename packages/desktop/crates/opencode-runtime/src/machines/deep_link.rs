@@ -1,4 +1,4 @@
-//! Parsing and local-path validation for `opencode-rune://` deep links
+//! Parsing and local-path validation for `shuvcode://` deep links
 //! (`packages/app/src/shell/deep-links/machine.ts`, `opencode#65803`, `opencode#64180`).
 
 /// An absolute folder on this computer: `/…` or `C:\…`. Rejects relative paths, `.`/`..`

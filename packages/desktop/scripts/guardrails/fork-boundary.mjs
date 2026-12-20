@@ -94,8 +94,9 @@ mustContain("apps/desktop/src/workspace/lifecycle/launch/boot.rs", 'Some("stable
 mustContain("crates/opencode-platform/src/telemetry.rs", 'otlp_lite::start("shuvcode-rune"', "canonical telemetry service name");
 mustContain("crates/opencode-storage/src/web/idb.rs", 'const DB: &str = "shuvcode-rune-storage";', "canonical web IndexedDB name");
 mustContain("apps/desktop/src/shell/perf/export.rs", 'app: "shuvcode-rune"', "canonical perf export app slug");
-mustContain("apps/desktop/src/shell/diag/capture/io.rs", 'format!("shuvcode-rune/{ver}', "canonical .runecap build id");
-mustNotContain("apps/desktop/src/shell/diag/capture/io.rs", 'format!("opencode-rune/{ver}', "retired upstream .runecap build id");
+mustContain("crates/opencode-runtime/src/machines/deep_link.rs", "shuvcode://", "canonical deep-link scheme");
+mustContain("features/diag/src/capture/io.rs", 'format!("shuvcode-rune/{ver}', "canonical .runecap build id");
+mustNotContain("features/diag/src/capture/io.rs", 'format!("opencode-rune/{ver}', "retired upstream .runecap build id");
 
 // 5. Web app identity + compatibility auth username
 mustContain("apps/web/index.html", "<title>Shuvcode</title>", "canonical web title");
@@ -173,11 +174,11 @@ for (const path of ["apps/desktop/src/session/menu.rs", "apps/desktop/src/shell/
   }
 }
 // GPT service tiers as speeds and the composer entry point at standard speed.
-mustContain("crates/session-view/src/pickers/parse_stream.rs", "tier_speeds::infer(&models, &tiers, &mut speeds);", "fork delta: infer unmarked service tiers");
-mustContain("crates/session-view/src/pickers/mod.rs", "mod tier_speeds;", "fork delta: service-tier inference module");
-mustContain("crates/session-view/src/pickers/view.rs", 'trigger_wrap("speed-slot", button, shown)', "fork delta: reveal the Standard speed trigger in the composer");
-mustContain("crates/session-view/src/pickers/parse_stream.rs", "tier_speeds::show_bases(", "fork delta: a shown speed keeps its base shown");
-mustContain("crates/session-view/src/pickers/host.rs", 'Item::new(id.clone(), capitalize(&id))', "fork delta: speed menu labels match the trigger");
+mustContain("crates/opencode-pickers/src/parse_stream.rs", "tier_speeds::infer(&models, &tiers, &mut speeds);", "fork delta: infer unmarked service tiers");
+mustContain("crates/opencode-pickers/src/lib.rs", "mod tier_speeds;", "fork delta: service-tier inference module");
+mustContain("crates/opencode-pickers/src/view.rs", 'trigger_wrap("speed-slot", button, shown)', "fork delta: reveal the Standard speed trigger in the composer");
+mustContain("crates/opencode-pickers/src/parse_stream.rs", "tier_speeds::show_bases(", "fork delta: a shown speed keeps its base shown");
+mustContain("crates/opencode-pickers/src/host.rs", 'Item::new(id.clone(), capitalize(&id))', "fork delta: speed menu labels match the trigger");
 mustContain("apps/desktop/src/shell/view/composer/toolbar.rs", "[effort_w, speed_w]: [Option<f32>; 2]", "fork delta: the speed button is budgeted in the toolbar folds");
 mustContain("apps/desktop/src/shell/view/composer/toolbar.rs", ".filter(|_| speed_shows)", "fork delta: Standard speed shows only where it fits");
 mustContain("features/connect/src/list_intern/model.rs", 'v["body"]["service_tier"]', "fork delta: preserve tier evidence in compact catalogs");
@@ -229,7 +230,7 @@ for (const id of ["claude-agent", "opencode.provider.claude-agent"]) {
   mustContain("crates/opencode-kit/src/integration.rs", `"${id}"`, "retired provider");
 }
 for (const file of [
-  "crates/session-view/src/pickers/parse_stream.rs",
+  "crates/opencode-pickers/src/parse_stream.rs",
   "features/connect/src/catalog/decode.rs",
   "features/connect/src/list_intern/model.rs",
   "features/connect/src/view.rs",

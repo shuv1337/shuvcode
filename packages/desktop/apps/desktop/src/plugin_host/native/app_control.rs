@@ -98,7 +98,7 @@ pub fn tools() -> Vec<McpTool> {
         ),
         McpTool::new(
             "settings_set",
-            "Change OpenCode (Rune)'s settings with a JSON merge patch of settings_get's writable keys, through the same path Settings' pages use, so saving and live window updates follow. Pass null for \"language\" to reset to system default. Permission approval policy (\"permissions\"), keyboard shortcuts (\"keybinds\", \"terminal.leaderKey\"), credentials, and remote server addresses cannot be written.",
+            "Change Shuvcode's settings with a JSON merge patch of settings_get's writable keys, through the same path Settings' pages use, so saving and live window updates follow. Pass null for \"language\" to reset to system default. Permission approval policy (\"permissions\"), keyboard shortcuts (\"keybinds\", \"terminal.leaderKey\"), credentials, and remote server addresses cannot be written.",
             json!({
                 "type": "object",
                 "properties": {
