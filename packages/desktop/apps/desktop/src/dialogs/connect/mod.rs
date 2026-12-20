@@ -45,11 +45,11 @@ fn pick_model(s: &mut App, scope: String, key: &str, provider: String, id: Strin
     } else {
         let agent = s.composer_ext.pickers.effective_agent(session.map_or("", |i| i.agent.as_str()), s.settings.show_agent).to_owned();
         let effort = if session.and_then(|i| i.model.as_deref()).is_some_and(|m| !m.id.is_empty()) {
-            session_view::pickers::Effort::Chosen
+            opencode_pickers::Effort::Chosen
         } else {
-            session_view::pickers::Effort::Inherited
+            opencode_pickers::Effort::Inherited
         };
-        session_view::pickers::Selection { model: opencode_kit::model::ModelRef::default(), agent, effort }
+        opencode_pickers::Selection { model: opencode_kit::model::ModelRef::default(), agent, effort }
     };
     selection.model = opencode_kit::model::ModelRef { id, provider, variant };
     s.composer_ext.pickers.prefs.picked(key);
@@ -59,7 +59,7 @@ fn pick_model(s: &mut App, scope: String, key: &str, provider: String, id: Strin
 
 /// Resolves the start directory for a new session on the currently checked-out server before
 /// `close_settings()` returns to the window's underlying route (preserving remote-server context).
-fn connected_start_dir(s: &App) -> Option<String> {
+fn connected_start_dir(s: &mut App) -> Option<String> {
     let here = crate::projects::home::selected_directory(s)
         .map(crate::start_location::Here::Selected)
         .or_else(|| {
@@ -300,7 +300,7 @@ impl ConnectHost for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.window.is_settings() {
-            let dir = crate::servers::runtime::with_server_no_snap(self, &target, |s| connected_start_dir(s)).flatten();
+            let dir = crate::servers::runtime::with_server_no_snap(self, &target, connected_start_dir).flatten();
             let key = key.to_owned();
             if let Some((_, handle, app)) = crate::windows::focused_main() {
                 handle.focus();
@@ -515,6 +515,7 @@ impl Feature<App> for ConnectFeature {
         macro_rules! dialog_overlay {
             ($id:expr, $above:expr, $which:expr) => {
                 OverlayRegistration::<App>::new($id)
+                    .with_is_open(|s| split::is_overlay_open(s, $which))
                     .with_render(crate::overlays::layer::DIALOG, |s, cx| {
                         let p = &crate::palette::pal(s.dark(cx));
                         split::render_overlay(s, p, cx, $which)

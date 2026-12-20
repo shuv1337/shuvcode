@@ -6,6 +6,7 @@
 //! comment cards (`user_parts::quotes_on_message`).
 
 use opencode_kit::model::{FileComment, NoteComment, PromptComment, Quote};
+use opencode_ui::virtual_key::with_prefixed_key;
 use rune::{El, Span, Tx, col, el, icon, rich, row, text};
 
 use crate::TimelineHost;
@@ -129,7 +130,7 @@ fn quote_tier<S: TimelineHost>(s: &S, session: &str, quoted: &str, icon: bool, f
     rune::memo::layout_with("timeline-area", pred)
         .or_else(|| match s.timeline_frame() {
             Some(frame) => rune::memo::layout_with(frame, pred),
-            None => rune::memo::layout_with(&format!("scroll-{session}"), pred),
+            None => with_prefixed_key("scroll-", session, |key| rune::memo::layout_with(key, pred)),
         })
         .unwrap_or(t_def)
 }
@@ -186,6 +187,34 @@ fn quote<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, i: usize, q: 
     let tier = quote_tier(s, session, quoted, glyph.is_some(), font);
     // Shutting, it stays a button under the pointer so a press mid-fold springs it back open.
     let expandable = open || shutting || tier >= 2;
+    let built = quote_inner(p, quoted, q, glyph, font, pending, open, tier, expandable);
+    if !expandable {
+        return Some(built);
+    }
+    let row_key = format!("u-{id}");
+    let button = built.on_press(move |s: &mut S, tx: &mut Tx| {
+        if crate::disclosure::press_fold(s, tx, &key, &row_key, &row_key, 0.0) {
+            // Opening at the timeline's end holds the prompt's top, so the quote grows
+            // below the line the reader pressed.
+            crate::disclosure::anchor_grow(s, tx, true, &row_key, &row_key);
+        }
+    });
+    Some(behind_bar(p, pending, button, !open && tier == 0))
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn quote_inner(
+    p: &Pal,
+    quoted: &str,
+    q: &Quote,
+    glyph: Option<&'static rune::Icon>,
+    font: rune::TextStyle,
+    pending: bool,
+    open: bool,
+    tier: u8,
+    expandable: bool,
+) -> El {
     let ink = if pending { p.faint } else { p.muted };
     let mut words = text(quoted.to_owned()).key("text").font(font).color(ink).wrap_anywhere();
     if let Some(glyph) = glyph {
@@ -202,11 +231,10 @@ fn quote<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, i: usize, q: 
         words = words.max_lines(CLAMP);
     }
     if !expandable {
-        return Some(behind_bar(p, pending, words, tier == 0));
+        return behind_bar(p, pending, words, tier == 0);
     }
     // `[data-expandable]:hover, :focus-visible`: the words take the base ink.
-    let row_key = format!("u-{id}");
-    let button = col()
+    col()
         .key("quote-text")
         .role("button")
         .label(quoted.to_owned())
@@ -217,17 +245,8 @@ fn quote<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, i: usize, q: 
         .radius(4.0)
         .cursor(rune::Cursor::Pointer)
         .hover_group_focus()
-        .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
         .instant_changes()
-        .on_press(move |s: &mut S, tx: &mut Tx| {
-            if crate::disclosure::press_fold(s, tx, &key, &row_key, &row_key, 0.0) {
-                // Opening at the timeline's end holds the prompt's top, so the quote grows
-                // below the line the reader pressed.
-                crate::disclosure::anchor_grow(s, tx, true, &row_key, &row_key);
-            }
-        })
-        .child(words.group_color(p.text));
-    Some(behind_bar(p, pending, button, !open && tier == 0))
+        .child(words.group_color(p.text))
 }
 
 /// How many lines the quote `text` lays out to at `width`. Laid out, not `fold::lines`: that

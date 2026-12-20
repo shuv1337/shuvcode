@@ -34,13 +34,8 @@ use crate::site_zoom::SiteZoom;
 
 #[cfg(all(feature = "engine", windows))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum WinStartupTier {
-    #[default]
-    Untracked,
-    AwaitingHandover,
-    HardwareGpu,
-    Software,
-}
+#[repr(u8)]
+pub(crate) enum WinStartupTier { #[default] Untracked = 0, AwaitingHandover = 1, HardwareGpu = 2, Software = 3 }
 
 #[cfg(all(feature = "engine", windows))]
 mod win_startup_luid {
@@ -52,17 +47,16 @@ mod win_startup_luid {
     static FAST_TIER: AtomicU8 = AtomicU8::new(0);
     static GATE: OnceLock<(Mutex<WinStartupTier>, Condvar)> = OnceLock::new();
 
-    const fn encode(tier: WinStartupTier) -> u8 {
-        match tier {
-            WinStartupTier::Untracked => 0,
-            WinStartupTier::AwaitingHandover => 1,
-            WinStartupTier::HardwareGpu => 2,
-            WinStartupTier::Software => 3,
-        }
-    }
-
     pub(crate) fn gate() -> &'static (Mutex<WinStartupTier>, Condvar) {
         GATE.get_or_init(|| (Mutex::new(WinStartupTier::Untracked), Condvar::new()))
+    }
+
+    /// Wakes waiters after generation or adapter LUID updates; call with `shared` unlocked.
+    pub(crate) fn notify() {
+        if let Some((lock, cvar)) = GATE.get() {
+            drop(lock.lock().unwrap_or_else(PoisonError::into_inner));
+            cvar.notify_all();
+        }
     }
 
     #[inline]
@@ -86,7 +80,7 @@ mod win_startup_luid {
         };
         let changed = *state != next;
         *state = next;
-        FAST_TIER.store(encode(next), Ordering::Release);
+        FAST_TIER.store(next as u8, Ordering::Release);
         drop(state);
         if changed {
             cvar.notify_all();
@@ -95,7 +89,10 @@ mod win_startup_luid {
 }
 
 #[cfg(all(feature = "engine", windows))]
-pub(crate) use win_startup_luid::gate as win_startup_tier_gate;
+pub(crate) use win_startup_luid::{gate as win_startup_tier_gate, notify as notify_win_startup_tier_gate};
+#[cfg(not(all(feature = "engine", windows)))]
+#[inline]
+pub(crate) fn notify_win_startup_tier_gate() {}
 
 #[derive(Clone, Debug)]
 pub struct BrowserTab {
@@ -267,6 +264,7 @@ pub use residency::RestoredTab;
 
 pub struct BrowserHost {
     pub(crate) tabs: Vec<BrowserTab>,
+    pub(crate) tabs_seq: u64,
     pub(crate) focused_tab: Option<u64>,
     pub(crate) visible_tabs: Vec<u64>,
     pub(crate) unthrottled_tabs: HashSet<u64>,
@@ -293,6 +291,7 @@ pub struct BrowserHost {
     /// What the engine's messages wake, when the app gave one (set_message_waker).
     pub(crate) message_waker: Option<Waker>,
     shell_shortcut: Option<fn(&KeyEvent, &Tx) -> bool>,
+    pub(crate) sequence_pending: std::sync::atomic::AtomicBool,
     pub(crate) socket_override: Option<PathBuf>,
     #[cfg_attr(not(feature = "engine"), allow(dead_code))]
     pub(crate) profile_dir: Option<PathBuf>,
@@ -395,6 +394,7 @@ impl BrowserHost {
         let shared_probe = shared_engine.probe();
         Self {
             tabs: Vec::new(),
+            tabs_seq: 0,
             focused_tab: None,
             visible_tabs: Vec::new(),
             unthrottled_tabs: HashSet::new(),
@@ -414,6 +414,7 @@ impl BrowserHost {
             waker: None,
             message_waker: None,
             shell_shortcut: None,
+            sequence_pending: std::sync::atomic::AtomicBool::new(false),
             socket_override: None,
             profile_dir: None,
             caps: EngineCaps::Unknown,
@@ -591,10 +592,6 @@ impl BrowserHost {
         self.caps.preview()
     }
 
-    pub fn set_shell_shortcut(&mut self, check: fn(&KeyEvent, &Tx) -> bool) {
-        self.shell_shortcut = Some(check);
-    }
-
     /// Whether this build has any way to run an engine: a download source, a trust rule for an
     /// installed version, or an explicit engine/socket override in the environment.
     pub fn engine_configured() -> bool {
@@ -681,6 +678,7 @@ impl BrowserHost {
     pub fn shutdown_sidecar(&mut self) {
         self.close_extension_popup_inner(false, false);
         let effect = self.lock_shared().step(EngineEvent::Shutdown);
+        notify_win_startup_tier_gate();
         self.preview_chunk_budget.reset_all();
         #[cfg(feature = "engine")]
         {
@@ -711,6 +709,7 @@ impl BrowserHost {
             binding
         };
         let effect = self.lock_shared().step(EngineEvent::PreserveForRelaunch);
+        notify_win_startup_tier_gate();
         self.close_extension_popup_inner(false, false);
         self.preview_chunk_budget.reset_all();
         #[cfg(feature = "engine")]
@@ -754,11 +753,11 @@ impl BrowserHost {
         self.shared_probe.load().connected
     }
 
+    // Sender caching is intentionally omitted: `run_client_forwarder` only exits on `Shutdown` or
+    // when every `client_tx` drops, so a cached clone would pin it after background disconnects.
     pub(crate) fn send(&self, msg: HostMsg) {
-        let guard = self.lock_shared();
-        if let Some(tx) = guard.outbox() {
-            tx.send(msg).ok();
-        }
+        if !self.is_connected() && matches!(msg, HostMsg::MouseMove { leave: false, .. } | HostMsg::Wheel { .. }) { return; }
+        if let Some(tx) = self.lock_shared().outbox() { tx.send(msg).ok(); }
     }
 }
 
@@ -775,6 +774,7 @@ impl Drop for BrowserHost {
             // Always advance the connection generation before closing the mux slot so any concurrent
             // connect worker either fails `EngineEvent::Attach` or rejects binding publication.
             self.lock_shared().step(EngineEvent::Shutdown);
+            notify_win_startup_tier_gate();
             self.preview_chunk_budget.reset_all();
             let binding = self.mux_binding.lock().unwrap_or_else(PoisonError::into_inner).close_and_take();
             if let Some(binding) = binding {
@@ -793,8 +793,6 @@ impl BrowserHost {
 
     /// No engine to respawn without the `engine` feature.
     pub fn recover_transient_fault(&mut self) -> bool { false }
-
     pub(crate) fn ensure_connected(&mut self) {}
-
     pub fn prepare(&mut self, _hold: std::time::Duration) {}
 }

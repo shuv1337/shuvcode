@@ -44,8 +44,9 @@ pub use draft_doc::{
 };
 pub use host::RestoreHost;
 pub use parked::{
-    ContextFile, DehydratedFile, Parked, ParkedFile, composer_holds, composer_parked,
-    draft_has_content, draft_parked, drop_shown_draft, land_inline, land_upload, park_draft, park_shown_draft,
+    ContextFile, DehydratedFile, DraftPromotion, Parked, ParkedFile, composer_holds, composer_parked,
+    draft_has_content, draft_parked, drop_shown_draft, land_inline, land_upload, park_draft,
+    park_shown_draft, promote_draft_state, prune_promoted_sessions, resolve_promoted_draft,
 };
 pub use persist::{draft_document_of, draft_documents, draft_tab_key, poll_persist_tick, poll_restore, poll_restore_debounced, poll_restore_now};
 pub use places::{Kept as KeptPlaces, flush_places, land_place, poll_places, restore_places};
@@ -706,10 +707,48 @@ pub fn show_draft(host: &mut dyn RestoreHost) -> bool {
         return false;
     }
     let old_shown = host.restore().shown.clone();
+    let has_queue_edit = old_shown.as_deref().is_some_and(|k| host.has_queue_edit(k))
+        || key.as_deref().is_some_and(|k| host.has_queue_edit(k));
     if let Some(old) = old_shown.as_deref() {
         host.park_queue_edit(old);
     }
+    let old_was_normal = host.composer_mode() == Mode::Normal;
     host.swap_composer_mode_draft(old_shown.as_deref(), key.as_deref());
+    let has_entry = |r: &Restore, k: &str| {
+        r.drafts.contains_key(k) || r.parked.contains_key(k) || r.edits.contains_key(k)
+            || r.draft_owners.contains_key(k) || r.blobs.has_any_for(k)
+    };
+    let clean_empty = old_was_normal && !has_queue_edit
+        && parked::composer_is_clean_empty(host.composer())
+        && host.attach_files().is_empty() && host.attach_paths().is_empty() && host.attach_context().is_empty()
+        && !host.quote_any() && !parked::has_any_staged() && !host.has_parked_queue_drafts()
+        && {
+            let r = host.restore();
+            old_shown.as_deref().is_none_or(|k| !has_entry(r, k))
+                && key.as_deref().is_none_or(|k| !has_entry(r, k))
+        };
+    if clean_empty {
+        let _ = host.take_quotes();
+        host.suggest_drop();
+        {
+            let r = host.restore_mut_untracked();
+            r.shown = key.clone();
+            r.shown_server = next_server;
+            r.shown_unhydrated = None;
+        }
+        let mark_unhydrated = !host.restore().hydrated()
+            && key.as_deref().is_some_and(|k| {
+                shown_composer_untouched(host, k)
+                    && !written_has_draft(host, k, host.restore().shown_server())
+            });
+        if mark_unhydrated {
+            host.restore_mut_untracked().shown_unhydrated = key.clone();
+        }
+        if let Some(next) = key.as_deref() {
+            host.resume_queue_edit(next);
+        }
+        return false;
+    }
     // The field itself (its undo history) waits for the draft to show again when non-empty.
     let edit = parked::snapshot_edit(host.composer());
     let (text, parked) = parked::take_composer_draft(host, old_shown.as_deref());

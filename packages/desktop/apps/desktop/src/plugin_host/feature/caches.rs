@@ -92,6 +92,7 @@ impl PluginHostFeature {
     /// sweeps evaluate liveness strictly against cached entries rather than cloning every subagent
     /// row across all servers.
     pub(crate) fn collect_cache_session_ids(s: &App, out: &mut std::collections::HashSet<String>) {
+        crate::plugin_host::services::timeline::collect_cache_session_ids(s, out);
         let mut insert = |id: &str| {
             if !id.is_empty() && !out.contains(id) {
                 out.insert(id.to_owned());
@@ -181,6 +182,7 @@ impl PluginHostFeature {
         let clear_code_node =
             full_rest && !s.any_other_live_window() && rune::Tracked::untracked(&s.tabs).is_empty();
         let mut pruned = ui::code_node::trim_cache(clear_code_node);
+        pruned |= crate::plugin_host::services::timeline::prune_turns_cache(s, keep, full_rest);
         let mut observers_changed = false;
         {
             let mut last_usage = plugins.last_usage.borrow_mut();
@@ -356,7 +358,9 @@ impl PluginHostFeature {
     }
 }
 
-fn shrink_map_slack<K: Eq + std::hash::Hash, V>(map: &mut std::collections::HashMap<K, V>) {
+fn shrink_map_slack<K: Eq + std::hash::Hash, V, S: std::hash::BuildHasher>(
+    map: &mut std::collections::HashMap<K, V, S>,
+) {
     if map.is_empty() {
         if map.capacity() > 0 {
             map.shrink_to_fit();
@@ -366,7 +370,9 @@ fn shrink_map_slack<K: Eq + std::hash::Hash, V>(map: &mut std::collections::Hash
     }
 }
 
-fn shrink_set_slack<T: Eq + std::hash::Hash>(set: &mut std::collections::HashSet<T>) {
+fn shrink_set_slack<T: Eq + std::hash::Hash, S: std::hash::BuildHasher>(
+    set: &mut std::collections::HashSet<T, S>,
+) {
     if set.is_empty() {
         if set.capacity() > 0 {
             set.shrink_to_fit();

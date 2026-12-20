@@ -39,7 +39,7 @@ test.each(["created", "cancelled", "replied"] as const)(
       listeners.forEach((listener) => listener({ name: event.type, details: event }))
       response.resolve(Response.json({ data: action === "created" ? [] : [form] }))
       await reading
-      expect(setup.data.session.form.list(form.sessionID)).toEqual(action === "created" ? [form] : [])
+      expect(setup.data.session.form.list(form.sessionID)).toEqual(action === "created" ? [form] : undefined)
     } finally {
       response.resolve(Response.json({ data: [] }))
       setup.dispose()

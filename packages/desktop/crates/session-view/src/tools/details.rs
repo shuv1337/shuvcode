@@ -34,7 +34,7 @@ use chrome::{
 };
 use lines::{PreparedLines, wrapped_counts};
 use tree::{TreeLine, build_tree};
-use zone::{SheetPal, zone};
+use zone::SheetPal;
 
 const RADIUS: f32 = 10.0;
 const HEADER_H: f32 = 38.0;
@@ -68,8 +68,65 @@ fn strip_key<'a>(k: &'a str, session: &str) -> Option<&'a str> {
     k.strip_prefix("execute-details:")?.strip_prefix(session)?.strip_prefix(':')
 }
 
+mod ops {
+    use opencode_kit::model::Transcript;
+    use rune::El;
+
+    use super::zone::{SheetPal, ZoneContent, ZoneSpec, zone};
+    use super::{NamedCall, calls, close_button_face, close_overlay, fold_row, on_close_press};
+    use crate::TimelineHost;
+    use crate::disclosure::Disclosures;
+    use crate::palette::Pal;
+
+    pub(super) trait DetailsOps: 'static {
+        fn active_session_id(&self) -> Option<&str>;
+        fn expanded(&self) -> &Disclosures;
+        fn expanded_mut(&mut self) -> &mut Disclosures;
+        fn transcript_source_id(&self) -> u64;
+        fn transcript_version(&self, session: &str) -> Option<u64>;
+        fn visit_transcript(&self, session: &str, f: &mut dyn FnMut(&Transcript));
+        fn reduced_motion(&self) -> bool;
+        fn close_button(&self, p: &Pal) -> El;
+        fn zone(&self, p: &Pal, sp: &SheetPal, spec: ZoneSpec<'_>, content: ZoneContent<'_>) -> El;
+        fn fold_row(&self, p: &Pal, sp: &SheetPal, key_label: (&'static str, &'static str), open: bool, toggle: String) -> El;
+        fn calls_list(&self, p: &Pal, sp: &SheetPal, key_prefix: &str, list: &[NamedCall], max_h: f32) -> El;
+        fn wrap_modal(&self, sheet: El) -> El;
+    }
+
+    const _: Option<&dyn DetailsOps> = None;
+
+    impl<S: TimelineHost> DetailsOps for S {
+        fn active_session_id(&self) -> Option<&str> { <S as TimelineHost>::active_session_id(self) }
+        fn expanded(&self) -> &Disclosures { <S as TimelineHost>::expanded(self) }
+        fn expanded_mut(&mut self) -> &mut Disclosures { <S as TimelineHost>::expanded_mut(self) }
+        fn transcript_source_id(&self) -> u64 { <S as TimelineHost>::transcript_source_id(self) }
+        fn transcript_version(&self, session: &str) -> Option<u64> {
+            <S as TimelineHost>::transcript_version(self, session)
+        }
+        fn visit_transcript(&self, session: &str, f: &mut dyn FnMut(&Transcript)) {
+            let _ = <S as TimelineHost>::with_transcript(self, session, f);
+        }
+        fn reduced_motion(&self) -> bool { <S as TimelineHost>::reduced_motion(self) }
+        fn close_button(&self, p: &Pal) -> El { close_button_face(p).on_press(on_close_press::<S>) }
+        fn zone(&self, p: &Pal, sp: &SheetPal, spec: ZoneSpec<'_>, content: ZoneContent<'_>) -> El {
+            zone(self, p, sp, spec, content)
+        }
+        fn fold_row(&self, p: &Pal, sp: &SheetPal, (key, label): (&'static str, &'static str), open: bool, toggle: String) -> El {
+            fold_row::<S>(p, sp, key, label, open, toggle)
+        }
+        fn calls_list(&self, p: &Pal, sp: &SheetPal, key_prefix: &str, list: &[NamedCall], max_h: f32) -> El {
+            calls::list(self, p, sp, key_prefix, list, max_h)
+        }
+        fn wrap_modal(&self, sheet: El) -> El { sheet.modal(true, close_overlay::<S>) }
+    }
+}
+
 /// Whether an Execute details sheet is currently mounted for the displayed session.
-pub fn is_open<S: TimelineHost>(s: &S) -> bool {
+#[inline]
+pub fn is_open<S: TimelineHost>(s: &S) -> bool { is_open_inner(s) }
+
+#[inline(never)]
+fn is_open_inner(s: &dyn ops::DetailsOps) -> bool {
     let Some(session) = s.active_session_id() else { return false };
     let mut ids = s.expanded().iter().filter_map(|k| strip_key(k, session));
     let Some(first) = ids.next() else { return false };
@@ -81,16 +138,22 @@ pub fn is_open<S: TimelineHost>(s: &S) -> bool {
         {
             return cached;
         }
-        s.with_transcript(session, |t| has_call(t, id)).unwrap_or(false)
+        let mut found = false;
+        s.visit_transcript(session, &mut |t| found = has_call(t, id));
+        found
     })
 }
 
 /// Closes the open Execute sheet on unmodified Escape before session-level Escape handlers run.
-pub fn on_key<S: TimelineHost>(s: &mut S, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+#[inline]
+pub fn on_key<S: TimelineHost>(s: &mut S, ev: &KeyEvent, _tx: &mut Tx) -> bool { on_key_inner(s, ev) }
+
+#[inline(never)]
+fn on_key_inner(s: &mut dyn ops::DetailsOps, ev: &KeyEvent) -> bool {
     if ev.key != Key::Escape || ev.mods.shift || ev.mods.ctrl || ev.mods.alt || ev.mods.cmd {
         return false;
     }
-    let open = is_open(s);
+    let open = is_open_inner(s);
     if s.expanded().iter().any(|k| k.starts_with("execute-details:")) {
         let sid = s.active_session_id().map(str::to_owned);
         s.expanded_mut().retain_for(sid.as_deref(), |k| !k.starts_with("execute-details:"));
@@ -109,6 +172,19 @@ struct Details {
     calls: Vec<NamedCall>,
 }
 
+impl Details {
+    fn heap_bytes(&self) -> usize {
+        let base = self
+            .id
+            .capacity()
+            .saturating_add(self.code.len())
+            .saturating_add(self.output.capacity())
+            .saturating_add(self.error.as_deref().map_or(0, str::len))
+            .saturating_add(self.calls.capacity().saturating_mul(std::mem::size_of::<NamedCall>()));
+        self.calls.iter().fold(base, |acc, call| acc.saturating_add(call.heap_bytes()))
+    }
+}
+
 /// The result zone's content, from what the script returned.
 enum Shown {
     /// Nothing returned (yet): the code takes the result's place.
@@ -120,6 +196,23 @@ enum Shown {
     /// A top-level array's item indices number the gutter.
     Tree { raw: Rc<str>, lines: Rc<[TreeLine]> },
     Oversized { raw: Rc<str>, first: Rc<str>, last: Rc<str>, bytes: usize },
+}
+
+impl Shown {
+    fn heap_bytes(&self, shared_error: Option<&Rc<str>>) -> usize {
+        match self {
+            Self::Nothing => 0,
+            Self::Error(lines) => lines.heap_bytes(shared_error),
+            Self::Text(lines) | Self::Json { lines, .. } => lines.heap_bytes(None),
+            Self::Tree { raw, lines } => lines.iter().fold(
+                raw.len().saturating_add(lines.len().saturating_mul(std::mem::size_of::<TreeLine>())),
+                |acc, line| acc.saturating_add(line.heap_bytes()),
+            ),
+            Self::Oversized { raw, first, last, .. } => {
+                raw.len().saturating_add(first.len()).saturating_add(last.len())
+            }
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -242,6 +335,15 @@ impl PreparedDetails {
             Shown::Nothing | Shown::Tree { .. } | Shown::Oversized { .. } => None,
         }
     }
+
+    /// Approximate heap bytes retained by this entry (including its boxed `Rc<PreparedDetails>`
+    /// payload), deduplicating `Rc<str>` buffers shared with `self.details`.
+    fn heap_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            .saturating_add(self.details.heap_bytes())
+            .saturating_add(self.shown.heap_bytes(self.details.error.as_ref()))
+            .saturating_add(self.code_lines.heap_bytes(Some(&self.details.code)))
+    }
 }
 
 /// Whether a JSON result hides text: a string with a line break or longer than a short line.
@@ -272,9 +374,26 @@ fn clear_details_cache() {
     }).unwrap_or_default();
 }
 
-fn clear_on_rest() {
+pub(super) fn clear_on_rest() {
     clear_details_cache();
     chrome::clear_char_widths();
+}
+
+/// Approximate UI-thread heap bytes retained in `DETAILS_CACHE` (`CHAR_WIDTHS` is an inline `Copy`
+/// `Cell<Option<CharWidths>>` with `0` heap bytes).
+pub(super) fn cache_bytes() -> usize {
+    DETAILS_CACHE
+        .try_with(|cell| {
+            let Ok(slot) = cell.try_borrow() else { return 0 };
+            let Some(entry) = slot.as_ref() else { return 0 };
+            entry
+                .key
+                .session
+                .capacity()
+                .saturating_add(entry.key.call_id.capacity())
+                .saturating_add(entry.prepared.as_deref().map_or(0, PreparedDetails::heap_bytes))
+        })
+        .unwrap_or(0)
 }
 
 fn ensure_details_rest_hook() {
@@ -305,15 +424,20 @@ struct Metrics {
     font_epoch: u64,
 }
 
-fn resolve_prepared<S: TimelineHost>(s: &S, session: &str, id: &str, m: &Metrics) -> Option<Rc<PreparedDetails>> {
+#[inline(never)]
+fn resolve_prepared(s: &dyn ops::DetailsOps, session: &str, id: &str, m: &Metrics) -> Option<Rc<PreparedDetails>> {
     ensure_details_rest_hook();
     let (text_w_bits, ch_bits, gutter_ch_bits) = (m.text_w.to_bits(), m.ch.to_bits(), m.gutter_ch.to_bits());
     let font_epoch = m.font_epoch;
     let web_syntax_gen = rune_kit::syntax::web_ready_generation();
-    let build = |d: Details| Rc::new(PreparedDetails::build(d, m.text_w, m.ch, m.gutter_ch));
+    let load = || {
+        let mut found = None;
+        s.visit_transcript(session, &mut |t| found = find(t, id));
+        found.map(|d| Rc::new(PreparedDetails::build(d, m.text_w, m.ch, m.gutter_ch)))
+    };
     let source = s.transcript_source_id();
     let Some(transcript_version) = s.transcript_version(session).filter(|_| source != 0) else {
-        return s.with_transcript(session, |t| find(t, id)).flatten().map(build);
+        return load();
     };
     let hit = DETAILS_CACHE.with(|cell| {
         let Ok(slot) = cell.try_borrow() else { return None };
@@ -332,7 +456,7 @@ fn resolve_prepared<S: TimelineHost>(s: &S, session: &str, id: &str, m: &Metrics
     if let Some(cached) = hit {
         return cached;
     }
-    let prepared = s.with_transcript(session, |t| find(t, id)).flatten().map(build);
+    let prepared = load();
     DETAILS_CACHE.with(|cell| {
         if let Ok(mut slot) = cell.try_borrow_mut() {
             *slot = Some(DetailsCacheEntry {
@@ -354,8 +478,24 @@ fn resolve_prepared<S: TimelineHost>(s: &S, session: &str, id: &str, m: &Metrics
     prepared
 }
 
+#[inline(never)]
+fn close_overlay_inner(s: &mut dyn ops::DetailsOps) {
+    let sid = s.active_session_id().map(str::to_owned);
+    s.expanded_mut().retain_for(sid.as_deref(), |k| !k.starts_with("execute-details:"));
+}
+
+fn close_overlay<S: TimelineHost>(s: &mut S) { close_overlay_inner(s); }
+
+fn on_close_press<S: TimelineHost>(s: &mut S, _tx: &mut Tx) { close_overlay_inner(s); }
+
 /// The open dialog, over the whole window: a scrim, and the Editor Sheet dialog.
+#[inline]
 pub fn overlay<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
+    overlay_inner(s, p, &|| cx.layout_size("zoomed").or_else(|| cx.layout_size("window")).unwrap_or([1280.0, 820.0]))
+}
+
+#[inline(never)]
+fn overlay_inner(s: &dyn ops::DetailsOps, p: &Pal, window_size: &dyn Fn() -> [f32; 2]) -> Vec<El> {
     let Some(session) = s.active_session_id() else {
         clear_details_cache();
         return Vec::new();
@@ -367,7 +507,7 @@ pub fn overlay<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
         clear_details_cache();
         return Vec::new();
     };
-    let [win_w, win_h] = cx.layout_size("zoomed").or_else(|| cx.layout_size("window")).unwrap_or([1280.0, 820.0]);
+    let [win_w, win_h] = window_size();
     let size = sheet_size(win_w, win_h);
     let Some((id, prep)) = std::iter::once(first)
         .chain(ids)
@@ -378,10 +518,6 @@ pub fn overlay<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
     };
     let d = &prep.details;
     let sp = SheetPal::new(p);
-    let close = move |s: &mut S| {
-        let sid = s.active_session_id().map(str::to_owned);
-        s.expanded_mut().retain_for(sid.as_deref(), |k| !k.starts_with("execute-details:"));
-    };
 
     let code_key = format!("execute-details-code:{session}:{id}");
     let calls_key = format!("execute-details-calls:{session}:{id}");
@@ -390,33 +526,33 @@ pub fn overlay<S: TimelineHost>(s: &S, p: &Pal, cx: &Cx<S>) -> Vec<El> {
     let calls_natural = f.calls_open.then(|| calls::natural_h(&d.calls, &|n| s.expanded().contains(&format!("{call_prefix}{n}"))));
     let h = heights(&prep, &size, &f, calls_natural);
 
-    let close_btn = close_button_face(p).on_press(move |s: &mut S, _: &mut Tx| close(s));
+    let close_btn = s.close_button(p);
     let mut body = body_frame(p, &sp, d, size.hairline, close_btn);
 
     if f.has_result {
-        body = body.child(zone(s, p, &sp, result_spec(&prep, &size, &h), result_content(&prep, p, session, id)));
+        body = body.child(s.zone(p, &sp, result_spec(&prep, &size, &h), result_content(&prep, p, session, id)));
         if f.has_code {
             body = body
                 .child(rule("code-rule", size.hairline, p))
-                .child(fold_row::<S>(p, &sp, "code-fold", opencode_i18n::t!("ui.tool.execute.code"), f.code_open, code_key));
+                .child(s.fold_row(p, &sp, ("code-fold", opencode_i18n::t!("ui.tool.execute.code")), f.code_open, code_key));
         }
     }
 
     if f.code_open {
-        body = body.child(rule("code-zone-rule", size.hairline, p)).child(zone(s, p, &sp, code_spec(&prep, &size, &h), code_content(d)));
+        body = body.child(rule("code-zone-rule", size.hairline, p)).child(s.zone(p, &sp, code_spec(&prep, &size, &h), code_content(d)));
     }
 
     if f.calls_row {
         body = body
             .child(rule("calls-rule", size.hairline, p))
-            .child(fold_row::<S>(p, &sp, "calls-fold", opencode_i18n::t!("rune.execute.calls"), f.calls_open, calls_key));
+            .child(s.fold_row(p, &sp, ("calls-fold", opencode_i18n::t!("rune.execute.calls")), f.calls_open, calls_key));
         if let Some(calls_h) = h.calls {
-            body = body.child(rule("calls-list-rule", size.hairline, p)).child(calls::list(s, p, &sp, &call_prefix, &d.calls, calls_h));
+            body = body.child(rule("calls-list-rule", size.hairline, p)).child(s.calls_list(p, &sp, &call_prefix, &d.calls, calls_h));
         }
     }
 
     let (scrim, sheet) = sheet_frame(&sp, win_w, &size, s.reduced_motion(), body);
-    vec![scrim, sheet.modal(true, close)]
+    vec![scrim, s.wrap_modal(sheet)]
 }
 
 /// A `Code` or `Calls` row toggling `toggle` in the reader's state. The section opens and shuts

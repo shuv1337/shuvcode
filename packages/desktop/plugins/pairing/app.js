@@ -31,6 +31,7 @@ module.exports = plugin.defineApp((ctx) => {
     function publish() {
         provided = Contracts.Provide("pairing", {
             screenActive: lock != null,
+            remote: typeof state.remote === "boolean" ? state.remote : null,
             results,
             request: (kind, payload) => request(kind, payload),
         });

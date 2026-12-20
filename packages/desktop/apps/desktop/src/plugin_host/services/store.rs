@@ -2,7 +2,6 @@
 //! `opencode_plugin_runtime::contracts`) and Console (the Studio output and command bar).
 
 use std::cell::{Cell, RefCell};
-use std::collections::hash_map::Entry;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::thread::LocalKey;
@@ -27,13 +26,16 @@ use crate::plugin_host::{console, vm::Vmx};
 /// Version counters by plugin then key.
 type Versions = FxHashMap<String, FxHashMap<String, u64>>;
 
+/// Ephemeral `Store.Memory` values by plugin then name.
+type MemoryValues = FxHashMap<String, FxHashMap<String, Data>>;
+
 thread_local! {
     /// Each store value's version, by plugin then key: what memos and `Changed` follow. A session
     /// value's write also moves its store's (the bare name's), which `Version` and `Changed` read.
     static VERSIONS: RefCell<Versions> = RefCell::default();
-    /// Ephemeral process-memory store values (`Store.Memory`), keyed by `(plugin, name)`: survives
+    /// Ephemeral process-memory store values (`Store.Memory`), keyed by plugin then name: survives
     /// plugin hot reload, never touches SQLite, and resets on app restart.
-    static MEMORY: RefCell<FxHashMap<(String, String), Data>> = RefCell::default();
+    static MEMORY: RefCell<MemoryValues> = RefCell::default();
     /// Dedicated version counters for `Store.Memory`, isolated from persistent `VERSIONS`.
     static MEMORY_VERSIONS: RefCell<Versions> = RefCell::default();
     /// Monotonic counter bumped on every `Store` / `Store.Memory` write so watched-signal stamps
@@ -125,6 +127,7 @@ pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str, obj: Val) -> JsRe
         _ => {
             struct ConsoleHost {
                 own: Rc<str>,
+                privileged: bool,
             }
             impl ConsoleHost {
                 fn push(&self, ctx: &mut HostCtx<'_>, level: LogLevel, args: Vec<Val>) -> JsResult<()> {
@@ -144,10 +147,16 @@ pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str, obj: Val) -> JsRe
                     self.push(ctx, LogLevel::Error, arg0)
                 }
                 fn lines(&self, _ctx: &mut HostCtx<'_>) -> JsResult<Encoded<Vec<spec::ConsoleLine>>> {
+                    if !self.privileged {
+                        return Ok(Vec::new().into());
+                    }
                     cx::read(Dep::Console);
                     with_app("Console.Lines", |app| Ok(console::lines(app).into()))
                 }
                 fn clear(&self, _ctx: &mut HostCtx<'_>) -> JsResult<()> {
+                    if !self.privileged {
+                        return Ok(());
+                    }
                     console::clear();
                     crate::plugin_host::bump();
                     Ok(())
@@ -158,6 +167,14 @@ pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str, obj: Val) -> JsRe
                     plugin_id: String,
                     source: String,
                 ) -> JsResult<Encoded<spec::ConsoleEvalResult>> {
+                    if !self.privileged {
+                        return Ok(spec::ConsoleEvalResult {
+                            ok: false,
+                            value: None,
+                            error: Some("Console.Eval requires a privileged or dev plugin tier".into()),
+                        }
+                        .into());
+                    }
                     let result = with_app("Console.Eval", |app| {
                         Ok(if !super::diag::debug_build() {
                             Err("The console's command bar runs in local and beta builds only".to_owned())
@@ -174,7 +191,9 @@ pub fn build(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: &str, obj: Val) -> JsRe
                     Ok(spec::ConsoleEvalResult { ok, value, error }.into())
                 }
             }
-            let host = Rc::new(ConsoleHost { own: vmx.half.id.clone() });
+            let privileged = vmx.half.kind == Kind::Window
+                && opencode_plugin_runtime::capabilities::is_privileged_tier(vmx.half.tier);
+            let host = Rc::new(ConsoleHost { own: vmx.half.id.clone(), privileged });
             console_binding::register(ctx, obj, spec_half(vmx.half.kind), host)
         }
     }
@@ -223,7 +242,7 @@ pub fn memory_version(plugin: &str, name: &str) -> u64 {
 
 /// Reads the current value of an ephemeral `Store.Memory` entry for `watch.rs` signal payloads.
 pub(super) fn memory_value(plugin: &str, name: &str) -> Option<Data> {
-    MEMORY.with_borrow(|m| m.get(&(plugin.to_owned(), name.to_owned())).cloned())
+    MEMORY.with_borrow(|m| m.get(plugin).and_then(|keys| keys.get(name)).cloned())
 }
 
 struct StoreHost(Rc<Vmx>);
@@ -247,8 +266,15 @@ impl store_binding::Service for StoreHost {
     }
 }
 
+fn store_owner(vmx: &Rc<Vmx>) -> Rc<str> {
+    match opencode_plugin_runtime::sources::secret_owner(&vmx.half.id, vmx.half.server.as_deref()) {
+        std::borrow::Cow::Borrowed(_) => vmx.half.id.clone(),
+        std::borrow::Cow::Owned(k) => Rc::from(k),
+    }
+}
+
 fn memory_store(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: String, initial: Val) -> JsResult<Val> {
-    let plugin = vmx.half.id.clone();
+    let plugin = store_owner(vmx);
     let default = Data::from_val(ctx, initial);
     let o = ctx.new_object(4);
     let name: Rc<str> = name.into();
@@ -263,15 +289,28 @@ fn memory_store(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: String, initial: Val
         let data = arg_data(ctx, args, 0)?;
         let changed = MEMORY.with_borrow_mut(|m| {
             // An absent value reads as the default, so only a different one is a change.
-            let entry = m.entry((p.to_string(), n.to_string()));
-            let changed = match &entry {
-                Entry::Occupied(e) => *e.get() != data,
-                Entry::Vacant(_) => def != data,
-            };
-            if changed {
-                entry.insert_entry(data);
+            let (plugin, name): (&str, &str) = (&p, &n);
+            if let Some(keys) = m.get_mut(plugin) {
+                if let Some(slot) = keys.get_mut(name) {
+                    if *slot == data {
+                        return false;
+                    }
+                    *slot = data;
+                    true
+                } else if def == data {
+                    false
+                } else {
+                    keys.insert(name.to_owned(), data);
+                    true
+                }
+            } else if def == data {
+                false
+            } else {
+                let mut keys = FxHashMap::default();
+                keys.insert(name.to_owned(), data);
+                m.insert(plugin.to_owned(), keys);
+                true
             }
-            changed
         });
         if changed {
             bump_versions(&MEMORY_VERSIONS, &p, &[&*n]);
@@ -303,7 +342,7 @@ fn finish_value(
 
 fn value(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, name: String, default: Val, per_session: bool) -> JsResult<Val> {
     use crate::plugin_host::stores;
-    let plugin = vmx.half.id.clone();
+    let plugin = store_owner(vmx);
     let default = Data::from_val(ctx, default);
     let o = ctx.new_object(4);
     let name: Rc<str> = name.into();
@@ -549,14 +588,21 @@ fn contracts(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
     // Reserve `"browser"` for the host-provided narrow contract (`UP-095-3P-CONTRACT`, official
     // `packages/plugin/src/gui/browser.ts`): third-party plugins cannot squat it and each consumer
     // gets isolated per-VM `ExperimentalBrowserTab` handles.
+    let is_privileged_contract = |id: &str| {
+        let ns = id.split('.').next().unwrap_or(id);
+        ns == "opencode" || crate::plugin_host::runtime::sources::builtin_ids().any(|b| b == ns)
+    };
     let base_provide = pin_base(ctx, obj, contracts_binding::KEY_PROVIDE, "Contracts.Provide missing")?;
-    let is_builtin_browser = vmx.half.is_builtin("browser");
+    let v_prov = vmx.clone();
     method(ctx, obj, contracts_binding::KEY_PROVIDE.as_str(), move |ctx, args| {
         let id = arg_str(ctx, args, 0)?;
-        if id == "browser" && !is_builtin_browser {
+        if id == "browser" && !v_prov.half.is_builtin("browser") {
             return Err(JsError::runtime(
                 "The built-in 'browser' contract is provided by the host and cannot be overridden.",
             ));
+        }
+        if is_privileged_contract(&id) {
+            v_prov.half.require_builtin_tier("Contracts.Provide")?;
         }
         let target = base_provide.val(ctx);
         call_fn_val(ctx, target, args.this(), &[arg_val(args, 0), arg_val(args, 1)])
@@ -571,6 +617,9 @@ fn contracts(ctx: &mut HostCtx<'_>, vmx: &Rc<Vmx>, obj: Val) -> JsResult<()> {
             return super::browser_contract::use_handle(ctx, &v_use, move |ctx, name| {
                 make_signal(ctx, &v_s, name)
             });
+        }
+        if is_privileged_contract(&id) {
+            v_use.half.require_builtin_tier("Contracts.Use")?;
         }
         let target = base_use.val(ctx);
         call_fn_val(ctx, target, args.this(), &[arg_val(args, 0)])

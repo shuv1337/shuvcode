@@ -26,6 +26,7 @@ pub fn enter<R>(app: &App, f: impl FnOnce() -> R) -> R {
     impl Drop for Restore {
         fn drop(&mut self) {
             APP.set(self.0);
+            crate::plugin_host::note_vm_entry();
         }
     }
     let _restore = Restore(APP.replace(std::ptr::from_ref(app)));
@@ -100,6 +101,7 @@ pub enum Request {
     /// A folder on a server to open a draft in (`Layout:OpenProject`).
     OpenProject { server: String, title: String },
     RunCommand { id: String, input: Option<String> },
+    ConnectServer(String),
     OpenLink { href: String, tool_sid: Option<Option<String>>, in_tool: bool },
     OpenExternal(String),
     Reveal(String),
@@ -125,7 +127,7 @@ pub enum Request {
     /// Replaces this plugin's inline model-picker badges (`Models:SetBadges`).
     SetModelBadges { vm: u64, badges: std::collections::HashMap<String, (String, bool, Option<f64>)> },
     /// Replaces this plugin's OpenCode Go usage meter in the model picker (`Models:SetGoUsage`).
-    SetGoUsage { vm: u64, go: Option<session_view::pickers::GoUsage> },
+    SetGoUsage { vm: u64, go: Option<opencode_pickers::GoUsage> },
     /// Opens or focuses a session or draft tab on any connected server (`Tabs:Open`).
     OpenTab { server: opencode_kit::servers::ServerKey, session_id: Option<String>, draft_id: Option<String>, directory: Option<String>, focus: bool },
     /// Focuses a tab by id (`Tabs:Focus`).

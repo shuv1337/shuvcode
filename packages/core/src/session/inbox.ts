@@ -1,6 +1,6 @@
 export * as SessionInbox from "./inbox.js"
 
-import { and, asc, eq, inArray, lte, or } from "drizzle-orm"
+import { and, asc, eq, inArray, or } from "drizzle-orm"
 import { absurd, Array, Context, Data, DateTime, Effect, Layer, Schema } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import {
@@ -23,6 +23,8 @@ import {
 import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
+import { SessionDoorbell } from "./doorbell.js"
+import { NotFoundError } from "./error.js"
 import { SessionEvent } from "./event.js"
 import { SessionBlob } from "./blob.js"
 import { SessionMessage } from "./message.js"
@@ -32,20 +34,6 @@ import { SessionInboxTable, SessionMessageTable, SessionPromptFenceTable, Sessio
 import { SessionHistory } from "./history.js"
 
 type DatabaseService = Database.Interface["db"]
-
-export const retireWakes = (db: DatabaseService, sessionID: SessionSchema.ID, throughSeq?: number) =>
-  db
-    .update(SessionInboxTable)
-    .set({ wake_on_restart: false })
-    .where(
-      and(
-        eq(SessionInboxTable.session_id, sessionID),
-        eq(SessionInboxTable.wake_on_restart, true),
-        throughSeq === undefined ? undefined : lte(SessionInboxTable.enqueued_seq, throughSeq),
-      ),
-    )
-    .run()
-    .pipe(Effect.orDie, Effect.asVoid)
 
 export {
   Compaction,
@@ -92,6 +80,7 @@ type PendingRef = { readonly id: SessionMessage.ID; readonly sessionID: SessionS
 type Admission<Type extends Item["type"]> = PendingRef & {
   readonly item: Item & { readonly type: Type }
   readonly revertTo?: SessionMessage.ID
+  readonly wake?: boolean
 }
 
 export class LifecycleConflict extends Schema.TaggedError<LifecycleConflict>()("SessionInbox.LifecycleConflict", {
@@ -253,7 +242,11 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     if (existing !== undefined) return existing
     const data = { inboxID: request.id, sessionID: request.sessionID, item: request.item }
     // A fence winning the enqueue transaction must roll back the revert as well.
-    const enqueue = [SessionEvent.InboxEnqueued, data] as const
+    const enqueue = [
+      SessionEvent.InboxEnqueued,
+      data,
+      request.wake ? { commit: () => SessionDoorbell.ring(db, request.sessionID) } : undefined,
+    ] as const
     const batch = request.revertTo
       ? ([
           [SessionEvent.RevertEvent.Committed, { sessionID: request.sessionID, to: request.revertTo }],
@@ -270,12 +263,15 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           ...request.item,
         }),
       ),
-      Effect.catchDefect((defect) =>
-        defect instanceof LifecycleConflict
-          ? find(db, request.id).pipe(
-              Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
-            )
-          : Effect.die(defect),
+      Effect.catchDefect(
+        (defect): Effect.Effect<Info, LifecycleConflict | NotFoundError> =>
+          defect instanceof NotFoundError
+            ? Effect.fail(defect)
+            : defect instanceof LifecycleConflict
+              ? find(db, request.id).pipe(
+                  Effect.flatMap((stored) => (stored === undefined ? Effect.fail(defect) : Effect.succeed(stored))),
+                )
+              : Effect.die(defect),
       ),
     )
     if (!matches(admitted, { ...request, type: request.item.type }))
@@ -319,7 +315,11 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     readonly sessionID: SessionSchema.ID
     readonly delivery: Delivery
     readonly revertTo?: SessionMessage.ID
+    readonly wake?: boolean
   }) {
+    const wake = input.wake ?? true
+    const coalesced = <A>(item: A) =>
+      (wake ? SessionDoorbell.ring(db, input.sessionID) : Effect.void).pipe(Effect.as(item))
     return yield* serialized(
       input.sessionID,
       Effect.gen(function* () {
@@ -333,7 +333,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           : check
         const exact = yield* find(db, input.id)
         if (exact) {
-          if (exact.type === "compaction" && exact.sessionID === input.sessionID) return exact
+          if (exact.type === "compaction" && exact.sessionID === input.sessionID) return yield* coalesced(exact)
           return yield* new LifecycleConflict({ id: input.id })
         }
         if (yield* promotedFromMessage(db, input.sessionID, input.id, input.delivery))
@@ -348,13 +348,14 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
           .pipe(Effect.orDie)
         if (pending) {
           const item = fromRow(pending)
-          if (item.type === "compaction") return item
+          if (item.type === "compaction") return yield* coalesced(item)
           return yield* Effect.die(new Error(`Expected pending compaction ${pending.id}`))
         }
         return yield* admitUnlocked({
           id: input.id,
           sessionID: input.sessionID,
           item: { type: "compaction", payload: {}, delivery: input.delivery },
+          wake,
         })
       }).pipe(admissions.withLock(input.id)),
     )
@@ -373,11 +374,15 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
   const steer = Effect.fn("SessionInbox.steer")((input: PendingRef) =>
     publishMutation(
       input,
-      bus.publish(SessionEvent.InboxDeliveryChanged, {
-        sessionID: input.sessionID,
-        inboxID: input.id,
-        delivery: "steer",
-      }),
+      bus.publish(
+        SessionEvent.InboxDeliveryChanged,
+        {
+          sessionID: input.sessionID,
+          inboxID: input.id,
+          delivery: "steer",
+        },
+        { commit: () => SessionDoorbell.ring(db, input.sessionID) },
+      ),
     ),
   )
 
@@ -434,6 +439,15 @@ export const projectAdmitted = Effect.fn("SessionInbox.projectAdmitted")(functio
   // Another Session may have fenced the ID after this Session's historical DELETE.
   if (yield* findFence(db, request.id, request.sessionID))
     return yield* Effect.die(new LifecycleConflict({ id: request.id }))
+  // Abort the publish transaction with NotFoundError (via defect channel, matching LifecycleConflict)
+  // if the Session was removed concurrently, instead of dying on the session_inbox foreign-key constraint.
+  const session = yield* db
+    .select({ id: SessionTable.id })
+    .from(SessionTable)
+    .where(eq(SessionTable.id, request.sessionID))
+    .get()
+    .pipe(Effect.orDie)
+  if (session === undefined) return yield* Effect.die(new NotFoundError({ sessionID: request.sessionID }))
   const message = yield* db
     .select({ id: SessionMessageTable.id })
     .from(SessionMessageTable)
@@ -570,10 +584,7 @@ export const listPromotable = Effect.fn("SessionInbox.listPromotable")(function*
     })
     .from(SessionInboxTable)
     .where(
-      and(
-        inArray(SessionInboxTable.session_id, sessionIDs),
-        inArray(SessionInboxTable.type, ["user", "synthetic"]),
-      ),
+      and(inArray(SessionInboxTable.session_id, sessionIDs), inArray(SessionInboxTable.type, ["user", "synthetic"])),
     )
     .orderBy(asc(SessionInboxTable.enqueued_seq))
     .all()
@@ -665,6 +676,13 @@ export function plan(pending: ReadonlyArray<Promotion>, reach: Reach): Boundary 
   if (isPrompt(queued)) return reach === "input" ? { _tag: "Promote", items: [queued] } : { _tag: "Parked" }
   return reach === "steer" ? { _tag: "Parked" } : { _tag: "Control", item: queued }
 }
+
+/** Whether a drain has work at this boundary. */
+export const drainable = (boundary: Boundary) => boundary._tag === "Control" || boundary._tag === "Promote"
+
+/** The item this boundary handles first, if any. */
+export const head = (boundary: Boundary): Promotion | undefined =>
+  boundary._tag === "Control" ? boundary.item : boundary._tag === "Promote" ? boundary.items[0] : undefined
 
 const kind = (type: Item["type"]): "prompt" | "control" => {
   switch (type) {

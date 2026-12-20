@@ -57,7 +57,8 @@ service.step = function (state, e) {
     if (e.type === "failed") {
         return advance(state, [{ type: "reject", call: active.call, message: e.message }]);
     }
-    return advance(state, [{ type: "resolve", call: active.call, value: e.stdout === "true" }]);
+    state.remote = e.stdout === "true";
+    return advance(state, [{ type: "resolve", call: active.call, value: state.remote }]);
 };
 
 module.exports = service;

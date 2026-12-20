@@ -14,3 +14,6 @@ packages/core/test/env-secret.test.ts:generic-api-key:206
 services/site/src/docs/content/console/api/management.mdx:generic-api-key:108
 services/site/src/docs/content/console/api/management.mdx:generic-api-key:109
 services/site/src/docs/content/console/api/management.mdx:generic-api-key:423
+
+# Rust tracked epoch copy (key.tracked_epoch.0 = epoch_after.0).
+packages/desktop/apps/desktop/src/shell/memory_reclaim/keep.rs:generic-api-key:101

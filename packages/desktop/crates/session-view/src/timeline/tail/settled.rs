@@ -1,6 +1,7 @@
 //! Settled turn footers (`settled_tail`) and shared footer widgets for `TurnTail` / `TurnFooter`.
 
 use opencode_kit::model::{Message, Part, Transcript};
+use opencode_ui::virtual_key::with_prefixed_key;
 use rune::{El, Tx, row, text};
 
 use super::super::parts::{META, reply_meta, settled_hover, sources_of};
@@ -55,8 +56,8 @@ pub(super) fn footer<S: TimelineHost>(
 #[allow(clippy::too_many_arguments)]
 pub fn settled_tail<S: TimelineHost>(s: &S, p: &Pal, t: &Transcript, reply: Option<usize>, anchor: usize, interrupted: bool, sources: bool, keep_copy: bool) -> El {
     let prompt = t.messages[..=anchor].iter().rev().find(|m| matches!(m, Message::User { .. } | Message::Note { .. }));
-    let key = format!("tail-{}", prompt.unwrap_or(&t.messages[anchor]).id());
-    sealed_row(s, p, t, &key, reply, anchor, interrupted, sources, keep_copy, 0.0)
+    let id = prompt.unwrap_or(&t.messages[anchor]).id();
+    with_prefixed_key("tail-", id, |key| sealed_row(s, p, t, key, reply, anchor, interrupted, sources, keep_copy, 0.0))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -74,7 +75,7 @@ pub(in crate::timeline) fn sealed_row<S: TimelineHost>(
     let (y, height) = super::geometry(t, reply, sources.is_some(), interrupted, extra);
     let h = if reply.is_none() { height } else { y + COPY };
     let mut lane = rune::el().w_full().h(h).frame_motion(INSTANT).opacity_motion(INSTANT)
-        .hover_group_shared(settled_hover(hover_id)).hover_group_focus().hover_motion(INSTANT, INSTANT);
+        .hover_group_shared(settled_hover(hover_id)).hover_group_focus();
     if let Some((f, key, _)) = sealing {
         let activity = f.activity.borrow();
         let drawn = f.working.is_visible_for(key);
@@ -97,11 +98,16 @@ pub(in crate::timeline) fn sealed_row<S: TimelineHost>(
 /// The 20 pt Copy icon button: wired for press when `enabled`, inert placeholder while hidden so
 /// its fade stays bound on the active lane.
 pub(super) fn copy_button<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, enabled: bool, turn: Option<usize>) -> El {
-    let copy_key = format!("copy-{id}");
     let button = row().key("copy").role("button").label_static(opencode_i18n::t!("ui.message.copyResponse"))
-        .size(COPY, COPY).center().radius(4.0)
-        .child(crate::copied::glyph(s, &copy_key, COPY_GLYPH, p.icon_muted));
-    if enabled { copy_press(s, p, button, session, id, copy_key, turn) } else { button.inert().a11y_hidden() }
+        .size(COPY, COPY).center().radius(4.0);
+    if enabled {
+        let copy_key = format!("copy-{id}");
+        let button = button.child(crate::copied::glyph(s, &copy_key, COPY_GLYPH, p.icon_muted));
+        copy_press(s, p, button, session, id, copy_key, turn)
+    } else {
+        let glyph = with_prefixed_key("copy-", id, |key| crate::copied::glyph(s, key, COPY_GLYPH, p.icon_muted));
+        button.child(glyph).inert().a11y_hidden()
+    }
 }
 
 /// The footer's "Model · 1s", faint, with optional sent-time tooltip on duration (`opencode#67995`).
@@ -132,22 +138,35 @@ fn copy_press<S: TimelineHost>(s: &S, p: &Pal, button: El, session: &str, id: &s
         None => button.label_static(label),
     };
     button.help(label).help_above().help_open(done)
-        .focus_inset(p).hover(p.hover).press(p.pressed).hover_motion(INSTANT, INSTANT)
+        .focus_inset(p).hover(p.hover).press(p.pressed)
         .on_press(move |s: &mut S, tx: &mut Tx| {
             if s.line_hold().is_draining(&session, &id) || s.working_state().waiting_for_reply(&session, &id) { return; }
             let copied = s
                 .with_transcript(&session, |t| {
                     t.messages.iter().find(|m| m.id() == id).and_then(|m| match m {
-                        Message::Assistant(a) => Some(
-                            a.parts
-                                .iter()
-                                .filter_map(|part| match part {
-                                    Part::Text { text } => Some(text.as_cow()),
-                                    _ => None,
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n\n"),
-                        ),
+                        Message::Assistant(a) => {
+                            let (count, bytes) = a.parts.iter().fold((0usize, 0usize), |(n, len), part| match part {
+                                Part::Text { text } => (n + 1, len.saturating_add(text.len())),
+                                _ => (n, len),
+                            });
+                            let mut texts = a.parts.iter().filter_map(|part| match part {
+                                Part::Text { text } => Some(text),
+                                _ => None,
+                            });
+                            let out = if count <= 1 {
+                                texts.next().map_or_else(String::new, |text| text.as_cow().into_owned())
+                            } else {
+                                let mut out = String::with_capacity(bytes.saturating_add((count - 1).saturating_mul(2)));
+                                for (idx, text) in texts.enumerate() {
+                                    if idx > 0 {
+                                        out.push_str("\n\n");
+                                    }
+                                    out.push_str(&text.as_cow());
+                                }
+                                out
+                            };
+                            Some(out)
+                        }
                         _ => None,
                     })
                 })
