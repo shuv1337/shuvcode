@@ -164,10 +164,12 @@ export const make = Effect.fn("Session.make")(function* () {
     Effect.uninterruptible,
   )
   // A fence that cancels a pending row frees a held subagent report the same way cancelInbox does.
-  const fencePrompt = Effect.fn("Session.fencePrompt")((sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) =>
-    mutateInbox(sessionID, inboxID, admission.fence).pipe(
-      Effect.tap(() => execution.recheckSubagentReports?.() ?? Effect.void),
-    ),
+  const fencePrompt = Effect.fn("Session.fencePrompt")(
+    (sessionID: SessionSchema.ID, inboxID: SessionMessage.ID) =>
+      mutateInbox(sessionID, inboxID, admission.fence).pipe(
+        Effect.tap(() => execution.recheckSubagentReports?.() ?? Effect.void),
+      ),
+    Effect.uninterruptible,
   )
   const steerInbox = Effect.fn("Session.steerInbox")(function* (
     sessionID: SessionSchema.ID,
