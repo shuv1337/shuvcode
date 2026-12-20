@@ -94,7 +94,9 @@ impl App {
 
     /// What the palette lists: the enabled commands less the hidden ones.
     pub fn palette_commands(&self) -> Vec<Command> {
-        self.commands().into_iter().filter(|c| !c.hidden).collect()
+        // shuv1337 fork: Home stays hidden as upstream has it, except with All hosts offered.
+        let home = crate::view::home::all_hosts::offered(self);
+        self.commands().into_iter().filter(|c| !c.hidden || (home && c.id == "home")).collect()
     }
 
     /// Every command, offered here or not, as Desktop's `command.catalog` remembers them:
@@ -272,11 +274,12 @@ pub fn register_shell_commands(b: &mut KernelBuilder<App>) {
             .section("session"),
     );
     // `titlebar.tsx:428-434`: hidden from the palette; its key and Settings keep it.
-    // shuv1337 fork: with All hosts offered, it is listed in the palette.
+    // shuv1337 fork: `App::palette_commands` lists it with All hosts offered. It stays enabled
+    // either way, so a plugin's `Commands.Run("home")` runs for single-host users too.
     b.add_command(
         CommandEntry::<App>::from_key("home", opencode_i18n::key!("home.title"), order::HOME, |s, tx| s.open_home(tx))
             .bind_id(Bind::Home.id())
-            .when(crate::view::home::all_hosts::offered),
+            .hidden(),
     );
     // `titlebar.tsx:148-160`.
     b.add_command(
