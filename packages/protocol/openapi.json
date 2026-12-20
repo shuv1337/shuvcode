@@ -20723,6 +20723,14 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "missedRuns": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "lastMissedAt": {
+            "type": "number"
+          },
           "timeout": {
             "$ref": "#/components/schemas/Automation.Duration"
           },

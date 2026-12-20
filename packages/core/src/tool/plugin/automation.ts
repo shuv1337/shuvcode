@@ -30,6 +30,10 @@ export const View = Schema.Struct({
   action: Automation.Action,
   lastOutput: Schema.String.pipe(optional),
   unavailableRuns: Schema.Number.pipe(optional),
+  missedRuns: Schema.Number.annotate({
+    description: "Scheduled slots skipped because a run started late or ran past its next slot.",
+  }).pipe(optional),
+  lastMissedAt: Schema.String.pipe(optional),
   state: Schema.Json.pipe(optional),
 })
 export type View = typeof View.Type
@@ -220,6 +224,8 @@ function summary(view: View) {
     view.sessionID && `created by ${view.sessionID}`,
     view.lastOutput && `output: ${JSON.stringify(clip(view.lastOutput))}`,
     view.unavailableRuns && `unavailable ${view.unavailableRuns} ${view.unavailableRuns === 1 ? "run" : "runs"}`,
+    view.missedRuns &&
+      `missed ${view.missedRuns} ${view.missedRuns === 1 ? "run" : "runs"}${view.lastMissedAt ? ` (last ${view.lastMissedAt})` : ""}`,
   ]
     .filter(Boolean)
     .join(", ")
@@ -292,6 +298,8 @@ function toView(info: Automation.Info): View {
     lastOutcome: info.lastOutcome,
     lastOutput: info.lastOutput,
     unavailableRuns: info.unavailableRuns,
+    missedRuns: info.missedRuns,
+    lastMissedAt: local(info.lastMissedAt),
     state: info.state,
   }
 }

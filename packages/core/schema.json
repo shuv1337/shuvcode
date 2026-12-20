@@ -1,8 +1,8 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "0f92a494-4ebf-414d-903f-e8fda7168f0f",
-  "prevIds": ["d3461ce2-dcc0-42ce-ac5a-4b2ed2fdc592"],
+  "id": "9e148a9f-578d-435b-bc16-6a7fe563d62e",
+  "prevIds": ["0f92a494-4ebf-414d-903f-e8fda7168f0f"],
   "ddl": [
     {
       "name": "account_state",
@@ -611,6 +611,26 @@
       "default": "0",
       "generated": null,
       "name": "unavailable_runs",
+      "entityType": "columns",
+      "table": "automation"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "missed_runs",
+      "entityType": "columns",
+      "table": "automation"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "last_missed_at",
       "entityType": "columns",
       "table": "automation"
     },

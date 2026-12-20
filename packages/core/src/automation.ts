@@ -292,6 +292,8 @@ const toInfo = (record: Record, running: boolean): Info => ({
   lastOutcome: record.history.lastOutcome,
   lastOutput: record.history.lastOutput,
   ...(record.history.unavailableRuns > 0 && { unavailableRuns: record.history.unavailableRuns }),
+  ...(record.history.missedRuns > 0 && { missedRuns: record.history.missedRuns }),
+  lastMissedAt: optionalTime(record.history.lastMissedAt),
   timeout: record.timeout,
   ...(running && { running }),
   state: record.state ?? undefined,
@@ -507,13 +509,32 @@ const layer = Layer.effect(
     const apply = (id: ID, change: (current: Record) => Record | undefined) =>
       transition(id, (current) => Effect.succeed(change(current)))
 
+    /**
+     * Warns when settling `run` moved a repeating timer past `missed` slots it never ran. A retry the automation
+     * deferred itself (automations off, a failed prompt, an unavailable tool) already recorded why, so it stays quiet.
+     */
+    const warnMissed = (record: Record, run: Run, missed: number, ended: number) => {
+      const lifecycle = record.schedule.lifecycle
+      if (missed === 0 || run.due === undefined || (lifecycle._tag === "Active" && lifecycle.retryAt !== undefined))
+        return Effect.void
+      return Effect.logWarning("automation missed scheduled runs", {
+        automationID: record.id,
+        missedRuns: missed,
+        dueAt: run.due,
+        endedAt: ended,
+        gapMs: ended - run.due,
+      })
+    }
+
     const settle = (record: Record, run: Run, outcome: AutomationLifecycle.Outcome) =>
       Effect.gen(function* () {
         let recoveredRuns: number | undefined
+        let missed = 0
         const settled = yield* apply(record.id, (current) => {
           const next = AutomationLifecycle.settle(current, run, outcome)
           if (next !== undefined && current.history.unavailableRuns > 0 && next.history.unavailableRuns === 0)
             recoveredRuns = current.history.unavailableRuns
+          if (next !== undefined) missed = next.history.missedRuns - current.history.missedRuns
           return next
         })
         if (recoveredRuns !== undefined)
@@ -521,6 +542,7 @@ const layer = Layer.effect(
             automationID: record.id,
             consecutiveRuns: recoveredRuns,
           })
+        yield* warnMissed(record, run, missed, outcome.ended)
         return settled
       })
 
@@ -651,6 +673,7 @@ const layer = Layer.effect(
       const ended = yield* Clock.currentTimeMillis
       let runs = 0
       let escalated = false
+      let missed = 0
       const settled = yield* apply(record.id, (current) => {
         const consecutive = current.history.unavailableRuns + 1
         escalated = consecutive > UNAVAILABLE_GRACE_RUNS
@@ -676,10 +699,14 @@ const layer = Layer.effect(
                 note: { lastOutcome: "skipped", lastOutput: `skipped: ${outcome.error}` },
               },
         )
-        if (next) runs = next.history.unavailableRuns
+        if (next) {
+          runs = next.history.unavailableRuns
+          missed = next.history.missedRuns - current.history.missedRuns
+        }
         return next
       })
       if (!settled) return
+      yield* warnMissed(record, run, missed, ended)
       if (runs === 1)
         yield* Effect.logWarning("automation skipped: tool unavailable", {
           automationID: record.id,

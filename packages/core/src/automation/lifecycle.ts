@@ -15,6 +15,8 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 /** A run this far past its due time is marked late. A slot this late after its automation expired never runs. */
 export const LATE_AFTER = MINUTE
+/** Cron slots counted per catch-up. Each step costs a Cron.next call, so a longer gap counts as this many. */
+export const MISSED_CRON_LIMIT = 1_000
 
 /** A watch's resume point. Null means from now, with no replay. */
 const Cursor = Schema.NullOr(Schema.String)
@@ -58,6 +60,10 @@ export type History = {
   readonly failures: number
   /** Consecutive code runs skipped because a referenced tool was unavailable. */
   readonly unavailableRuns: number
+  /** Scheduled slots a repeating timer moved past without running, because a run started late or ran long. */
+  readonly missedRuns: number
+  /** When a run last moved the schedule past slots it never ran. */
+  readonly lastMissedAt?: number
   readonly lastRunAt?: number
   readonly lastOutcome?: Automation.Outcome
   readonly lastOutput?: string
@@ -214,6 +220,8 @@ export const decode = (row: Row): Result.Result<Record, string> => {
       runCount: row.run_count,
       failures: row.failures,
       unavailableRuns: row.unavailable_runs,
+      missedRuns: row.missed_runs,
+      ...(row.last_missed_at !== null && { lastMissedAt: row.last_missed_at }),
       ...(row.last_run_at !== null && { lastRunAt: row.last_run_at }),
       ...(columns.success.last_outcome !== null && { lastOutcome: columns.success.last_outcome }),
       ...(row.last_output !== null && { lastOutput: row.last_output }),
@@ -273,6 +281,8 @@ export const encode = (record: Record) => {
     run_count: record.history.runCount,
     failures: record.history.failures,
     unavailable_runs: record.history.unavailableRuns,
+    missed_runs: record.history.missedRuns,
+    last_missed_at: record.history.lastMissedAt ?? null,
     last_run_at: record.history.lastRunAt ?? null,
     last_outcome: record.history.lastOutcome ?? null,
     last_output: record.history.lastOutput ?? null,
@@ -304,7 +314,7 @@ export const create = (
   directory: input.directory,
   ...definition(input),
   state: input.state,
-  history: { runCount: 0, failures: 0, unavailableRuns: 0 },
+  history: { runCount: 0, failures: 0, unavailableRuns: 0, missedRuns: 0 },
   created: now,
   updated: now,
   schedule: started(input.plan),
@@ -376,10 +386,14 @@ export const settle = (current: Record, run: Run, outcome: Outcome): Record | un
   const status = current.schedule.lifecycle._tag
   if (current.history.runCount !== run.runCount || status === "Done") return undefined
   if (status === "Paused" && outcome.ran === undefined) return undefined
-  const history = noted(current.history, outcome.note, outcome.failures, outcome.unavailable)
   const schedule = isDeepStrictEqual(current.schedule.trigger, run.trigger)
     ? advance(current, run, outcome.ended, outcome.done === true, status)
     : held(current.schedule, status)
+  // A pause while the run was in flight stops the schedule, so the slots it passes are not missed.
+  const missed = status === "Active" ? skipped(current, schedule) : 0
+  const recorded = noted(current.history, outcome.note, outcome.failures, outcome.unavailable)
+  const history =
+    missed === 0 ? recorded : { ...recorded, missedRuns: recorded.missedRuns + missed, lastMissedAt: outcome.ended }
   return {
     ...current,
     state: outcome.state !== undefined && isDeepStrictEqual(current.state, run.state) ? outcome.state : current.state,
@@ -387,6 +401,26 @@ export const settle = (current: Record, run: Run, outcome: Outcome): Record | un
     updated: outcome.updated ?? current.updated,
     schedule: outcome.retryAt === undefined ? schedule : retried(schedule, outcome.retryAt),
   }
+}
+
+/**
+ * Slots strictly between the one `current` had pending and the one `next` moved to: those a late or long run skipped.
+ * Zero unless a repeating timer advanced.
+ */
+const skipped = (current: Record, next: Schedule) => {
+  const from = nextDue(current.schedule)
+  const to = nextDue(next)
+  if (from === undefined || to === undefined || to <= from) return 0
+  const trigger = current.schedule.trigger
+  if (trigger.type === "every") return Math.round((to - from) / millis(trigger.every)) - 1
+  if (trigger.type !== "cron") return 0
+  const cron = Cron.parseUnsafe(trigger.cron, current.tz)
+  const count = (at: number, missed: number): number => {
+    if (missed === MISSED_CRON_LIMIT) return missed
+    const following = nextCron(cron, at)
+    return following === undefined || following >= to ? missed : count(following, missed + 1)
+  }
+  return count(from, 0)
 }
 
 const retried = (schedule: Schedule, retryAt: number): Schedule => {

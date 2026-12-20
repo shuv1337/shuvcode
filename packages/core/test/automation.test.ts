@@ -1,11 +1,26 @@
 import { describe, expect } from "bun:test"
 import { FileSystem } from "@opencode/core/filesystem"
-import { Clock, DateTime, Deferred, Effect, Fiber, Latch, Layer, Queue, Schedule, Schema, Stream, Logger, Option } from "effect"
+import {
+  Clock,
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  Latch,
+  Layer,
+  Queue,
+  Schedule,
+  Schema,
+  Stream,
+  Logger,
+  Option,
+} from "effect"
 import { TestClock } from "effect/testing"
 import { eq, sql } from "drizzle-orm"
 import { Agent } from "@opencode/core/agent"
 import { App } from "@opencode/core/app"
 import { Automation } from "@opencode/core/automation"
+import { AutomationLifecycle } from "@opencode/core/automation/lifecycle"
 import { AutomationTable } from "@opencode/core/automation/sql"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -1476,6 +1491,85 @@ describe("Automation", () => {
     }),
   )
 
+  it.effect("counts the slots downtime skipped, warns once, and lists them", () =>
+    Effect.gen(function* () {
+      yield* setTime("2026-10-26T12:00:00Z")
+      const automations = yield* setup()
+      const interval = yield* automations.create({
+        sessionID,
+        name: "poll",
+        trigger: every("10 minutes"),
+        action: prompt("poll"),
+      })
+      const cron = yield* automations.create({
+        sessionID,
+        name: "report",
+        trigger: { type: "cron", cron: "*/10 * * * *" },
+        action: prompt("report"),
+      })
+      expect(yield* automations.get(interval.id)).not.toHaveProperty("missedRuns")
+      expect((yield* automations.get(interval.id)).lastMissedAt).toBeUndefined()
+
+      // Due at 12:10; 12:20 through 13:00 pass while nothing runs.
+      yield* setTime("2026-10-26T13:05:00Z")
+      yield* automations.tick.pipe(Effect.provide(captureWarnings))
+      const resumedAt = Date.parse("2026-10-26T13:05:00Z")
+      const dueAt = Date.parse("2026-10-26T12:10:00Z")
+      for (const automation of [interval, cron]) {
+        const info = yield* automations.get(automation.id)
+        expect(info).toMatchObject({ runCount: 1, lastOutcome: "late", missedRuns: 5 })
+        expect(iso(info.lastMissedAt)).toBe("2026-10-26T13:05:00.000Z")
+        expect(iso(info.nextDueAt)).toBe("2026-10-26T13:10:00.000Z")
+      }
+      // The two runs share the tick, so their warnings may arrive in either order.
+      expect(loggedWarnings).toHaveLength(2)
+      for (const automation of [interval, cron])
+        expect(loggedWarnings).toContainEqual([
+          "automation missed scheduled runs",
+          { automationID: automation.id, missedRuns: 5, dueAt, endedAt: resumedAt, gapMs: resumedAt - dueAt },
+        ])
+
+      // An on-time run adds nothing and stays quiet.
+      loggedWarnings.length = 0
+      yield* deliver
+      yield* setTime("2026-10-26T13:10:00Z")
+      yield* automations.tick.pipe(Effect.provide(captureWarnings))
+      expect(loggedWarnings).toEqual([])
+      expect((yield* automations.list({ sessionID })).map((info) => [info.runCount, info.missedRuns])).toEqual([
+        [2, 5],
+        [2, 5],
+      ])
+      const { db } = yield* Database.Service
+      expect(
+        yield* db
+          .select({ missed: AutomationTable.missed_runs, at: AutomationTable.last_missed_at })
+          .from(AutomationTable)
+          .where(eq(AutomationTable.id, interval.id))
+          .get()
+          .pipe(Effect.orDie),
+      ).toEqual({ missed: 5, at: resumedAt })
+    }),
+  )
+
+  it.effect("counts at most a bounded number of cron slots per catch-up", () =>
+    Effect.gen(function* () {
+      yield* setTime("2026-10-26T12:00:00Z")
+      const automations = yield* setup()
+      const automation = yield* automations.create({
+        sessionID,
+        name: "minutely",
+        trigger: { type: "cron", cron: "* * * * *" },
+        action: prompt("tick"),
+      })
+      yield* setTime("2026-10-28T12:00:30Z")
+      yield* automations.tick
+      expect(yield* automations.get(automation.id)).toMatchObject({
+        runCount: 1,
+        missedRuns: AutomationLifecycle.MISSED_CRON_LIMIT,
+      })
+    }),
+  )
+
   it.effect("skips a run while the previous prompt is unconsumed", () =>
     Effect.gen(function* () {
       const automations = yield* setup()
@@ -1794,16 +1888,20 @@ describe("Automation", () => {
       expect(toggle.reads).toBe(reads)
 
       // Once automations are enabled and the hour has passed, the missed slot runs once, late, and keeps the phase.
+      // The slots it skipped are counted, without a warning: the deferral already recorded why.
       toggle.on = true
       yield* TestClock.adjust("2 minutes")
-      yield* automations.tick
+      yield* automations.tick.pipe(Effect.provide(captureWarnings))
       expect(yield* pendingIDs).toEqual([SessionMessage.ID.make(`msg_${id}_1`)])
       expect(yield* automations.get(id)).toMatchObject({
         status: "active",
         runCount: 1,
         lastOutcome: "late",
         nextDueAt: DateTime.makeUnsafe(63 * 60_000),
+        missedRuns: 61,
+        lastMissedAt: DateTime.makeUnsafe(62 * 60_000),
       })
+      expect(loggedWarnings).toEqual([])
     }),
   )
 
@@ -2454,6 +2552,73 @@ describe("Automation", () => {
           state: { replies: 5 },
         })
         expect(yield* failures(automation.id)).toBe(0)
+      }),
+    )
+
+    it.effect("counts the slots a run that outlasts its interval skips, and warns when it ends", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const automation = yield* automations.create({
+          sessionID,
+          name: "thread",
+          trigger: every("1 minute"),
+          action: code(`const t = await tools.slack.read_thread({}); return { state: { replies: t.replies } }`),
+        })
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        readGate = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        yield* TestClock.adjust("1 minute")
+        const tick = yield* automations.tick.pipe(
+          Effect.provide(captureWarnings),
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Deferred.await(entered)
+        // The tool call hangs past four more slots, as a stuck MCP call would with no automation timeout.
+        yield* TestClock.adjust("270 seconds")
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(tick)
+
+        const info = yield* automations.get(automation.id)
+        expect(info).toMatchObject({ status: "active", runCount: 1, lastOutcome: "fired", missedRuns: 4 })
+        expect(iso(info.lastMissedAt)).toBe(new Date(330_000).toISOString())
+        expect(iso(info.nextDueAt)).toBe(new Date(360_000).toISOString())
+        expect(loggedWarnings).toEqual([
+          [
+            "automation missed scheduled runs",
+            { automationID: automation.id, missedRuns: 4, dueAt: 60_000, endedAt: 330_000, gapMs: 270_000 },
+          ],
+        ])
+      }),
+    )
+
+    it.effect("counts no missed slots for a run that ends after the automation was paused", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const automation = yield* automations.create({
+          sessionID,
+          name: "thread",
+          trigger: every("1 minute"),
+          action: code(`const t = await tools.slack.read_thread({}); return { state: { replies: t.replies } }`),
+        })
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        readGate = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        yield* TestClock.adjust("1 minute")
+        const tick = yield* automations.tick.pipe(
+          Effect.provide(captureWarnings),
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Deferred.await(entered)
+        yield* automations.pause(automation.id)
+        yield* TestClock.adjust("270 seconds")
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(tick)
+
+        const info = yield* automations.get(automation.id)
+        expect(info).toMatchObject({ status: "paused", runCount: 1, lastOutcome: "fired" })
+        expect(info).not.toHaveProperty("missedRuns")
+        expect(info.lastMissedAt).toBeUndefined()
+        expect(loggedWarnings).toEqual([])
       }),
     )
 

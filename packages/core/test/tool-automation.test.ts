@@ -411,6 +411,31 @@ describe("AutomationTools", () => {
     }),
   )
 
+  it.effect("surfaces missed scheduled runs in View output and text summaries", () =>
+    Effect.gen(function* () {
+      const { registry, rows } = yield* setup()
+      const created = yield* run(registry, "automation_create", {
+        name: "watch",
+        trigger: { type: "every", every: "1 minute" },
+        action: { type: "prompt", prompt: "check" },
+      })
+      const current = rows.get(created.id)!
+      expect(yield* direct(registry, "automation_list", {})).not.toContain("missed")
+      rows.set(created.id, {
+        ...current,
+        tz: "UTC",
+        missedRuns: 1_200,
+        lastMissedAt: DateTime.makeUnsafe(Date.parse("2026-12-14T21:48:00Z")),
+      })
+      expect(yield* run(registry, "automation_list", {})).toMatchObject({
+        automations: [{ id: created.id, missedRuns: 1_200, lastMissedAt: "2026-12-14T21:48:00.000+00:00" }],
+      })
+      expect(yield* direct(registry, "automation_list", {})).toContain(
+        "missed 1200 runs (last 2026-12-14T21:48:00.000+00:00)",
+      )
+    }),
+  )
+
   it.effect("formats every trigger and action variant in text summaries", () =>
     Effect.gen(function* () {
       const { registry } = yield* setup()
