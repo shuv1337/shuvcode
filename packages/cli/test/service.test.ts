@@ -229,6 +229,14 @@ test("service config manages environment variables", async () => {
   }
 })
 
+test("the service drops inherited GitHub tokens unless its saved environment sets them", () => {
+  const inherited = { PATH: "/bin", GH_TOKEN: "stale", GITHUB_TOKEN: "stale" }
+  expect(ServiceConfig.inheritedGitHubTokens(inherited, undefined)).toEqual(["GH_TOKEN", "GITHUB_TOKEN"])
+  expect(ServiceConfig.inheritedGitHubTokens(inherited, { GH_TOKEN: "saved" })).toEqual(["GITHUB_TOKEN"])
+  expect(ServiceConfig.inheritedGitHubTokens(inherited, { GH_TOKEN: "saved", GITHUB_TOKEN: "saved" })).toEqual([])
+  expect(ServiceConfig.inheritedGitHubTokens({ PATH: "/bin", GH_HOST: "github.example.com" }, {})).toEqual([])
+})
+
 test("saved service environment cannot move the registration's state directory", async () => {
   expect(ServiceConfig.processEnv(undefined)).toBeUndefined()
   expect(ServiceConfig.processEnv({ XDG_STATE_HOME: "/custom/state", XDG_DATA_HOME: "/custom/data", A: "1" })).toEqual({

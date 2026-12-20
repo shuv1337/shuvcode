@@ -155,6 +155,16 @@ export function processEnv(env: Info["env"]) {
   return rest
 }
 
+/**
+ * GitHub tokens the service inherited from whatever launched it: a login shell, a terminal multiplexer, Desktop. The
+ * service outlives that environment, so an exported token goes stale while it keeps handing it to every tool shell and
+ * terminal, where `gh` then fails with 401 instead of using its own login. The service drops these unless its saved
+ * environment sets them (`shuvcode service set env GH_TOKEN <token>`), which is how to keep one on purpose.
+ */
+export function inheritedGitHubTokens(inherited: Readonly<Record<string, string | undefined>>, saved: Info["env"]) {
+  return ["GH_TOKEN", "GITHUB_TOKEN"].filter((key) => inherited[key] !== undefined && saved?.[key] === undefined)
+}
+
 export const registrationFile = Effect.fnUntraced(function* () {
   const { file, legacyRegistrationFiles } = yield* paths
   yield* Effect.forEach(legacyRegistrationFiles, (legacy) => migrateRegistration(legacy, file))

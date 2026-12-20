@@ -77,6 +77,12 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
+      if (options.mode === "service") {
+        const dropped = ServiceConfig.inheritedGitHubTokens(process.env, config.env)
+        dropped.forEach(unsetEnvEverywhere)
+        if (dropped.length > 0)
+          yield* Effect.logInfo("dropped inherited GitHub tokens from the service environment", { keys: dropped })
+      }
       // Older Desktop builds launch the service without its saved environment. This covers variables read at runtime;
       // startup-only ones such as NODE_EXTRA_CA_CERTS must already be in the spawn environment.
       Object.assign(process.env, ServiceConfig.processEnv(config.env))
