@@ -15,7 +15,7 @@ use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use super::{AssetJson, DEFAULT, Info, ThemeSource, Tokens};
+use super::{AssetJson, BASE, FORK_THEMES, Info, ThemeSource, Tokens, picker_order, static_entries};
 
 include!(concat!(env!("OUT_DIR"), "/themes_index.rs"));
 
@@ -78,8 +78,8 @@ fn load() -> Option<Arc<str>> {
 }
 
 pub(super) fn initial_desktop() -> Vec<Arc<Info>> {
-    std::iter::once(Arc::new(Info {
-        id: DEFAULT.into(),
+    let mut list: Vec<_> = std::iter::once(Arc::new(Info {
+        id: BASE.into(),
         name: "OpenCode".into(),
         source: ThemeSource::Bundled,
         tokens: Tokens::Asset { json: AssetJson::Static(DEFAULT_OC2_JSON), read: RwLock::new(None) },
@@ -92,7 +92,10 @@ pub(super) fn initial_desktop() -> Vec<Arc<Info>> {
             tokens: Tokens::Asset { json: AssetJson::Bundled { offset, len }, read: RwLock::new(None) },
         })
     }))
-    .collect()
+    .chain(static_entries(FORK_THEMES))
+    .collect();
+    picker_order(&mut list);
+    list
 }
 
 pub(super) fn slice(offset: u32, len: u32) -> Option<&'static str> {
