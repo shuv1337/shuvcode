@@ -28,6 +28,10 @@ export const AutomationTable = sqliteTable(
     failures: integer().notNull().default(0),
     /** Consecutive code runs skipped because a referenced tool was unavailable. */
     unavailable_runs: integer().notNull().default(0),
+    /** Scheduled slots a repeating timer moved past without running, because a run started late or ran long. */
+    missed_runs: integer().notNull().default(0),
+    /** When a run last moved the schedule past slots it never ran. */
+    last_missed_at: integer(),
     last_run_at: integer(),
     last_message_id: text().$type<SessionMessage.ID>(),
     last_outcome: text().$type<Automation.Outcome>(),

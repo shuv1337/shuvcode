@@ -12585,6 +12585,15 @@ pub struct AutomationInfo {
     pub last_output: Option<String>,
     #[serde(rename = "unavailableRuns", default, skip_serializing_if = "Option::is_none")]
     pub unavailable_runs: Option<i64>,
+    #[serde(rename = "missedRuns", default, skip_serializing_if = "Option::is_none")]
+    pub missed_runs: Option<i64>,
+    #[serde(
+        rename = "lastMissedAt",
+        default,
+        serialize_with = "crate::ser::option_number",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_missed_at: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<AutomationDuration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

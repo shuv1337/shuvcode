@@ -155,6 +155,13 @@ export const Info = Schema.Struct({
   lastOutput: Schema.String.pipe(optional),
   /** Consecutive code runs skipped because a referenced tool was unavailable. */
   unavailableRuns: NonNegativeInt.pipe(optional),
+  /**
+   * Scheduled slots a repeating timer moved past without running, because a run started late (downtime, a retry) or
+   * ran past its next slot. Counted since creation; slots passed while paused are not missed.
+   */
+  missedRuns: NonNegativeInt.pipe(optional),
+  /** When a run last moved the schedule past slots it never ran. */
+  lastMissedAt: DateTimeUtcFromMillis.pipe(optional),
   /** A run that takes longer than this is stopped and recorded as failed. */
   timeout: DurationString.pipe(optional),
   /** True while a shell command or code run is in progress on the server that answered. Prompt runs only enqueue. */
