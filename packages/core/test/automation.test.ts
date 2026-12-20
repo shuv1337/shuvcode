@@ -2591,6 +2591,37 @@ describe("Automation", () => {
       }),
     )
 
+    it.effect("counts no missed slots for a run that ends after the automation was paused", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const automation = yield* automations.create({
+          sessionID,
+          name: "thread",
+          trigger: every("1 minute"),
+          action: code(`const t = await tools.slack.read_thread({}); return { state: { replies: t.replies } }`),
+        })
+        const entered = yield* Deferred.make<void>()
+        const release = yield* Deferred.make<void>()
+        readGate = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))
+        yield* TestClock.adjust("1 minute")
+        const tick = yield* automations.tick.pipe(
+          Effect.provide(captureWarnings),
+          Effect.forkChild({ startImmediately: true }),
+        )
+        yield* Deferred.await(entered)
+        yield* automations.pause(automation.id)
+        yield* TestClock.adjust("270 seconds")
+        yield* Deferred.succeed(release, undefined)
+        yield* Fiber.join(tick)
+
+        const info = yield* automations.get(automation.id)
+        expect(info).toMatchObject({ status: "paused", runCount: 1, lastOutcome: "fired" })
+        expect(info).not.toHaveProperty("missedRuns")
+        expect(info.lastMissedAt).toBeUndefined()
+        expect(loggedWarnings).toEqual([])
+      }),
+    )
+
     it.effect("records an invalid result as a failed run and keeps its schedule", () =>
       Effect.gen(function* () {
         const automations = yield* setup()

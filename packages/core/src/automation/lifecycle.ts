@@ -389,7 +389,8 @@ export const settle = (current: Record, run: Run, outcome: Outcome): Record | un
   const schedule = isDeepStrictEqual(current.schedule.trigger, run.trigger)
     ? advance(current, run, outcome.ended, outcome.done === true, status)
     : held(current.schedule, status)
-  const missed = skipped(current, schedule)
+  // A pause while the run was in flight stops the schedule, so the slots it passes are not missed.
+  const missed = status === "Active" ? skipped(current, schedule) : 0
   const recorded = noted(current.history, outcome.note, outcome.failures, outcome.unavailable)
   const history =
     missed === 0 ? recorded : { ...recorded, missedRuns: recorded.missedRuns + missed, lastMissedAt: outcome.ended }
