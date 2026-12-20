@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use opencode_ai::providers::openai::{
-    self, ContextManagementEntry, OpenAiResponsesOptions, PersistentReasoning,
+    self, AccessPrograms, ContextManagementEntry, CyberAccessProgram, OpenAiResponsesOptions,
+    PersistentReasoning,
 };
 use opencode_ai::providers::openai_compatible;
 
@@ -396,6 +397,9 @@ async fn explicit_compaction_shares_headers_query_auth_middleware_and_filters_bo
             // Generation-only keys from http.body must not leak into /compact.
             assert!(body.get("store").is_none());
             assert!(body.get("stream").is_none());
+            // Access programs, typed or overlaid, never reach /compact.
+            assert!(body.get("access_programs").is_none());
+            assert!(body.get("accessPrograms").is_none());
             // Unknown keys are also filtered out of /compact's strict contract.
             assert!(body.get("custom_native_flag").is_none());
             json_response(
@@ -410,6 +414,10 @@ async fn explicit_compaction_shares_headers_query_auth_middleware_and_filters_bo
                 }),
             )
         } else {
+            assert_eq!(
+                parse_body(&req)["access_programs"],
+                json!({ "cyber": "daybreak_red" })
+            );
             sse_events(&[json!({ "type": "response.completed", "response": { "id": "resp_1" } })])
         }
     });
@@ -428,6 +436,10 @@ async fn explicit_compaction_shares_headers_query_auth_middleware_and_filters_bo
 
     let req = Request::prompt(model, "hello")
         .system("system instructions")
+        .provider_options(
+            OpenAiResponsesOptions::default()
+                .access_programs(AccessPrograms::default().cyber(CyberAccessProgram::DaybreakBlue)),
+        )
         .http(
             HttpOptions::default()
                 .header("x-override", "request")
@@ -436,6 +448,7 @@ async fn explicit_compaction_shares_headers_query_auth_middleware_and_filters_bo
                     "model": "overlaid",
                     "instructions": "request instructions",
                     "previous_response_id": "resp_previous",
+                    "access_programs": { "cyber": "daybreak_red" },
                     "store": false,
                     "stream": true,
                     "custom_native_flag": true
@@ -711,6 +724,7 @@ async fn trigger_compaction_keeps_controls_correlates_idless_and_rejects_bad_inp
         .provider_options(
             OpenAiResponsesOptions::default()
                 .store(true)
+                .access_programs(AccessPrograms::default().cyber(CyberAccessProgram::DaybreakBlue))
                 .text_verbosity(opencode_ai::providers::openai::TextVerbosity::Low),
         )
         .http(
@@ -733,6 +747,7 @@ async fn trigger_compaction_keeps_controls_correlates_idless_and_rejects_bad_inp
     assert_eq!(body["max_output_tokens"], 20_000);
     assert_eq!(body["text"]["verbosity"], "high");
     assert_eq!(body["tool_choice"], "required");
+    assert_eq!(body["access_programs"], json!({ "cyber": "daybreak_blue" }));
     assert_eq!(
         body["input"].as_array().unwrap().last().unwrap(),
         &json!({ "type": "compaction_trigger" })
@@ -937,7 +952,8 @@ async fn websocket_preserves_compaction_options_and_trigger_clears_continuation_
         .model("gpt-5.3-codex");
     let ws = RunOptions::new().websocket(WebSocketOptions::session("cmp-sess"));
     let opts = OpenAiResponsesOptions::default()
-        .context_management(vec![ContextManagementEntry::compaction(Some(100_000))]);
+        .context_management(vec![ContextManagementEntry::compaction(Some(100_000))])
+        .access_programs(AccessPrograms::default().cyber(CyberAccessProgram::DaybreakBlue));
 
     let first = client
         .generate(Request::prompt(model.clone(), "hello").provider_options(opts.clone()))
@@ -992,6 +1008,13 @@ async fn websocket_preserves_compaction_options_and_trigger_clears_continuation_
             json!([{ "type": "compaction", "compact_threshold": 100000 }])
         );
         assert!(frames[0].get("stream").is_none());
+        for frame in frames.iter() {
+            assert_eq!(
+                frame["access_programs"],
+                json!({ "cyber": "daybreak_blue" })
+            );
+            assert!(frame.get("accessPrograms").is_none());
+        }
         // Call 3 after trigger must NOT carry previous_response_id.
         assert!(frames[2].get("previous_response_id").is_none());
         assert_eq!(frames[2]["input"][0]["type"], "compaction");

@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use opencode_ai::providers::openai::{
-    self, AllowedTools, ImageGenerationOptions, OpenAiResponsesOptions, PersistentReasoning,
-    ReasoningContext, ReasoningMode, ServiceTier, StreamOptions, TextVerbosity, Truncation,
+    self, AccessPrograms, AllowedTools, CyberAccessProgram, ImageGenerationOptions,
+    OpenAiResponsesOptions, PersistentReasoning, ReasoningContext, ReasoningMode, ServiceTier,
+    StreamOptions, TextVerbosity, Truncation,
 };
 use opencode_ai::providers::openai_compatible;
 use opencode_ai::transport::{BoxFuture, HttpRequest, HttpResponse, Transport, TransportError};
@@ -649,6 +650,103 @@ fn openai_responses_options_headers_namespaces_tool_updates_and_effort_updates()
         compiled_at.body["tool_choice"],
         json!({ "type": "allowed_tools", "mode": "required", "tools": [{ "type": "function", "name": "a" }] })
     );
+}
+
+// =============================================================================
+// openai-responses.test.ts (access programs)
+// =============================================================================
+
+#[tokio::test]
+async fn lowers_typed_access_programs_omits_empty_ones_and_applies_the_http_overlay() {
+    let client = Client::builder().build().unwrap();
+    let model = openai_model("gpt-4.1-mini");
+    let programs = |cyber: CyberAccessProgram| {
+        OpenAiResponsesOptions::default().access_programs(
+            AccessPrograms::default()
+                .cyber(cyber)
+                .program("future", json!({ "enabled": true })),
+        )
+    };
+
+    // Known programs and one this crate does not name yet lower to `access_programs`.
+    for (cyber, wire) in [
+        (CyberAccessProgram::DaybreakBlue, "daybreak_blue"),
+        (CyberAccessProgram::DaybreakRed, "daybreak_red"),
+        (CyberAccessProgram::from("future_program"), "future_program"),
+    ] {
+        let compiled = client
+            .compile_request(
+                &Request::prompt(model.clone(), "Say hello.").provider_options(programs(cyber)),
+            )
+            .unwrap();
+        assert_eq!(
+            compiled.body["access_programs"],
+            json!({ "cyber": wire, "future": { "enabled": true } })
+        );
+        assert!(compiled.body.get("accessPrograms").is_none());
+    }
+
+    // An empty object sends nothing.
+    for options in [
+        OpenAiResponsesOptions::default(),
+        OpenAiResponsesOptions::default().access_programs(AccessPrograms::default()),
+    ] {
+        let compiled = client
+            .compile_request(&Request::prompt(model.clone(), "hi").provider_options(options))
+            .unwrap();
+        assert!(compiled.body.get("access_programs").is_none());
+        assert!(compiled.body.get("accessPrograms").is_none());
+    }
+
+    // The typed shape reads back from its wire form, unknown programs included.
+    assert_eq!(
+        serde_json::from_value::<AccessPrograms>(
+            json!({ "cyber": "daybreak_blue", "future": { "enabled": true } })
+        )
+        .unwrap(),
+        AccessPrograms::default()
+            .cyber(CyberAccessProgram::DaybreakBlue)
+            .program("future", json!({ "enabled": true }))
+    );
+
+    // `http.body` overlays the typed programs on the request that is sent.
+    let sent: Arc<std::sync::Mutex<Option<Value>>> = Arc::default();
+    let captured = sent.clone();
+    let transport = Arc::new(MockTransport(Arc::new(move |req: HttpRequest| {
+        *captured.lock().unwrap() =
+            Some(serde_json::from_slice(req.body.as_deref().unwrap_or(&[])).unwrap());
+        let mut headers = BTreeMap::new();
+        headers.insert("content-type".into(), "text/event-stream".into());
+        HttpResponse {
+            status: 200,
+            headers,
+            body: Box::pin(futures_util::stream::once(async {
+                Ok(Bytes::from(
+                    "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+                ))
+            })),
+        }
+    })));
+    Client::builder()
+        .transport(transport)
+        .build()
+        .unwrap()
+        .generate(
+            Request::prompt(model, "Say hello.")
+                .provider_options(programs(CyberAccessProgram::DaybreakBlue))
+                .http(
+                    HttpOptions::default()
+                        .body(json!({ "access_programs": { "cyber": "daybreak_red" } })),
+                ),
+        )
+        .await
+        .unwrap();
+    let body = sent.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        body["access_programs"],
+        json!({ "cyber": "daybreak_red", "future": { "enabled": true } })
+    );
+    assert!(body.get("accessPrograms").is_none());
 }
 
 // =============================================================================
