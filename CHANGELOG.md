@@ -2,6 +2,57 @@
 
 Release notes for OpenCode V2, newest first.
 
+## v2.6.7 — 2026-12-20
+
+### Highlights
+
+- **Hardened Remote GUI Plugins**: GUI plugins served from remote or web servers are now isolated to their own server and privilege tier, closing the remote plugin host scoping hole. ([#73809](https://github.com/anomalyco/opencode/pull/73809), [#73856](https://github.com/anomalyco/opencode/pull/73856), [#73886](https://github.com/anomalyco/opencode/pull/73886), [#73901](https://github.com/anomalyco/opencode/pull/73901))
+- **Quiet Native TUI**: Low verbosity now keeps prompts and assistant prose visible while hiding tool-heavy detail behind `<leader>d`. A live activity line shows current work, and you can choose graphical or Braille indicators under **Settings → Terminal → Spinner**. ([#70924](https://github.com/anomalyco/opencode/pull/70924))
+- **Unified Desktop Search**: Enable **Settings → Experimental → Unified search** to search sessions, projects, commands, and archives from one dialog. Use its tabs to change result types, or press `Tab` on a suggested project to filter sessions to that project. ([#73672](https://github.com/anomalyco/opencode/pull/73672))
+- **Visible Media Jobs**: Running image and video generation remains visible after its Code Mode script finishes. Open the composer’s **Jobs** tab to see progress or press `Ctrl+D` to cancel the selected job. ([#71648](https://github.com/anomalyco/opencode/pull/71648))
+- **Finished Shell Output**: Expand a finished background shell row in the desktop timeline to inspect retained output, copy it, and see exit, signal, timeout, or stopped status. ([#73956](https://github.com/anomalyco/opencode/pull/73956))
+
+### TUI
+
+#### Improvements
+
+- Added Quiet transcript as the native TUI’s Low verbosity, with `<leader>d` to reveal hidden work and reply details.
+- Added shared activity indicators, deep subagent counts, simpler subagent rows, and the `terminal.spinner` setting.
+- Show running image and video jobs, including output name, model, elapsed time, and available progress, in the composer’s **Jobs** tab. ([#71648](https://github.com/anomalyco/opencode/pull/71648))
+
+#### Bug fixes
+
+- Keep pinned sessions available outside the loaded page, show clipped skill descriptions below the picker, make background-work hints clickable, and report Mini’s terminal status correctly. ([#71518](https://github.com/anomalyco/opencode/pull/71518))
+
+### Desktop
+
+#### Improvements
+
+- Added the optional unified Search dialog with **All**, **Sessions**, **Projects**, **Commands**, and **Archived** tabs, project-scoped session search, and title-first ranking. ([#73672](https://github.com/anomalyco/opencode/pull/73672))
+- Added a spring animation when expanding or collapsing inline file diffs when **Smooth timeline** is enabled. ([#73750](https://github.com/anomalyco/opencode/pull/73750))
+- Reduced the initial web bundle by loading search, picker, annotation, prompt-queue, subagent, automation, and related surfaces on demand.
+
+#### Bug fixes
+
+- Retain and display completed background shell output in expandable timeline rows. ([#73956](https://github.com/anomalyco/opencode/pull/73956))
+- Honor **Wrap code blocks** and per-block wrapping inside question docks.
+- Display `session.row` extension menu items consistently in sidebar, header, tab, and pinned-session menus.
+- Apply automatic right-to-left direction to Markdown.
+- Prevent visible image thumbnails from being evicted and flickering.
+- Hardened remote plugin host and app-half scoping: Workspace, reveal/open, image, video, diff, timeline, composer and Console/Diagnostics calls are gated by plugin origin server and privilege tier. ([#73809](https://github.com/anomalyco/opencode/pull/73809), [#73856](https://github.com/anomalyco/opencode/pull/73856), [#73886](https://github.com/anomalyco/opencode/pull/73886), [#73901](https://github.com/anomalyco/opencode/pull/73901))
+- Fixed remote and web GUI extension downloads, fetching, trust boundaries, server scoping, and duplicate downloads.
+- Restored `Ctrl+N` and `Ctrl+P` navigation across remaining lists.
+- Keep the terminal cursor and IME preedit visible in narrow or short panes.
+- Prevent sidebar and side-region animations from becoming stranded during rapid toggles.
+- Stop repeatedly retrying client MCP connections for missing locations.
+- Show the **GO** badge in the wide composer preset model trigger.
+
+### Extensions
+
+#### Bug fixes
+
+- Local `gui-experimental` extensions now reload in web and remote clients when scripts, stylesheets, icons, or other GUI files change—not only when `plugin.toml` changes. ([#73905](https://github.com/anomalyco/opencode/pull/73905))
+
 ## v2.6.6 — 2026-12-20
 
 ### Highlights
