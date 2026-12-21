@@ -450,6 +450,7 @@ mod native {
 
     #[derive(Debug)]
     enum AgentConnectorInner {
+        Pinned(SharedConnector),
         Shared(&'static SharedConnector),
         Private(ureq::unversioned::transport::DefaultConnector),
     }
@@ -463,6 +464,7 @@ mod native {
             chained: Option<()>,
         ) -> Result<Option<Self::Out>, ureq::Error> {
             match &self.0 {
+                AgentConnectorInner::Pinned(c) => c.connect(details, chained),
                 AgentConnectorInner::Shared(c) if !details.needs_tls() => {
                     c.connect(details, chained)
                 }
@@ -530,8 +532,9 @@ mod native {
         }
     }
 
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Debug)]
     enum SharedTlsKind {
+        Pinned(Arc<rustls::ClientConfig>),
         SystemAndWebPki,
         BuiltinWebPki,
     }
@@ -555,6 +558,9 @@ mod native {
                 return Err(ureq::Error::Tls("SharedRustlsConnector requires a chained transport"));
             };
             if !details.needs_tls() || transport.is_tls() {
+                if matches!(self.0, SharedTlsKind::Pinned(_)) {
+                    return Err(ureq::Error::Tls("Pinned connection requires direct HTTPS"));
+                }
                 return Ok(Some(Either::A(transport)));
             }
             let authority = details
@@ -567,9 +573,10 @@ mod native {
                 .map_err(|_| ureq::Error::Tls("Rustls invalid dns name error"))?
                 .to_owned();
 
-            let config = match self.0 {
+            let config = match &self.0 {
                 SharedTlsKind::SystemAndWebPki => shared_rustls_config(),
                 SharedTlsKind::BuiltinWebPki => builtin_rustls_config(),
+                SharedTlsKind::Pinned(config) => config.clone(),
             };
             let mut conn = rustls::ClientConnection::new(config, name)?;
             let mut sock = TransportAdapter::new(
@@ -703,94 +710,30 @@ mod native {
         CONNECTOR.get_or_init(|| build_shared_connector(SharedTlsKind::BuiltinWebPki))
     }
 
-    /// Error from wrapping a connected [`std::net::TcpStream`] in TLS via [`TlsTcpStream::connect`].
-    #[derive(Debug)]
-    pub enum TlsConnectError {
-        /// Server hostname could not be represented as a valid TLS SNI or IP server name.
-        InvalidHost,
-        /// TLS configuration or handshake failure (for example, certificate verification refusal).
-        Tls(String),
-        /// Underlying socket I/O failure during the TLS handshake (timeout, reset, EOF).
-        Io(std::io::Error),
+    mod stream;
+    pub use stream::{TlsConnectError, TlsTcpStream};
+    mod pin;
+    pub use pin::{pinned_leaf_config, verify_leaf_pin};
+
+    pub fn pinned_connector(pin: [u8; 32]) -> AgentConnector {
+        use ureq::unversioned::transport::{Connector, TcpConnector};
+
+        let chain = ()
+            .chain(TcpConnector::default())
+            .chain(SharedRustlsConnector(SharedTlsKind::Pinned(pinned_leaf_config(pin))))
+            .chain(BoxTransportConnector);
+        AgentConnector(AgentConnectorInner::Pinned(SharedConnector { inner: Box::new(chain) }))
     }
 
-    /// TLS-wrapped [`std::net::TcpStream`] sharing the process-wide [`rustls::ClientConfig`]
-    /// (compiled-in roots + OS trust store) for non-`ureq` multiplexed streams.
-    #[derive(Debug)]
-    pub struct TlsTcpStream {
-        stream: rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>,
+    pub fn pinned_agent(config: ureq::config::Config, pin: [u8; 32]) -> ureq::Agent {
+        ureq::Agent::with_parts(config, pinned_connector(pin), crate::resolver::DualStackResolver::default())
     }
 
-    impl Drop for TlsTcpStream {
-        fn drop(&mut self) {
-            LIVE_POOL_BYTES.fetch_sub(RUSTLS_CONN_ESTIMATE_BYTES, Ordering::Relaxed);
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    impl TlsTcpStream {
-        /// Performs the blocking TLS client handshake on `tcp` for `host` within `timeout`, using
-        /// the shared process-wide `rustls::ClientConfig` (compiled-in + OS trust store).
-        pub fn connect(
-            mut tcp: std::net::TcpStream,
-            host: &str,
-            timeout: std::time::Duration,
-        ) -> Result<Self, TlsConnectError> {
-            let deadline = std::time::Instant::now() + timeout;
-            let host_bare = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
-            let name = rustls::pki_types::ServerName::try_from(host_bare)
-                .map_err(|_| TlsConnectError::InvalidHost)?
-                .to_owned();
-            let config = shared_rustls_config();
-            let mut conn = rustls::ClientConnection::new(config, name)
-                .map_err(|err| TlsConnectError::Tls(err.to_string()))?;
-            while conn.is_handshaking() {
-                let rem = deadline.saturating_duration_since(std::time::Instant::now());
-                if rem.is_zero() {
-                    return Err(TlsConnectError::Io(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "TLS handshake timed out",
-                    )));
-                }
-                tcp.set_read_timeout(Some(rem)).ok();
-                tcp.set_write_timeout(Some(rem)).ok();
-                match conn.complete_io(&mut tcp) {
-                    Ok(_) => {}
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(err) => {
-                        if let Some(tls_err) = err
-                            .get_ref()
-                            .and_then(|inner| inner.downcast_ref::<rustls::Error>())
-                        {
-                            return Err(TlsConnectError::Tls(tls_err.to_string()));
-                        }
-                        return Err(TlsConnectError::Io(err));
-                    }
-                }
-            }
-            LIVE_POOL_BYTES.fetch_add(RUSTLS_CONN_ESTIMATE_BYTES, Ordering::Relaxed);
-            Ok(Self { stream: rustls::StreamOwned::new(conn, tcp) })
-        }
-
-        /// Underlying TCP socket handle (stable for the lifetime of this stream).
-        pub fn tcp(&self) -> &std::net::TcpStream { self.stream.get_ref() }
-        /// True when rustls has encrypted records waiting to flush to the underlying TCP socket.
-        pub fn wants_write(&self) -> bool { self.stream.conn.wants_write() }
-    }
-
-    impl Read for TlsTcpStream {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> { self.stream.read(buf) }
-    }
-
-    impl Write for TlsTcpStream {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> { self.stream.write(buf) }
-        fn flush(&mut self) -> std::io::Result<()> { self.stream.flush() }
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    AgentConnector, TlsConnectError, TlsTcpStream, agent_config, agent_config_for, build_agent,
+    pinned_agent, pinned_connector, pinned_leaf_config, verify_leaf_pin, AgentConnector, TlsConnectError, TlsTcpStream, agent_config, agent_config_for, build_agent,
     builtin_agent_config, connector_for, estimated_bytes, estimated_pool_bytes,
     is_certificate_refusal, rustls_client_config, with_external_buffers,
 };

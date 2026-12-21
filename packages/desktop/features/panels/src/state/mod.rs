@@ -619,6 +619,7 @@ pub fn session_side<'a>(host: &'a dyn PanelsHost, session_id: &str) -> Option<&'
 
 pub fn session_side_mut<'a>(host: &'a mut dyn PanelsHost, session_id: &str) -> &'a mut SessionSideState {
     let session_id = host.panel_root(session_id).to_owned();
+    host.remember_panel_owner(&session_id);
     host.side_mut().sessions.entry(session_id).or_default()
 }
 

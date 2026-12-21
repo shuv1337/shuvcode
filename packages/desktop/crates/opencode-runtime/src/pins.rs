@@ -119,6 +119,7 @@ impl PinsDoc {
         let items: Vec<Value> = self
             .items
             .iter()
+            .filter(|item| !matches!(item, PinItem::Session(r) if r.server.is_ephemeral()))
             .map(|item| match item {
                 PinItem::Session(r) => json!({
                     "type": "session",
@@ -130,7 +131,7 @@ impl PinsDoc {
                     "id": g.id,
                     "name": g.name,
                     "color": g.color.name(),
-                    "sessions": g.sessions.iter().map(|r| json!({
+                    "sessions": g.sessions.iter().filter(|r| !r.server.is_ephemeral()).map(|r| json!({
                         "server": r.server.as_str(),
                         "sessionId": r.session_id,
                     })).collect::<Vec<_>>(),

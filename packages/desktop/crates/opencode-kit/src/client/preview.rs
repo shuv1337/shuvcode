@@ -324,12 +324,12 @@ impl Server {
             .timeout_connect(Some(PREVIEW_CONNECT_TIMEOUT))
             .timeout_recv_response(Some(PREVIEW_HEADER_TIMEOUT))
             .timeout_per_read(Some(PREVIEW_PER_READ_TIMEOUT));
-        let built = if http::loopback(&self.base) {
+        let built = if self.tls_pin.is_some() || http::loopback(&self.base) {
             cfg.proxy(None).build()
         } else {
             cfg.build()
         };
-        let connector = net_trust::connector_for(&built);
+        let connector = self.tls_pin.map_or_else(|| net_trust::connector_for(&built), net_trust::pinned_connector);
         ureq::Agent::with_parts(
             built,
             connector,

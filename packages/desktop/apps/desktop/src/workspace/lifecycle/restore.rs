@@ -295,6 +295,8 @@ impl RestoreHost for App {
         let guard = self.kernel.slots.untracked(&SIDE_PERSIST).arm_async();
         crate::plugin_host::tasks::run(Box::new(move || { let _guard = guard; job(); }));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn temporary_panel_ids(&self) -> HashSet<String> { crate::workspace::rmm::temporary_panels(self, None) }
     fn route(&self) -> RestoreRoute { to_restore_route(&self.route) }
     fn hash_route(&self, state: &mut dyn Hasher) {
         let mut state = state;
@@ -305,20 +307,18 @@ impl RestoreHost for App {
         }
     }
     fn set_route(&mut self, route: RestoreRoute) { *self.route = from_restore_route(route); }
-
     fn tabs(&self) -> Vec<RestoreTab> {
-        self.tabs.iter().map(|t| RestoreTab { uid: t.uid(), id: t.id.clone(), server: t.server.clone(), title: t.title.clone(), is_draft: t.is_draft() }).collect()
+        self.tabs.iter().filter(|t| !t.server.is_ephemeral()).map(|t| RestoreTab { uid: t.uid(), id: t.id.clone(), server: t.server.clone(), title: t.title.clone(), is_draft: t.is_draft() }).collect()
     }
-
     fn current_tab_uid(&self) -> Option<String> { App::current_tab(self) }
     fn home_return_tab(&self) -> Option<&str> { self.gestures.home_return_tab.as_deref() }
     fn set_home_return_tab(&mut self, uid: Option<String>) { *self.gestures.home_return_tab = uid; }
     fn routed_child(&self) -> Option<(String, String)> { crate::launch::saved::page_tab::routed_child(self) }
     fn set_saved_routed_child(&mut self, session: Option<String>) { crate::launch::saved::page_tab::said(self, session); }
-    fn tab_key_by_uid(&self, uid: &str) -> Option<TabKey> { self.tab(uid).map(crate::tabs::Tab::key) }
+    fn tab_key_by_uid(&self, uid: &str) -> Option<TabKey> { self.tab(uid).filter(|t| !t.server.is_ephemeral()).map(crate::tabs::Tab::key) }
     fn tab_key_by_id(&self, id: &str) -> Option<TabKey> { self.tabs.iter().find(|t| t.id == id).map(crate::tabs::Tab::key) }
     fn tab_server_by_id(&self, id: &str) -> Option<ServerKey> { self.tabs.iter().find(|t| t.id == id).map(|t| t.server.clone()) }
-    fn session_tab_ids(&self) -> Vec<String> { self.tabs.iter().filter(|t| !t.is_draft()).map(|t| t.id.clone()).collect() }
+    fn session_tab_ids(&self) -> Vec<String> { self.tabs.iter().filter(|t| !t.is_draft() && !t.server.is_ephemeral()).map(|t| t.id.clone()).collect() }
     fn restore_closed_tabs(&mut self, closed: &[ClosedTab]) { *self.gestures.closed = crate::tabs::Closed::from_doc(closed); }
 
     fn hydrate_closed_tabs(&mut self, closed_doc: &[ClosedTab], closed_drafts: &Value, now_ms: i64) -> Vec<String> {
@@ -665,6 +665,7 @@ impl App {
     pub fn resume_settings_page(&mut self) { resume_settings_page(self); }
 
     pub fn save_on_close(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))] crate::workspace::rmm::shutdown(self);
         if self.window.is_settings() {
             self.before_close();
             self.after_close();
@@ -676,6 +677,7 @@ impl App {
     }
 
     pub fn save_on_quit(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))] crate::workspace::rmm::shutdown(self);
         if self.window.is_settings() { self.after_quit(); return; }
         self.flush_launch_saved();
         save_on_quit(self);

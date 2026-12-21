@@ -36,7 +36,7 @@ use session::{open_session, poll_session_lookups};
 #[cfg(windows)]
 pub(crate) use task::{open_args, take_startup};
 #[cfg(not(target_arch = "wasm32"))]
-use parse::{Jump, console_return, jump, project};
+use parse::{DeepLinkAction, redact_for_log, Jump, console_return, jump, project};
 
 use crate::reconnect::ServerId;
 use crate::{App, Source};
@@ -275,6 +275,10 @@ fn notification_click_from_url(url: &str, scheme: &str) -> Option<rune_notify::C
 pub fn open(s: &mut App, url: &str, tx: &mut Tx) {
     let product = crate::launch::product();
     let scheme = product.scheme();
+    if let Some(DeepLinkAction::RmmConnect { request_id, tenant_id }) = parse::rmm(url, scheme) {
+        crate::workspace::rmm::received(s, request_id, tenant_id, tx);
+        return;
+    }
     if let Some(click) = notification_click_from_url(url, scheme) {
         crate::notifications::clicked(s, &click);
         // Poll immediately instead of waiting for `tick::poll`: `notifications.poll` carries
@@ -319,13 +323,6 @@ pub fn open(s: &mut App, url: &str, tx: &mut Tx) {
         }
         _ => eprintln!("shuvcode-rune: ignored a link it doesn't open: {}", redact_for_log(url)),
     }
-}
-
-/// Strips any query string (`?…`) and fragment (`#…`) before logging an unhandled deep link so
-/// prompts, tokens, or callback parameters never leak into stderr or exported logs.
-#[cfg(not(target_arch = "wasm32"))]
-fn redact_for_log(url: &str) -> &str {
-    url.trim().split(['?', '#']).next().unwrap_or("")
 }
 
 /// Opens a new session in window `s` and brings it to the front.
@@ -376,7 +373,7 @@ pub(crate) fn has_pending(s: &App) -> bool {
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if s.kernel.slots.try_untracked(&LOOKUPS).is_some_and(session::SessionLookups::is_active) {
+    if crate::workspace::rmm::pending(s) || s.kernel.slots.try_untracked(&LOOKUPS).is_some_and(session::SessionLookups::is_active) {
         return true;
     }
     #[cfg(windows)]
@@ -390,6 +387,8 @@ pub(crate) fn has_pending(s: &App) -> bool {
 /// in-flight cross-server session deep-link probes.
 pub fn drain(s: &mut App, tx: &mut Tx) -> bool {
     let mut changed = type_prompt(s) | poll_session_lookups(s, tx);
+    #[cfg(not(target_arch = "wasm32"))]
+    { changed |= crate::workspace::rmm::poll(s, tx); }
     #[cfg(windows)]
     {
         changed |= task::run_startup(s, tx);

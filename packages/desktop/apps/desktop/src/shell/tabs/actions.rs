@@ -45,7 +45,7 @@ impl App {
     }
 
     pub(crate) fn save_tabs(&mut self) {
-        // Keep titles fresh for sessions outside the loaded list next launch.
+        #[cfg(not(target_arch = "wasm32"))] crate::workspace::rmm::remember_panels(self);
         self.sync_tab_titles();
         self.persist_tabs();
     }
@@ -54,7 +54,7 @@ impl App {
         if self.persists() {
             // The mixed list and what `tabs.info` keeps of each, as Desktop's window file has them.
             let (mut list, info): (Vec<_>, serde_json::Map<String, Value>) = crate::session_menu::tabs_with_pending_deletes(self)
-                .iter()
+                .iter().filter(|tab| !tab.server.is_ephemeral())
                 .map(Tab::to_doc)
                 .fold((Vec::new(), serde_json::Map::new()), |(mut list, mut info), (tab, i)| {
                     if !i.is_empty() {
@@ -581,6 +581,7 @@ impl App {
                 // Its history goes where its server's sessions are known: the window's own fields
                 // while it works against that server.
                 crate::servers::runtime::with_server(self, &server, |s| s.forget_history(|s, x| s.root_of(x) == id));
+                if server.is_ephemeral() { return Some((server, id)); }
                 let prompted = crate::servers::runtime::with_server(self, &server, |s| s.prompted(&id)).unwrap_or(false);
                 self.gestures.closed.push(ClosedTab { tab, index, prompted, group });
                 *self.gestures.tab_closed_ms = Some(*self.now_ms);
@@ -588,7 +589,7 @@ impl App {
             }
             // A draft with something in it is kept, words, files and all, and can be reopened
             // (⇧⌘T, or the toast's Undo); Desktop disposes of it (`disposeTab`).
-            TabKind::Draft if self.draft_has_content(&id) => {
+            TabKind::Draft if !server.is_ephemeral() && self.draft_has_content(&id) => {
                 self.forget_draft_history(&id);
                 if was_shown { self.park_shown_draft(); }
                 let now = *self.now_ms;

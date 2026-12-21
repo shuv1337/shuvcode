@@ -274,6 +274,7 @@ pub struct Server {
     /// Server origin URL without trailing slash; expected immutable after construction (mutating
     /// it bypasses the shared cached agent in [`Server::agent`]).
     pub base: String,
+    tls_pin: Option<[u8; 32]>,
     pub(crate) auth: Option<String>,
     pub(crate) media_refs: bool,
     /// Its files aren't this machine's even on a loopback address (a WSL distro's server, an SSH
@@ -324,13 +325,13 @@ impl Server {
         let auth = password
             .filter(|p| !p.is_empty())
             .map(|p| format!("Basic {}", base64(format!("opencode:{p}").as_bytes())));
-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth, media_refs: false, remote_files: false, scope: None }
+        Server { tls_pin: None, agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth, media_refs: false, remote_files: false, scope: None }
     }
 
     /// `base` with no password (not even the environment's), for a caller that brings its own.
     pub fn anonymous(base: &str) -> Server {
         let clean = base.trim_end_matches('/').to_owned();
-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth: None, media_refs: false, remote_files: false, scope: None }
+        Server { tls_pin: None, agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth: None, media_refs: false, remote_files: false, scope: None }
     }
 
     /// Joins `self.base` (without surrounding whitespace, `#fragment`, or trailing `/`) with

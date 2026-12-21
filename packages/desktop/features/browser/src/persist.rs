@@ -170,6 +170,7 @@ mod native {
         let mut owners: Vec<(&'a ServerKey, &'a str, &'a [u64])> = browser
             .session_tabs
             .iter()
+            .filter(|((srv, _), _)| !srv.is_ephemeral())
             .map(|((srv, sid), ids)| (srv, sid.as_str(), ids.as_slice()))
             .collect();
         owners.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()).then_with(|| a.1.cmp(b.1)));
@@ -241,6 +242,7 @@ mod native {
                 continue;
             }
             let owner_srv = resolve_restored_server(app, &entry);
+            if owner_srv.is_ephemeral() { continue; }
             let already_present = {
                 let b = app.browser_untracked();
                 b.restored_id_map.contains_key(&entry.id)

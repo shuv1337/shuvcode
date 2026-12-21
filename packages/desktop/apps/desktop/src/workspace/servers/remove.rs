@@ -82,6 +82,10 @@ impl App {
     /// preview on `key` for the next visible tab (or Home), and switches checkout to the first
     /// visible server (mirroring `App::leave_hidden_server` in `shell/tabs/actions.rs`).
     pub(crate) fn remove_server_tabs(&mut self, key: &opencode_kit::servers::ServerKey, tx: &mut Tx) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if key.is_ephemeral() {
+            crate::workspace::rmm::purge_panels(self, Some(key));
+        }
         crate::surfaces::split::cancel_for_server(self, key);
         if self.previewed_tab().and_then(|uid| self.tab(uid)).is_some_and(|t| t.server == *key) {
             self.clear_preview(tx);

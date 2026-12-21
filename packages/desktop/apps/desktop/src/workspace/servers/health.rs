@@ -631,7 +631,7 @@ fn infer_home_dir(dir: Option<&str>, project_dir: Option<&str>) -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerConn) -> (ProbeResult, Option<u32>) {
-    if let Some(http) = conn.http().filter(|_| !conn.builtin()) {
+    if let Some(http) = conn.http().filter(|_| !conn.builtin() && server.tls_pin().is_none()) {
         return (
             opencode_kit::async_task::block_on_fast(opencode_kit::servers::probe::probe_with(
                 http,
@@ -642,7 +642,7 @@ pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerCon
             None,
         );
     }
-    // Sidecar carries its resolved Basic auth header on `server`, so probe with the same
+    // Sidecar and pinned ephemeral connections carry their resolved Basic auth header on `server`, so probe with the same
     // 2-retry / 100 ms linear backoff policy on transport errors as `checkServerHealth`.
     let deadline = rune::time::Instant::now() + HEALTH_PROBE_TIMEOUT;
     let mut count = 0u32;

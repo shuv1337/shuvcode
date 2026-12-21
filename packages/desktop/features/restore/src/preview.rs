@@ -431,7 +431,7 @@ fn is_busy(host: &dyn RestoreHost, id: &str, messages: &[Message]) -> bool {
 /// record's.
 pub fn preview_place(host: &mut dyn RestoreHost) {
     if host.active_session_id().is_none_or(|id| host.transcript(id).is_none()) { return; }
-    let RestoreRoute::Session { server, id } = host.route() else { return };
+    let RestoreRoute::Session { server, id } = host.persisted_route() else { return };
     let (msg_stamp, turn) = {
         let Some(t) = host.transcript(&id) else { return };
         // Nor while history fills the gap under a place's preview: the transcript has a hole.
@@ -716,7 +716,7 @@ fn poll_preview_inner(
     let mut pd = host.restore().preview_debounce.get();
     let effect = pd.step(PreviewDebounceEvent::Poll { route_ver, now: clock, force: now });
     host.restore().preview_debounce.set(pd);
-    let current_route = match host.route() {
+    let current_route = match host.persisted_route() {
         RestoreRoute::Session { server, id } => Some((server, id)),
         _ => None,
     };
@@ -768,7 +768,7 @@ fn poll_preview_inner(
 
     let active_work = active_preview_work(host, current_route.as_ref(), now);
     if let Some((msg_stamp, turn, needs_preview, copy)) = active_work
-        && let RestoreRoute::Session { server, id } = host.route()
+        && let RestoreRoute::Session { server, id } = host.persisted_route()
     {
         if needs_preview {
             if now {

@@ -17,6 +17,7 @@ pub(super) fn refit(host: &mut dyn ServerRuntimeHost) -> bool {
     let stale = |key: &ServerKey, meta: &Meta| match listed.iter().find(|l| l.key == *key) {
         Some(l) => {
             meta.base != l.server.base
+                || meta.tls_pin != l.server.tls_pin()
                 || meta.auth.as_deref() != l.server.auth_header()
                 || matches!(meta.listing, Listing::Listed(a) if a != l.attempt)
         }
@@ -108,6 +109,7 @@ pub(super) fn refit(host: &mut dyn ServerRuntimeHost) -> bool {
 fn apply_server_meta(host: &mut dyn ServerRuntimeHost, server: &Server) {
     let checkout = host.checkout_mut();
     checkout.slot.meta.base = server.base.clone();
+    checkout.slot.meta.tls_pin = server.tls_pin();
     checkout.slot.meta.auth = server.auth_header().map(str::to_owned);
     checkout.touch();
 }

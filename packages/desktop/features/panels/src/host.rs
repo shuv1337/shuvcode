@@ -35,6 +35,9 @@ pub trait PanelsHost: opencode_kernel::AppEnv {
     /// Side/split/bottom panel state (tracked write — callers only invoke when mutating).
     fn side_mut(&mut self) -> &mut SideState;
 
+    /// Remember the owning checkout before creating or updating a session's strip.
+    fn remember_panel_owner(&mut self, _sid: &str) {}
+
     /// Working directory of session `sid`, if loaded.
     fn session_directory(&self, sid: &str) -> Option<&str>;
     /// Project ID of session `sid`, if known and non-global (borrowed, zero-alloc).

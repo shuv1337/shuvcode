@@ -41,7 +41,7 @@ fn page_href(host: &dyn RestoreHost) -> String {
     if host.settings_open() {
         return Page::Settings(Some(host.settings_page_id().to_owned())).href();
     }
-    match host.route() {
+    match host.persisted_route() {
         RestoreRoute::Home => Page::Home,
         RestoreRoute::Draft(id) => Page::Draft(id),
         RestoreRoute::Session { server, id } => Page::Session {
@@ -60,9 +60,11 @@ fn tabs_recent_json(host: &dyn RestoreHost) -> Value {
         .or_else(|| host.current_tab_uid())
         .or_else(|| host.home_return_tab().map(str::to_owned))
         .and_then(|uid| host.tab_key_by_uid(&uid))
+        .filter(|k| k.server().is_none_or(|server| !server.is_ephemeral()))
         .map(|k| k.encode());
     let target = host
         .last_project()
+        .filter(|(server, _)| !server.is_ephemeral())
         .map(|(server, directory)| json!({ "server": server, "directory": directory }));
     let mut recent = json!({ "key": key, "target": target });
     // A subagent's page: the session routed in that tab, as Desktop keeps it on the tab itself
@@ -121,7 +123,8 @@ fn global_entries() -> [GlobalEntry; 4] {
 /// it, so neither row grows without bound (3,600 sessions made `side.rest` 1.2 MB).
 fn window_keys(host: &dyn RestoreHost) -> [(&'static str, Value); 9] {
     let tabs = host.tabs();
-    let route = host.route();
+    let route = host.persisted_route();
+    let temporary = host.temporary_panel_ids();
     let hot = |k: &str| {
         tabs.iter().any(|t| t.id == k)
             || matches!(&route, RestoreRoute::Session { id, .. } if id == k)
@@ -129,8 +132,8 @@ fn window_keys(host: &dyn RestoreHost) -> [(&'static str, Value); 9] {
     [
         ("lastActiveUrl", json!(page_href(host))),
         ("tabs.recent", tabs_recent_json(host)),
-        ("side", host.side_json_where(&hot)),
-        ("side.rest", side_rest_json(host, &|k| !hot(k))),
+        ("side", host.side_json_where(&|k| hot(k) && !temporary.contains(k))),
+        ("side.rest", side_rest_json(host, &|k| !hot(k) && !temporary.contains(k))),
         ("browser.tabs", host.browser_tabs_json_where(&hot)),
         ("browser.tabs.rest", host.browser_tabs_json_where(&|k| !hot(k))),
         ("browser.tabs.icons", host.browser_tabs_icons_json()),
@@ -264,8 +267,8 @@ fn save_global_if_changed(host: &mut dyn RestoreHost, key: &'static str, value: 
 
 fn sync_exit_route_if_changed(host: &mut dyn RestoreHost, route_ver: u64) {
     if host.restore().exit_route_ver.get() != Some(route_ver) {
-        let active = host.active_session_id().map(str::to_owned);
-        host.set_active_exit_session(active.as_deref());
+        let route = host.persisted_route();
+        host.set_active_exit_session(route.session_id());
         host.restore().exit_route_ver.set(Some(route_ver));
     }
 }
@@ -688,6 +691,15 @@ pub fn poll_persist_tick_side(
     crate::copies::poll_copies(host.as_restore_host_mut(), tx)
 }
 
+/// Supersede queued panel writes with the remaining sessions only. The
+/// normal hydration gate keeps unread cold rows intact during startup.
+pub fn refresh_panel_snapshots(host: &mut dyn RestoreSideHost) {
+    if host.persists() && let Some(v) = host.restore_versions() {
+        sync_side_restore_native(host, None, v, true, true);
+        sync_browser_tabs_restore(host.as_restore_host_mut(), None, v, true);
+    }
+}
+
 /// Immediate or forced persistence using [`RestoreSideHost`]'s native `SideState` boundary.
 pub fn poll_restore_side(host: &mut dyn RestoreSideHost, now: bool) {
     mark_debounce_flushed(host.restore());
@@ -721,7 +733,7 @@ fn poll_restore_mode(host: &mut dyn RestoreHost, now: bool) {
     if let Some(v) = host.restore_versions() {
         return poll_restore_versioned(host, v, now);
     }
-    let route = host.route();
+    let route = host.persisted_route();
     host.set_active_exit_session(route.session_id());
     let stamp = restore_stamp(host);
     if host.restore().stamp.get() == Some(stamp) {

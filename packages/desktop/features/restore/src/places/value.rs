@@ -52,7 +52,8 @@ pub(super) fn build_places_value(places_raw: &[Place], opened: &[(String, bool)]
 }
 
 pub(super) fn collect_places(host: &dyn RestoreHost) -> Vec<Place> {
-    let shown = host.active_session_id();
+    let route = host.persisted_route();
+    let shown = route.session_id();
     let tab_ids = host.session_tab_ids();
     let extra = shown.filter(|s| !tab_ids.iter().any(|t| t == s));
     let sessions: Vec<&str> = tab_ids.iter().map(String::as_str).chain(extra).collect();

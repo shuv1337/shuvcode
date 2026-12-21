@@ -23,6 +23,7 @@ fn activate_placed_tab(host: &mut dyn PanelsHost, session_id: &str, key: &str, m
     if !host.side_tab_on_active_server(key) { return; }
     // A child session's tabs are its root's (`PanelsHost::panel_root`).
     let strip = host.panel_root(session_id).to_owned();
+    host.remember_panel_owner(&strip);
     let session_id = strip.as_str();
     let plugin = split_panel_key(key).map(|(pl, _)| pl);
     if let Some(pl) = plugin {

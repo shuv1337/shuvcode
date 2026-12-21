@@ -46,7 +46,10 @@ fn save(s: &App) {
 }
 
 pub fn update(s: &mut App, f: impl FnOnce(&mut PinsDoc) -> bool) {
-    if f(&mut state_mut(s).doc) {
+    let doc = &mut state_mut(s).doc;
+    if f(doc) {
+        let temporary: Vec<_> = doc.refs().filter(|r| r.server.is_ephemeral()).cloned().collect();
+        for pin in temporary { doc.unpin(&pin); }
         save(s);
     }
 }

@@ -64,6 +64,20 @@ pub trait RestoreHost: opencode_kernel::AppEnv {
 
     /// Current window route.
     fn route(&self) -> RestoreRoute;
+
+    /// Session-only panel keys whose server lease is temporary, including closed tabs.
+    fn temporary_panel_ids(&self) -> HashSet<String> { HashSet::new() }
+
+    /// Keep the live route for composer switching. Storage sees Home for
+    /// temporary sessions, including draft keys which omit their server.
+    fn persisted_route(&self) -> RestoreRoute {
+        match self.route() {
+            RestoreRoute::Session { server, .. } if server.is_ephemeral() => RestoreRoute::Home,
+            RestoreRoute::Draft(ref id) if self.tab_server_by_id(id)
+                .unwrap_or_else(|| self.active_server()).is_ephemeral() => RestoreRoute::Home,
+            route => route,
+        }
+    }
     /// Hashes the active window route into `state` without cloning route strings.
     fn hash_route(&self, state: &mut dyn std::hash::Hasher) {
         let mut state = state;

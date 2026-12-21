@@ -160,3 +160,67 @@ fn unpercent(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
+
+#[derive(PartialEq, Eq)]
+pub enum DeepLinkAction {
+    RmmConnect { request_id: String, tenant_id: String },
+}
+
+/// Only raw opaque identifiers are accepted. Do not normalize, decode, or trim these links.
+///
+/// ```
+/// use opencode_runtime::machines::deep_link::{rmm, DeepLinkAction};
+/// let link = |q: &str| rmm(&format!("shuvcode://rmm?{q}"), "shuvcode");
+/// for q in ["request=A-_0&tenant=t", "tenant=t&request=A-_0"] {
+///     let DeepLinkAction::RmmConnect { request_id, tenant_id } = link(q).unwrap();
+///     assert_eq!((request_id.as_str(), tenant_id.as_str()), ("A-_0", "t"));
+/// }
+/// for q in ["", "request=a", "tenant=b", "request=&tenant=b", "tenant=&request=a",
+///           "request=a&tenant=b&tenant=b", "request=a&request=a&tenant=b",
+///           "request=a&tenant=b&password=x", "request=a&tenant=b#", "request=a&tenant=b&",
+///           "request=a&token=x", "request=a&tenant=b=c", "request=%41&tenant=b"] {
+///     assert!(link(q).is_none());
+/// }
+/// for bad in [" ", "\n", ".", "..", "/", "?", "@", "+", "%00", "é", "\u{202e}"] {
+///     assert!(link(&format!("request=a{bad}&tenant=b")).is_none());
+///     assert!(link(&format!("request=a&tenant=b{bad}")).is_none());
+/// }
+/// for host in ["u:p@rmm", "rmm/", "rmm:443", "rmm.evil", "rmm#"] {
+///     assert!(rmm(&format!("shuvcode://{host}?request=a&tenant=b"), "shuvcode").is_none());
+/// }
+/// assert!(rmm("other://rmm?request=a&tenant=b", "shuvcode").is_none());
+/// assert!(link(&format!("request={}&tenant=t", "a".repeat(128))).is_some());
+/// assert!(link(&format!("request=a&tenant={}", "a".repeat(129))).is_none());
+/// ```
+pub fn rmm(url: &str, own: &str) -> Option<DeepLinkAction> {
+    let (scheme, rest) = url.split_once("://")?;
+    let (host, query) = rest.split_once('?')?;
+    if !scheme.eq_ignore_ascii_case(own) || !host.eq_ignore_ascii_case("rmm") {
+        return None;
+    }
+    let mut request = None;
+    let mut tenant = None;
+    for pair in query.split('&') {
+        let (key, id) = pair.split_once('=')?;
+        if !(1..=128).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) {
+            return None;
+        }
+        match key {
+            "request" if request.is_none() => request = Some(id),
+            "tenant" if tenant.is_none() => tenant = Some(id),
+            _ => return None,
+        }
+    }
+    Some(DeepLinkAction::RmmConnect { request_id: request?.into(), tenant_id: tenant?.into() })
+}
+
+/// ```
+/// use opencode_runtime::machines::deep_link::redact_for_log;
+/// assert_eq!(redact_for_log("shuvcode://rmm?request=a&tenant=b#secret"), "shuvcode://rmm");
+/// assert_eq!(redact_for_log("shuvcode://u:p@rmm?secret"), "[redacted]");
+/// assert_eq!(redact_for_log("shuvcode://rmm#secret?q"), "shuvcode://rmm");
+/// ```
+pub fn redact_for_log(url: &str) -> &str {
+    let path = url.trim().split(['?', '#']).next().unwrap_or("");
+    if path.contains('@') || path.chars().any(char::is_control) { "[redacted]" } else { path }
+}

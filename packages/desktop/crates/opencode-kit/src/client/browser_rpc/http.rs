@@ -420,7 +420,7 @@ impl Server {
         use std::io::Read as _;
         let is_loopback = http::loopback(&self.base);
         let is_http = self.base.as_bytes().get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"http://"));
-        let key = AgentKey { is_loopback, is_http, reuse };
+        let key = AgentKey { is_loopback, is_http, reuse, tls_pin: self.tls_pin };
         let Some(agent) = abort.acquire_agent(key, || {
             let max_idle = usize::from(reuse);
             let mut config_builder = net_trust::agent_config_for(&self.base)
@@ -432,6 +432,9 @@ impl Server {
                 .timeout_connect(Some(CONNECT_TIMEOUT));
             if !is_loopback {
                 config_builder = config_builder.timeout_resolve(Some(CONNECT_TIMEOUT));
+            }
+            if let Some(pin) = self.tls_pin {
+                return net_trust::pinned_agent(config_builder.proxy(None).build(), pin);
             }
             let config = if is_loopback {
                 config_builder.proxy(None).build()

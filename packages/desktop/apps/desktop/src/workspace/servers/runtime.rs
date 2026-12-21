@@ -129,7 +129,7 @@ pub(crate) fn same_endpoint_base(a: &str, b: &str) -> bool {
 fn same_endpoint(a: &Server, b: &Server) -> bool {
     #[cfg(target_arch = "wasm32")]
     if super::registry::same_server_endpoint(a, b) { return true; }
-    a.base == b.base && a.auth_header() == b.auth_header()
+    a.base == b.base && a.tls_pin() == b.tls_pin() && a.auth_header() == b.auth_header()
 }
 fn strip_scheme(url: &str) -> String { url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned() }
 
@@ -393,6 +393,10 @@ fn server_for(conn: &ServerConn, own: Option<&Server>) -> Server {
     let Some(http) = conn.http().filter(|_| !conn.builtin()) else {
         return own.cloned().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER)).with_scope(key.as_str());
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(server) = super::ephemeral::client(conn) {
+        return server;
+    }
     // Added and plugin servers have the same passive page readers as the initial server.
     let server = http.apply_auth(Server::anonymous(&http.url)).with_scope(key.as_str());
     if conn.local(own.map(|o| o.base.as_str())) { server } else { server.with_remote_files() }
@@ -567,7 +571,7 @@ fn new_half(host: &mut dyn ServerRuntimeHost, key: &ServerKey, adopt: bool) -> (
     let allow_send = host.allow_send_untracked();
     // A server that refused our credentials gets no connection until it takes them again.
     let (meta, server, is_listed) = with_runtime_listed(|l, own| match l.iter().find(|e| e.key == *key && !e.signed_out) {
-        Some(l) => (Meta { listing: Listing::Listed(l.attempt), base: l.server.base.clone(), auth: l.server.auth_header().map(str::to_owned) }, l.server.clone().with_scope(key.as_str()), true),
+        Some(l) => (Meta { listing: Listing::Listed(l.attempt), base: l.server.base.clone(), tls_pin: l.server.tls_pin(), auth: l.server.auth_header().map(str::to_owned) }, l.server.clone().with_scope(key.as_str()), true),
         None if key.is_sidecar() => (Meta::default(), own.cloned().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER)).with_scope(key.as_str()), false),
         None => (Meta::default(), Server::new(&format!("http://{}.invalid", key.as_str().replace([':', '/'], "-"))).with_remote_files().with_scope(key.as_str()), false),
     });
