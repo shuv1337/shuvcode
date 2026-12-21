@@ -166,10 +166,13 @@ jobs:
 
   # The Desktop app uses the installed CLI, so native packaging can run alongside the CLI builds.
   build-desktop:
-    if: github.repository == 'shuv1337/shuvcode'
+    if: >-
+      github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')
     permissions:
       contents: read
     uses: ./.github/workflows/desktop.yml
+    secrets: inherit
     with:
       version: ${{ inputs.version }}
       channel: ${{ inputs.channel || 'latest' }}

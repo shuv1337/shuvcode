@@ -267,6 +267,10 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          if [ -z "${NOMAC_API_KEY:-}" ]; then
+            echo "::error::NOMAC_API_KEY is empty"
+            exit 1
+          fi
           [[ $RELEASE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-shuv\.[0-9]+$ && $OPENCODE_CHANNEL == latest ]]
           # shellcheck disable=SC2016 # The remote shell forwards positional arguments.
           nomac run --drive shuvcode-desktop --max-cost 1.50 --timeout 2400 --pull desktop-staged -- \

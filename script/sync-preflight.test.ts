@@ -81,6 +81,8 @@ describe("sync preflight", () => {
     expect(desktopReleaseWired(text.replace("--target=", "--unused="), publish)).toBe(false)
     const prOnly = text.replace("needs.plan.outputs.enabled == 'true'", "github.event_name == 'pull_request'")
     expect(desktopReleaseWired(prOnly, publish)).toBe(false)
+    expect(desktopReleaseWired(text, publish.replace("    secrets: inherit\n", ""))).toBe(false)
+    expect(desktopReleaseWired(text, publish.replace("refs/heads/integration-v2", "refs/heads/dev"))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("default: true", "default: false"))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("- build-desktop", ""))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("--verify=", "--unused="))).toBe(false)
@@ -140,6 +142,10 @@ describe("sync preflight", () => {
       desktop.replace("github.event_name == 'workflow_dispatch' ||", "github.event_name == 'pull_request' ||"),
       desktop.replace("environment: fork-release", "environment: other"),
       desktop.replace("secrets.NOMAC_API_KEY", "secrets.OTHER"),
+      desktop.replace("${NOMAC_API_KEY:-}", "nonempty"),
+      desktop.replace("--pull desktop-staged", "--pull other"),
+      desktop.replace("--timeout 2400", "--timeout 3000"),
+      desktop.replace("desktop-macos.sh --nomac", "desktop-macos.sh"),
       desktop.replace("NOMAC_NO_AUTO_UPDATE:", "OTHER: ${{ secrets.OTHER }}\n          NOMAC_NO_AUTO_UPDATE:"),
       desktop.replace("  build-darwin-pr:", "  build-darwin-pr:\n    environment: fork-release"),
       desktop.replace("ref: ${{ github.sha }}", "ref: main"),
@@ -180,7 +186,7 @@ describe("sync preflight", () => {
       publish.replace("fork-release", "other"),
       publish.replace("id-token: write", "id-token: none"),
       publish.replace("[build-cli, build-node-cli]", "[build-cli]"),
-      publish.replace("refs/heads/integration-v2", "refs/heads/dev"),
+      publish.replace(/(  sign-cli-windows:[\s\S]+?)refs\/heads\/integration-v2/, "$1refs/heads/dev"),
       publish.replace("macos-15", "macos-14"),
       publish.replace("ubuntu-24.04", "macos-15"),
       publish.replace("needs.check-macos-signing.outputs.signed == 'true'", "true"),

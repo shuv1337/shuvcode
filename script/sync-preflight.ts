@@ -732,6 +732,8 @@ export function desktopReleaseWired(text: string, publish: string) {
   return (
     release?.on?.workflow_dispatch?.inputs?.desktop?.default === true &&
     desktop?.uses === "./.github/workflows/desktop.yml" &&
+    desktop.if === releaseGuard &&
+    desktop.secrets === "inherit" &&
     desktop.with?.build === "${{ inputs.desktop }}" &&
     desktop.with?.channel === "${{ inputs.channel || 'latest' }}" &&
     verified &&
@@ -877,7 +879,10 @@ export function signingBoundaryWired(
         step.with?.ref === "${{ github.sha }}" &&
         step.with["persist-credentials"] === false,
     ) ||
-    run?.env?.NOMAC_API_KEY !== "${{ secrets.NOMAC_API_KEY }}"
+    run?.env?.NOMAC_API_KEY !== "${{ secrets.NOMAC_API_KEY }}" ||
+    !run.run.includes('if [ -z "${NOMAC_API_KEY:-}" ]; then') ||
+    !run.run.includes("--timeout 2400 --pull desktop-staged --") ||
+    !run.run.includes(".github/scripts/desktop-macos.sh --nomac")
   )
     return false
   // Exempt only this step. Mutating the env map would also hide secret use through YAML aliases.
