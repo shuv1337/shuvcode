@@ -102,19 +102,28 @@ fn failed(message: std::fmt::Arguments<'_>) -> String {
 /// let code = "0123456789aBcD_-";
 /// let url = "https://a-b.tunnel.latitudes.dev";
 /// assert!(Link::pinned(url, code).is_some());
+/// assert!(Link::pinned("https://shuvcode.lab-01.tunnel.latitudes.dev", code).is_some());
+/// assert!(Link::pinned("https://shuvcode.tunnel.latitudes.dev", code).is_some());
 /// for bad in ["http://a.tunnel.latitudes.dev", "https://127.0.0.1", "https://tunnel.latitudes.dev",
 ///             "https://u@a.tunnel.latitudes.dev", "https://a.b.tunnel.latitudes.dev",
 ///             "https://.tunnel.latitudes.dev", "https://-a.tunnel.latitudes.dev",
 ///             "https://a-.tunnel.latitudes.dev", "https://a_b.tunnel.latitudes.dev",
-///             "https://%61.tunnel.latitudes.dev", "https://a.tunnel.latitudes.dev.evil"] {
-///     assert!(Link::pinned(bad, code).is_none());
+///             "https://%61.tunnel.latitudes.dev", "https://a.tunnel.latitudes.dev.evil",
+///             "https://evil.lab-01.tunnel.latitudes.dev", "https://shuvcode..tunnel.latitudes.dev",
+///             "https://a.shuvcode.lab-01.tunnel.latitudes.dev", "https://shuvcode.a.b.tunnel.latitudes.dev",
+///             "https://LAB-01.tunnel.latitudes.dev", "https://shuvcode.LAB-01.tunnel.latitudes.dev",
+///             "https://SHUVCODE.lab-01.tunnel.latitudes.dev"] {
+///     assert!(Link::pinned(bad, code).is_none(), "accepted {bad}");
 /// }
-/// for suffix in ["/", ":443", "?", "#", "\n", "/../", "?k=v", "@evil"] {
-///     assert!(Link::pinned(&format!("{url}{suffix}"), code).is_none());
-/// }
-/// for n in [0, 1, 63, 64] {
-///     let origin = format!("https://{}.tunnel.latitudes.dev", "a".repeat(n));
-///     assert_eq!(Link::pinned(&origin, code).is_some(), (1..=63).contains(&n));
+/// for route in ["", "shuvcode."] {
+///     let origin = format!("https://{route}lab-01.tunnel.latitudes.dev");
+///     for suffix in [".", "/", ":443", "?", "#", "\n", "/../", "?k=v", "@evil"] {
+///         assert!(Link::pinned(&format!("{origin}{suffix}"), code).is_none());
+///     }
+///     for n in [0, 1, 63, 64] {
+///         let origin = format!("https://{route}{}.tunnel.latitudes.dev", "a".repeat(n));
+///         assert_eq!(Link::pinned(&origin, code).is_some(), (1..=63).contains(&n));
+///     }
 /// }
 /// for n in [0, 15, 16, 64, 65] {
 ///     assert_eq!(Link::pinned(url, &"x".repeat(n)).is_some(), (16..=64).contains(&n));
@@ -123,10 +132,11 @@ fn failed(message: std::fmt::Arguments<'_>) -> String {
 /// ```
 impl Link {
     pub fn pinned(server: &str, code: &str) -> Option<Self> {
-        let label = server.strip_prefix("https://")?.strip_suffix(".tunnel.latitudes.dev")?;
+        let subdomain = server.strip_prefix("https://")?.strip_suffix(".tunnel.latitudes.dev")?;
+        let label = subdomain.strip_prefix("shuvcode.").unwrap_or(subdomain);
         if !(1..=63).contains(&label.len())
             || label.starts_with('-') || label.ends_with('-')
-            || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             || !(16..=64).contains(&code.len())
             || !code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         {
