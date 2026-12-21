@@ -100,6 +100,7 @@ pub(super) fn active_side_tab_pane(
 
 pub(super) fn append_off_checkout_side_tab(app: &mut App, server: &ServerKey, sid: &str, key: &str) {
     let strip = crate::session_state::tab_root_of(app, server, sid).into_owned();
+    crate::workspace::rmm::remember_panel_owner(app, &strip, Some(server));
     let side = app.kernel.slots.get_mut(&SIDE);
     let st = side.sessions.entry(strip).or_default();
     if !st.tab_state.tabs.all.iter().any(|k| k == key) {
@@ -233,6 +234,7 @@ pub(super) fn insert_strip_tab_beside(
 ) {
     let pane = to_session_pane(target_pane);
     if front {
+        crate::workspace::rmm::remember_panel_owner(app, strip, None);
         let shared = app.settings.shared_side_panel;
         let side = app.kernel.slots.get_mut(&SIDE);
         let st = side.sessions.entry(strip.to_owned()).or_default();

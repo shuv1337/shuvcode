@@ -69,6 +69,10 @@ thread_local! {
 }
 
 impl PanelsHost for App {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn remember_panel_owner(&mut self, sid: &str) {
+        crate::workspace::rmm::remember_panel_owner(self, sid, None);
+    }
     crate::kernel::impl_app_slot_methods!(SIDE => get: side, untracked: side_untracked, mut: side_mut -> SideState);
     crate::kernel::delegate_app_host_methods!(
         settings_open,

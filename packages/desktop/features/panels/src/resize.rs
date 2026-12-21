@@ -316,6 +316,9 @@ fn commit_phase(
     if !phase_changed && commit.is_none() {
         return StepOutcome::Unchanged;
     }
+    if let Some((key, _)) = &commit {
+        host.remember_panel_owner(key);
+    }
     let side = host.side_mut();
     if phase_changed {
         get_resize_mut(side).phase = next_phase;
@@ -367,6 +370,7 @@ pub(crate) fn step_resize_drag(
                 live_drag.set(axis, root, Some(mapped))
             };
             if let Some((prev_root, prev_val)) = prev {
+                host.remember_panel_owner(&prev_root);
                 let side = host.side_mut();
                 write_session_value(side, &prev_root, prev_val, set_value);
                 side.resize_only.record(Some(&prev_root));

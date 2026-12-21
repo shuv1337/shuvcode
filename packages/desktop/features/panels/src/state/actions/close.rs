@@ -188,6 +188,7 @@ fn shut_side_region(
     let at = host.clock();
     let shared = host.shared_side_panel();
     let effects = {
+        host.remember_panel_owner(sid);
         let side = host.side_mut();
         set_side_open(side, shared, sid, false);
         side.menu = SideMenu::Closed;

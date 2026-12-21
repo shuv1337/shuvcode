@@ -48,6 +48,18 @@ pub(super) fn purge(s: &mut App) {
     }
 }
 
+// A child may own a strip without ever owning a shell or browser tab.
+// The checkout can disappear before purge, so bind the strip at write time.
+pub(crate) fn remember_panel_owner(s: &mut App, sid: &str, owner: Option<&ServerKey>) {
+    let server = owner.unwrap_or_else(|| s.checkout.active_untracked());
+    if server.is_ephemeral()
+        && let Some(flow) = s.kernel.slots.try_get_mut(&super::SLOT)
+        && !flow.panels.contains_key(sid)
+    {
+        flow.panels.insert(sid.to_owned(), server.clone());
+    }
+}
+
 // Panel rows are indexed by session ID alone. Keep the lease association
 // after a tab closes, even if the server evicts the session from its list.
 pub(crate) fn remember_panels(s: &mut App) {

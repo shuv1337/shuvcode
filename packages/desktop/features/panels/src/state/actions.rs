@@ -132,6 +132,8 @@ pub fn adopt_child_strip(host: &mut dyn PanelsHost, child: &str) -> bool {
     if root == child || host.side().sessions.get(child).is_none_or(|own| own.tab_state.tabs.all.is_empty()) {
         return false;
     }
+    host.remember_panel_owner(child);
+    host.remember_panel_owner(&root);
     let side = host.side_mut();
     let own = side.sessions.get_mut(child).map(|own| std::mem::take(&mut own.tab_state.tabs)).unwrap_or_default();
     let tabs = &mut side.sessions.entry(root).or_default().tab_state.tabs;
@@ -231,6 +233,7 @@ pub fn open_side_new_tab(host: &mut dyn PanelsHost, pane: SessionPane) -> String
     let Some(sid) = host.panel_session_id().map(str::to_owned) else {
         return String::new();
     };
+    host.remember_panel_owner(&sid);
     host.wake_pane_plugins(&sid, pane == SessionPane::Bottom);
     let over = resolve_side_region(host).and_then(|reg| {
         let stored = if let Some(s) = host.side().sessions.get(&sid) {
@@ -270,6 +273,7 @@ pub fn open_side_new_tab(host: &mut dyn PanelsHost, pane: SessionPane) -> String
 
 pub fn dismiss_side_new_tab(host: &mut dyn PanelsHost, new_id: &str) {
     let Some(sid) = host.panel_session_id().map(str::to_owned) else { return };
+    host.remember_panel_owner(&sid);
     let pane = host.side().adding.iter().find(|n| n.id == new_id).map(|n| n.pane);
     {
         let side = host.side_mut();
@@ -325,6 +329,7 @@ fn toggle_side_region_inner(host: &mut dyn PanelsHost, tx: &mut Tx, from_toggle:
         return;
     }
     let Some(sid) = host.panel_session_id().map(str::to_owned) else { return };
+    host.remember_panel_owner(&sid);
     let was = panes_shown(host);
     host.side_mut().menu = SideMenu::Closed;
     let was_open = side_stored_open(host);
@@ -420,6 +425,7 @@ pub fn toggle_bottom_region(host: &mut dyn PanelsHost, tx: &mut Tx) {
         return;
     }
     let Some(sid) = host.panel_session_id().map(str::to_owned) else { return };
+    host.remember_panel_owner(&sid);
     let was = panes_shown(host);
     if bottom_stored_open(host) {
         let returning = host.side().focus.is_focused() && host.side().active_pane_focus == SessionPane::Bottom;
@@ -464,6 +470,7 @@ pub fn toggle_bottom_region(host: &mut dyn PanelsHost, tx: &mut Tx) {
 pub fn hide_side_tab(host: &mut dyn PanelsHost, key: &str, tx: &mut Tx) {
     if !host.side_tab_on_active_server(key) { return; }
     let Some(sid) = host.panel_session_id().map(str::to_owned) else { return };
+    host.remember_panel_owner(&sid);
     let is_bottom = host
         .side()
         .sessions
@@ -496,6 +503,7 @@ pub fn hide_side_tab(host: &mut dyn PanelsHost, key: &str, tx: &mut Tx) {
 pub fn select_side_tab(host: &mut dyn PanelsHost, key: &str, tx: &mut Tx) {
     if !host.side_tab_on_active_server(key) { return; }
     let Some(sid) = host.panel_session_id().map(str::to_owned) else { return };
+    host.remember_panel_owner(&sid);
     // Switching tabs is always instant (rules.md).
     tx.instant();
     host.side_mut().menu.close_tab_menu();
@@ -531,6 +539,7 @@ pub fn select_side_tab(host: &mut dyn PanelsHost, key: &str, tx: &mut Tx) {
 
 pub fn move_side_tab(host: &mut dyn PanelsHost, key: &str, pane: SessionPane, before: Option<&str>, tx: &mut Tx) {
     let Some(sid) = host.panel_session_id().map(str::to_owned) else { return };
+    host.remember_panel_owner(&sid);
     tx.instant();
     let shared = host.shared_side_panel();
     release_strip_width_holds(host);

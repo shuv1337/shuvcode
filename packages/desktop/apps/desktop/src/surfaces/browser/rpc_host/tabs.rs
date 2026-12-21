@@ -116,6 +116,7 @@ pub(super) fn open_agent_tab(
         let _ = crate::plugin_host::ensure_plugin_running(app, PLUGIN);
     }
     let key = panel_key(PLUGIN, &id.to_string());
+    crate::workspace::rmm::remember_panel_owner(app, &strip, Some(server));
     let side = app.kernel.slots.get_mut(&SIDE);
     side.shared_open = shared_open;
     side.active_pane_focus = pane_focus;
