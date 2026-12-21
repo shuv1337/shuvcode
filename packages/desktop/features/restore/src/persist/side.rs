@@ -174,7 +174,9 @@ pub(super) fn sync_side_restore(host: &mut dyn RestoreHost, prev: Option<Restore
         return;
     }
     let (tabs, route) = (host.tabs(), host.persisted_route());
-    let ids = hot_side_ids(&tabs, &route);
+    let temporary = host.temporary_panel_ids();
+    let mut ids = hot_side_ids(&tabs, &route);
+    ids.retain(|k| !temporary.contains(*k));
     let hash = hash_hot_ids(&ids);
     let hot_changed = host.restore().hot_side_hash.get() != Some(hash);
     if deferred || side_or_hydration || hot_changed || rest_dirty {
@@ -182,7 +184,7 @@ pub(super) fn sync_side_restore(host: &mut dyn RestoreHost, prev: Option<Restore
         let side = host.side_json_where(&is_hot);
         save_window_if_changed(host, "side", side);
         if v.hydrated {
-            let is_rest = |k: &str| !is_hot(k);
+            let is_rest = |k: &str| !is_hot(k) && !temporary.contains(k);
             let newly_hydrated = prev.is_none_or(|p| !p.hydrated);
             let snap = host.take_side_resize_only(&is_hot);
             let r = host.restore();
@@ -250,7 +252,9 @@ pub(super) fn sync_side_restore_native(
         return;
     }
     let (tabs, route) = (host.tabs(), host.persisted_route());
-    let ids = hot_side_ids(&tabs, &route);
+    let temporary = host.temporary_panel_ids();
+    let mut ids = hot_side_ids(&tabs, &route);
+    ids.retain(|k| !temporary.contains(*k));
     let hash = hash_hot_ids(&ids);
     let hot_changed = host.restore().hot_side_hash.get() != Some(hash);
     if force_side || side_or_hydration || hot_changed || rest_dirty {
@@ -259,7 +263,7 @@ pub(super) fn sync_side_restore_native(
         }
         if v.hydrated {
             let is_hot = |k: &str| ids.binary_search(&k).is_ok();
-            let is_rest = |k: &str| !is_hot(k);
+            let is_rest = |k: &str| !is_hot(k) && !temporary.contains(k);
             let newly_hydrated = prev.is_none_or(|p| !p.hydrated);
             let snap = host.take_side_resize_only(&is_hot);
             let r = host.restore();

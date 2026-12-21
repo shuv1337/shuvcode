@@ -8,6 +8,7 @@ mod protocol;
 
 use crate::{App, servers};
 use connect::{Connection, now};
+pub(crate) use end::{purge_panels, remember_panels, temporary_panels};
 use helper::Bridge;
 pub(crate) use helper::finish_quit;
 use opencode_kernel::{AppOverlays, KernelBuilder, OverlayRegistration, Slot};
@@ -30,6 +31,7 @@ static SLOT: Slot<Flow> = Slot::new();
 
 #[derive(Default)]
 struct Flow {
+    panels: std::collections::HashMap<String, ServerKey>,
     permit: Option<Permit>,
     phase: Phase,
     input: TextEdit,

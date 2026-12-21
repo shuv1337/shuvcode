@@ -65,6 +65,9 @@ pub trait RestoreHost: opencode_kernel::AppEnv {
     /// Current window route.
     fn route(&self) -> RestoreRoute;
 
+    /// Session-only panel keys whose server lease is temporary, including closed tabs.
+    fn temporary_panel_ids(&self) -> HashSet<String> { HashSet::new() }
+
     /// Keep the live route for composer switching. Storage sees Home for
     /// temporary sessions, including draft keys which omit their server.
     fn persisted_route(&self) -> RestoreRoute {

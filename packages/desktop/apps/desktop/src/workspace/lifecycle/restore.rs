@@ -295,6 +295,8 @@ impl RestoreHost for App {
         let guard = self.kernel.slots.untracked(&SIDE_PERSIST).arm_async();
         crate::plugin_host::tasks::run(Box::new(move || { let _guard = guard; job(); }));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn temporary_panel_ids(&self) -> HashSet<String> { crate::workspace::rmm::temporary_panels(self, None) }
     fn route(&self) -> RestoreRoute { to_restore_route(&self.route) }
     fn hash_route(&self, state: &mut dyn Hasher) {
         let mut state = state;
@@ -305,11 +307,9 @@ impl RestoreHost for App {
         }
     }
     fn set_route(&mut self, route: RestoreRoute) { *self.route = from_restore_route(route); }
-
     fn tabs(&self) -> Vec<RestoreTab> {
         self.tabs.iter().filter(|t| !t.server.is_ephemeral()).map(|t| RestoreTab { uid: t.uid(), id: t.id.clone(), server: t.server.clone(), title: t.title.clone(), is_draft: t.is_draft() }).collect()
     }
-
     fn current_tab_uid(&self) -> Option<String> { App::current_tab(self) }
     fn home_return_tab(&self) -> Option<&str> { self.gestures.home_return_tab.as_deref() }
     fn set_home_return_tab(&mut self, uid: Option<String>) { *self.gestures.home_return_tab = uid; }

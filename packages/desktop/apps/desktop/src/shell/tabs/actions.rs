@@ -45,7 +45,7 @@ impl App {
     }
 
     pub(crate) fn save_tabs(&mut self) {
-        // Keep titles fresh for sessions outside the loaded list next launch.
+        #[cfg(not(target_arch = "wasm32"))] crate::workspace::rmm::remember_panels(self);
         self.sync_tab_titles();
         self.persist_tabs();
     }

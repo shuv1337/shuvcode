@@ -124,6 +124,7 @@ fn global_entries() -> [GlobalEntry; 4] {
 fn window_keys(host: &dyn RestoreHost) -> [(&'static str, Value); 9] {
     let tabs = host.tabs();
     let route = host.persisted_route();
+    let temporary = host.temporary_panel_ids();
     let hot = |k: &str| {
         tabs.iter().any(|t| t.id == k)
             || matches!(&route, RestoreRoute::Session { id, .. } if id == k)
@@ -131,8 +132,8 @@ fn window_keys(host: &dyn RestoreHost) -> [(&'static str, Value); 9] {
     [
         ("lastActiveUrl", json!(page_href(host))),
         ("tabs.recent", tabs_recent_json(host)),
-        ("side", host.side_json_where(&hot)),
-        ("side.rest", side_rest_json(host, &|k| !hot(k))),
+        ("side", host.side_json_where(&|k| hot(k) && !temporary.contains(k))),
+        ("side.rest", side_rest_json(host, &|k| !hot(k) && !temporary.contains(k))),
         ("browser.tabs", host.browser_tabs_json_where(&hot)),
         ("browser.tabs.rest", host.browser_tabs_json_where(&|k| !hot(k))),
         ("browser.tabs.icons", host.browser_tabs_icons_json()),
@@ -688,6 +689,15 @@ pub fn poll_persist_tick_side(
     }
     crate::preview::poll_preview_with_side(host, false, versions);
     crate::copies::poll_copies(host.as_restore_host_mut(), tx)
+}
+
+/// Supersede queued panel writes with the remaining sessions only. The
+/// normal hydration gate keeps unread cold rows intact during startup.
+pub fn refresh_panel_snapshots(host: &mut dyn RestoreSideHost) {
+    if host.persists() && let Some(v) = host.restore_versions() {
+        sync_side_restore_native(host, None, v, true, true);
+        sync_browser_tabs_restore(host.as_restore_host_mut(), None, v, true);
+    }
 }
 
 /// Immediate or forced persistence using [`RestoreSideHost`]'s native `SideState` boundary.
