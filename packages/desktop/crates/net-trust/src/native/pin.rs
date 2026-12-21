@@ -32,12 +32,18 @@ use rustls::{ClientConfig, DigitallySignedStruct, Error, RootCertStore, Signatur
 /// assert!(provider.kx_groups.iter().any(|g| g.name() == NamedGroup::X25519));
 /// let mut client = ClientConnection::new(cfg, "localhost".try_into().unwrap()).unwrap();
 /// let key = PrivatePkcs8KeyDer::from(cert.signing_key.serialize_der());
+/// let legacy = ServerConfig::builder_with_provider(provider.clone())
+///     .with_protocol_versions(&[&rustls::version::TLS12]).unwrap()
+///     .with_no_client_auth().with_single_cert(vec![cert.cert.der().clone()], key.clone_key().into()).unwrap();
+/// let mut legacy = ServerConnection::new(Arc::new(legacy)).unwrap();
 /// let srv = ServerConfig::builder_with_provider(provider)
 ///     .with_protocol_versions(&[&rustls::version::TLS13]).unwrap()
 ///     .with_no_client_auth().with_single_cert(vec![cert.cert.der().clone()], key.into()).unwrap();
 /// let mut server = ServerConnection::new(Arc::new(srv)).unwrap();
 /// let mut hello = Vec::new();
 /// client.write_tls(&mut hello).unwrap();
+/// legacy.read_tls(&mut hello.as_slice()).unwrap();
+/// assert!(matches!(legacy.process_new_packets(), Err(rustls::Error::PeerIncompatible(_))));
 /// server.read_tls(&mut hello.as_slice()).unwrap();
 /// server.process_new_packets().unwrap();
 /// assert_eq!(server.negotiated_key_exchange_group().unwrap().name(), NamedGroup::X25519MLKEM768);
@@ -48,6 +54,10 @@ use rustls::{ClientConfig, DigitallySignedStruct, Error, RootCertStore, Signatur
 /// assert!(matches!(client.process_new_packets(), Err(rustls::Error::InvalidCertificate(
 ///     rustls::CertificateError::UnknownIssuer))));
 /// ```
+#[allow(
+    clippy::expect_used,
+    reason = "Built-in roots and AWS-LC TLS 1.3 support are compile-time invariants"
+)]
 pub fn pinned_leaf_config(spki_sha256: [u8; 32]) -> Arc<ClientConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -56,8 +66,8 @@ pub fn pinned_leaf_config(spki_sha256: [u8; 32]) -> Arc<ClientConfig> {
         .expect("compiled-in WebPKI roots");
     Arc::new(
         ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("default TLS versions")
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("AWS-LC supports TLS 1.3")
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(PinnedLeaf {
                 webpki,
@@ -91,11 +101,11 @@ impl ServerCertVerifier for PinnedLeaf {
 
     fn verify_tls12_signature(
         &self,
-        msg: &[u8],
-        cert: &CertificateDer<'_>,
-        sig: &DigitallySignedStruct,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        self.webpki.verify_tls12_signature(msg, cert, sig)
+        Err(Error::General("Pinned sessions require TLS 1.3".into()))
     }
 
     fn verify_tls13_signature(
@@ -117,7 +127,9 @@ impl ServerCertVerifier for PinnedLeaf {
 pub fn verify_leaf_pin(leaf: &CertificateDer<'_>, expected: [u8; 32]) -> Result<(), Error> {
     let spki = rustls::server::ParsedCertificate::try_from(leaf)?.subject_public_key_info();
     if digest(&SHA256, spki.as_ref()).as_ref() != expected {
-        return Err(Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+        return Err(Error::InvalidCertificate(
+            rustls::CertificateError::ApplicationVerificationFailure,
+        ));
     }
     Ok(())
 }

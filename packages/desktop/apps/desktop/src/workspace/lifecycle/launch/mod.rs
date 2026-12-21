@@ -752,6 +752,8 @@ fn first_reads(s: &mut App, tx: &mut Tx) -> bool {
 /// thread to normal priority before the process ends itself, so an idle one can't hold it.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn quit_last() {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::workspace::rmm::finish_quit();
     // Clear an armed GPU startup probe marker before teardown so quitting cleanly while background
     // GPU init is still pending is not misclassified as a crash on the next launch.
     crate::appearance::disarm_gpu_probe_on_quit();

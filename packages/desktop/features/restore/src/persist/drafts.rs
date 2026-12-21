@@ -23,6 +23,7 @@ fn shown_other_owner<'a>(
 
 fn encode_shown_draft(host: &dyn RestoreHost, k: &str) -> Option<String> {
     let r = host.restore();
+    if r.shown_server().is_some_and(ServerKey::is_ephemeral) { return None; }
     let pending = r.blobs.pending_for(k);
     let unhydrated = r.blobs.unhydrated_for(k);
     if let Some((stash, context, mode)) = host.active_queue_edit_stash(k) {
@@ -70,6 +71,7 @@ pub(super) fn drafts_now(host: &dyn RestoreHost) -> HashMap<String, String> {
             } else {
                 parked::owner_server_for_draft(host, &k)
             };
+            if owner.is_ephemeral() { return None; }
             let merged = parked::merged_inactive_parked(host, &owner, &k);
             let parts = merged.as_ref().or_else(|| r.parked.get(&k)).map(draft_doc::Parts::of);
             // When `is_shown`, `r.blobs` belongs to the live shown server; the other server's
@@ -87,7 +89,8 @@ pub(super) fn drafts_now(host: &dyn RestoreHost) -> HashMap<String, String> {
     let mut queued = Vec::new();
     host.parked_queue_drafts(&mut queued);
     for (server, k, text, mode, mut parked) in queued {
-        if (shown == Some(k.as_str()) && host.same_peer_key(&server, shown_server))
+        if server.is_ephemeral()
+            || (shown == Some(k.as_str()) && host.same_peer_key(&server, shown_server))
             || covered.iter().any(|(cs, ck)| host.same_peer_key(cs, &server) && *ck == k)
         {
             continue;
@@ -110,7 +113,8 @@ pub(super) fn drafts_now(host: &dyn RestoreHost) -> HashMap<String, String> {
         }
     }
     for (server, k) in parked::parked_attachment_keys(host.window_id()) {
-        if (shown == Some(k.as_str()) && host.same_peer_key(&server, shown_server))
+        if server.is_ephemeral()
+            || (shown == Some(k.as_str()) && host.same_peer_key(&server, shown_server))
             || covered.iter().any(|(cs, ck)| host.same_peer_key(cs, &server) && *ck == k)
         {
             continue;
@@ -122,7 +126,7 @@ pub(super) fn drafts_now(host: &dyn RestoreHost) -> HashMap<String, String> {
             out.insert(tab_key_for_server(server, &k).encode(), v);
         }
     }
-    if let Some(k) = shown && let Some(v) = encode_shown_draft(host, k) {
+    if !shown_server.is_ephemeral() && let Some(k) = shown && let Some(v) = encode_shown_draft(host, k) {
         out.insert(tab_key_for_server(shown_server.clone(), k).encode(), v);
     }
     out
@@ -135,7 +139,7 @@ pub fn draft_documents(host: &dyn RestoreHost) -> HashMap<String, String> { draf
 /// no drafts): the outbox clears it in the same transaction as the prompt's first row.
 pub fn draft_document_of(host: &dyn RestoreHost, key: &str) -> Option<String> {
     let id = host.window_id();
-    if id.is_empty() {
+    if id.is_empty() || parked::owner_server_for_draft(host, key).is_ephemeral() {
         return None;
     }
     let tab = if host.restore().shown.as_deref() == Some(key) {
@@ -224,6 +228,8 @@ fn sync_active_draft_for(
     key_ver: (u64, u64, u64),
     server_override: Option<&opencode_kit::servers::ServerKey>,
 ) {
+    if server_override.map_or_else(|| host.active_server().is_ephemeral(), ServerKey::is_ephemeral)
+        || host.restore().shown_server().is_some_and(ServerKey::is_ephemeral) { return; }
     let action = if let Some(srv) = server_override {
         let Some(k) = host.restore().shown.as_deref() else { return };
         let tab = tab_key_for_server(srv.clone(), k);
@@ -296,7 +302,7 @@ pub fn prepare_shown_draft_for_handoff(host: &dyn RestoreHost) -> Option<(String
     let was_pending = r.draft_debounce.get().is_pending();
     r.reset_draft_debounce();
     let window_id = host.window_id();
-    if window_id.is_empty() {
+    if window_id.is_empty() || host.active_server().is_ephemeral() {
         return None;
     }
     let k = r.shown.as_deref()?;

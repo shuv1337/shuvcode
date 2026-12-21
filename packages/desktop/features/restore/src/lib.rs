@@ -233,7 +233,7 @@ pub fn restore_ui(host: &mut dyn RestoreHost, doc: &WindowDoc, server: &str) {
         written.keys.remove("side");
         written.keys.remove("browser.tabs");
     }
-    let initial_hot = hot_side_hash(&host.tabs(), &host.route());
+    let initial_hot = hot_side_hash(&host.tabs(), &host.persisted_route());
     if let Some(versions) = host.restore_versions() {
         let r = host.restore();
         r.versions.set(Some(versions));
@@ -524,7 +524,7 @@ pub fn trim_restore(
     force_deferred: bool,
     can_drop_boot_preview: Option<&dyn Fn(&ServerKey) -> bool>,
 ) {
-    let current_route = match host.route() {
+    let current_route = match host.persisted_route() {
         RestoreRoute::Session { server, id } => Some((server, id)),
         _ => None,
     };

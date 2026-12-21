@@ -700,6 +700,8 @@ impl Server {
         server.tls_pin = Some(pin);
         Some(server)
     }
+}
 
+impl Server {
     pub fn tls_pin(&self) -> Option<[u8; 32]> { self.tls_pin }
 }

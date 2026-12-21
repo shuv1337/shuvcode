@@ -7,6 +7,7 @@ use opencode_kit::{
 };
 use opencode_servers::{ServerConn, plugin_server::PluginStatus};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 struct Live {
     entry: Entry,
@@ -17,15 +18,17 @@ thread_local! {
     static LIVE: RefCell<Option<Live>> = const { RefCell::new(None) };
 }
 
+pub(crate) fn has_ephemeral() -> bool {
+    LIVE.with_borrow(Option::is_some)
+}
+
 pub(crate) fn add_ephemeral(server: Server, name: String) -> Option<ServerKey> {
     server.tls_pin()?;
-    if LIVE.with_borrow(Option::is_some) || super::find(&server.base, |_| ()).is_some() {
+    if has_ephemeral() || super::find(&server.base, |_| ()).is_some() {
         return None;
     }
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_nanos();
+    static LEASE: AtomicU64 = AtomicU64::new(1);
+    let nonce = LEASE.fetch_add(1, Ordering::Relaxed);
     let key = ServerKey::plugin("rmm", &format!("lease-{nonce}"));
     let conn = ServerConn::Plugin {
         key: key.clone(),

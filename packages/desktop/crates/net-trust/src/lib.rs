@@ -532,9 +532,9 @@ mod native {
         }
     }
 
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Debug)]
     enum SharedTlsKind {
-        Pinned([u8; 32]),
+        Pinned(Arc<rustls::ClientConfig>),
         SystemAndWebPki,
         BuiltinWebPki,
     }
@@ -573,10 +573,10 @@ mod native {
                 .map_err(|_| ureq::Error::Tls("Rustls invalid dns name error"))?
                 .to_owned();
 
-            let config = match self.0 {
+            let config = match &self.0 {
                 SharedTlsKind::SystemAndWebPki => shared_rustls_config(),
                 SharedTlsKind::BuiltinWebPki => builtin_rustls_config(),
-                SharedTlsKind::Pinned(pin) => pinned_leaf_config(pin),
+                SharedTlsKind::Pinned(config) => config.clone(),
             };
             let mut conn = rustls::ClientConnection::new(config, name)?;
             let mut sock = TransportAdapter::new(
@@ -716,7 +716,13 @@ mod native {
     pub use pin::{pinned_leaf_config, verify_leaf_pin};
 
     pub fn pinned_connector(pin: [u8; 32]) -> AgentConnector {
-        AgentConnector(AgentConnectorInner::Pinned(build_shared_connector(SharedTlsKind::Pinned(pin))))
+        use ureq::unversioned::transport::{Connector, TcpConnector};
+
+        let chain = ()
+            .chain(TcpConnector::default())
+            .chain(SharedRustlsConnector(SharedTlsKind::Pinned(pinned_leaf_config(pin))))
+            .chain(BoxTransportConnector);
+        AgentConnector(AgentConnectorInner::Pinned(SharedConnector { inner: Box::new(chain) }))
     }
 
     pub fn pinned_agent(config: ureq::config::Config, pin: [u8; 32]) -> ureq::Agent {

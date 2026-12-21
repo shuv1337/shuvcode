@@ -1,4 +1,4 @@
-//! One bridge transaction per window. Each phase owns its worker result channel,
+//! One bridge transaction across all windows. Each phase owns its worker result channel,
 //! so an old response can never authorize or replace another request.
 mod connect;
 mod dialog;
@@ -9,6 +9,7 @@ mod protocol;
 use crate::{App, servers};
 use connect::{Connection, now};
 use helper::Bridge;
+pub(crate) use helper::finish_quit;
 use opencode_kernel::{AppOverlays, KernelBuilder, OverlayRegistration, Slot};
 use opencode_kit::servers::ServerKey;
 use protocol::{Message, Request, Review};
@@ -17,10 +18,19 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 const ID: &str = "dialog.rmm";
+static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Permit;
+impl Drop for Permit {
+    fn drop(&mut self) {
+        BUSY.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 static SLOT: Slot<Flow> = Slot::new();
 
 #[derive(Default)]
 struct Flow {
+    permit: Option<Permit>,
     phase: Phase,
     input: TextEdit,
 }
@@ -51,6 +61,7 @@ enum Phase {
         bridge: Bridge,
         hostname: String,
         result: Receiver<Option<Connection>>,
+        until: Instant,
     },
     Active {
         bridge: Bridge,
@@ -90,17 +101,29 @@ fn worker<T: Send + 'static>(
     f: impl FnOnce() -> Option<T> + Send + 'static,
 ) -> Receiver<Option<T>> {
     let (send, result) = mpsc::sync_channel(1);
-    let _ = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("rmm".into())
         .spawn(move || {
-            let _ = send.send(f());
-        });
+            send.send(f()).ok();
+        })
+        .ok();
     result
 }
 
 pub(crate) fn received(s: &mut App, request_id: String, tenant_id: String, tx: &mut Tx) {
     rune_notify::bring_to_front();
-    if !matches!(s.kernel.slots.untracked(&SLOT).phase, Phase::Idle) {
+    if s.window.is_settings() || !matches!(&*s.source, crate::Source::Live { .. }) {
+        crate::status_toast::say(
+            s,
+            "Remote support unavailable",
+            "Open the link in a live workspace.",
+        );
+        return;
+    }
+    if servers::has_ephemeral()
+        || !matches!(s.kernel.slots.untracked(&SLOT).phase, Phase::Idle)
+        || BUSY.swap(true, std::sync::atomic::Ordering::Acquire)
+    {
         crate::status_toast::say(
             s,
             "Remote support already open",
@@ -112,7 +135,9 @@ pub(crate) fn received(s: &mut App, request_id: String, tenant_id: String, tx: &
         request_id,
         tenant_id,
     };
-    s.kernel.slots.get_mut(&SLOT).phase = Phase::Launching {
+    let flow = s.kernel.slots.get_mut(&SLOT);
+    flow.permit = Some(Permit);
+    flow.phase = Phase::Launching {
         result: worker(move || Bridge::start(request)),
         until: Instant::now() + Duration::from_secs(30),
     };
@@ -121,6 +146,7 @@ pub(crate) fn received(s: &mut App, request_id: String, tenant_id: String, tx: &
 }
 
 pub(crate) fn shutdown(s: &mut App) {
+    end::purge(s);
     if let Some(flow) = s.kernel.slots.try_get_mut(&SLOT) {
         if let Phase::Active { key, .. } = &flow.phase {
             servers::remove_ephemeral(key);
@@ -155,6 +181,7 @@ fn event(s: &App, phase: &Phase) -> Result<Option<Event>, ()> {
         Phase::Launching { until, .. }
         | Phase::Inspecting { until, .. }
         | Phase::Submitting { until, .. }
+        | Phase::Redeeming { until, .. }
             if Instant::now() >= *until =>
         {
             Err(())
@@ -262,6 +289,7 @@ fn step(s: &mut App, event: Event, tx: &mut Tx) {
                 bridge,
                 hostname,
                 result: worker(move || connect::redeem(bundle, limit)),
+                until: Instant::now() + Duration::from_secs(15),
             };
         }
         (Phase::Submitting { .. }, Event::Completed) => {
@@ -303,6 +331,10 @@ fn step(s: &mut App, event: Event, tx: &mut Tx) {
             "Remote support failed",
             "Check the signed bridge, request and tunnel. No retry was made.",
         ),
+    }
+    let flow = s.kernel.slots.get_mut(&SLOT);
+    if matches!(flow.phase, Phase::Idle) {
+        *flow = Flow::default();
     }
     if asking {
         AppOverlays::on_overlay_closed(s, ID);

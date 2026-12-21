@@ -315,10 +315,10 @@ impl RestoreHost for App {
     fn set_home_return_tab(&mut self, uid: Option<String>) { *self.gestures.home_return_tab = uid; }
     fn routed_child(&self) -> Option<(String, String)> { crate::launch::saved::page_tab::routed_child(self) }
     fn set_saved_routed_child(&mut self, session: Option<String>) { crate::launch::saved::page_tab::said(self, session); }
-    fn tab_key_by_uid(&self, uid: &str) -> Option<TabKey> { self.tab(uid).map(crate::tabs::Tab::key) }
+    fn tab_key_by_uid(&self, uid: &str) -> Option<TabKey> { self.tab(uid).filter(|t| !t.server.is_ephemeral()).map(crate::tabs::Tab::key) }
     fn tab_key_by_id(&self, id: &str) -> Option<TabKey> { self.tabs.iter().find(|t| t.id == id).map(crate::tabs::Tab::key) }
     fn tab_server_by_id(&self, id: &str) -> Option<ServerKey> { self.tabs.iter().find(|t| t.id == id).map(|t| t.server.clone()) }
-    fn session_tab_ids(&self) -> Vec<String> { self.tabs.iter().filter(|t| !t.is_draft()).map(|t| t.id.clone()).collect() }
+    fn session_tab_ids(&self) -> Vec<String> { self.tabs.iter().filter(|t| !t.is_draft() && !t.server.is_ephemeral()).map(|t| t.id.clone()).collect() }
     fn restore_closed_tabs(&mut self, closed: &[ClosedTab]) { *self.gestures.closed = crate::tabs::Closed::from_doc(closed); }
 
     fn hydrate_closed_tabs(&mut self, closed_doc: &[ClosedTab], closed_drafts: &Value, now_ms: i64) -> Vec<String> {

@@ -43,6 +43,7 @@ pub(super) struct Meta {
     pub(super) listing: Listing,
     pub(super) base: String,
     pub(super) auth: Option<String>,
+    pub(super) tls_pin: Option<[u8; 32]>,
 }
 
 impl std::fmt::Debug for Meta {

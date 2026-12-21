@@ -155,7 +155,7 @@ pub(super) fn note_hot_versions(host: &dyn RestoreHost, v: RestoreVersions) {
     if prev_tabs != v.tabs {
         r.side_rest_dirty.set(true);
     } else if prev_route != v.route && !r.side_rest_dirty.get() {
-        let (tabs, route) = (host.tabs(), host.route());
+        let (tabs, route) = (host.tabs(), host.persisted_route());
         if r.hot_side_hash.get() != Some(hot_side_hash(&tabs, &route)) {
             r.side_rest_dirty.set(true);
         }
@@ -173,7 +173,7 @@ pub(super) fn sync_side_restore(host: &mut dyn RestoreHost, prev: Option<Restore
         if !v.hydrated || prev.is_none_or(|p| !p.hydrated) { clear_side_rest_cache(r); }
         return;
     }
-    let (tabs, route) = (host.tabs(), host.route());
+    let (tabs, route) = (host.tabs(), host.persisted_route());
     let ids = hot_side_ids(&tabs, &route);
     let hash = hash_hot_ids(&ids);
     let hot_changed = host.restore().hot_side_hash.get() != Some(hash);
@@ -249,7 +249,7 @@ pub(super) fn sync_side_restore_native(
         }
         return;
     }
-    let (tabs, route) = (host.tabs(), host.route());
+    let (tabs, route) = (host.tabs(), host.persisted_route());
     let ids = hot_side_ids(&tabs, &route);
     let hash = hash_hot_ids(&ids);
     let hot_changed = host.restore().hot_side_hash.get() != Some(hash);
@@ -318,7 +318,7 @@ pub(super) fn sync_browser_tabs_restore(
     if !now && !inputs_changed {
         return;
     }
-    let (tabs, route) = (host.tabs(), host.route());
+    let (tabs, route) = (host.tabs(), host.persisted_route());
     let ids = hot_side_ids(&tabs, &route);
     let is_hot = |k: &str| ids.binary_search(&k).is_ok();
     let hot_stamp = host.browser_tabs_stamp_where(&is_hot);

@@ -552,7 +552,13 @@ pub(crate) fn arrange_tabs(s: &mut App, order: &[String], save: bool) {
 fn save(s: &App) {
     if s.persists() {
         crate::storage::set_json(GLOBAL, ROW, &state(s).doc.to_json());
-        crate::windows::store::save(&s.window, ROW, &serde_json::json!({ "v": 2, "folded": state(s).folded, "groups": state(s).group_order }));
+        let persistent = |ids: &[String]| ids.iter().filter(|id| {
+            !id.strip_prefix(model::GROUP).and_then(|g| g.split_once('\0'))
+                .is_some_and(|(server, _)| opencode_kit::servers::ServerKey::new(server).is_ephemeral())
+        }).cloned().collect::<Vec<_>>();
+        crate::windows::store::save(&s.window, ROW, &serde_json::json!({
+            "v": 2, "folded": persistent(&state(s).folded), "groups": persistent(&state(s).group_order)
+        }));
     }
     crate::windows::sync_sections(&s.window.id, &state(s).doc);
 }
@@ -589,7 +595,12 @@ fn prune_live_rects(s: &App) {
 }
 
 pub(crate) fn update(s: &mut App, f: impl FnOnce(&mut Doc)) {
-    f(&mut state_mut(s).doc);
+    // Strip temporary membership before sharing the doc. Session UIDs
+    // otherwise outlive closed tabs, and draft UIDs carry no server.
+    let temporary: Vec<_> = s.tabs.iter().filter(|t| t.server.is_ephemeral()).map(Tab::uid).collect();
+    let doc = &mut state_mut(s).doc;
+    f(doc);
+    if !temporary.is_empty() { doc.pull(&temporary); }
     prune_live_rects(s);
     save(s);
 }

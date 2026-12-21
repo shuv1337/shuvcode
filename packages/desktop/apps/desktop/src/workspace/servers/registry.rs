@@ -55,7 +55,7 @@ pub(super) fn canonical_endpoint_url(url: &str) -> Option<String> {
 /// probes and SSE streams without dropping logical `servers.json` entries from Settings/tabs).
 #[cfg(target_arch = "wasm32")]
 pub(super) fn same_server_endpoint(a: &opencode_kit::client::Server, b: &opencode_kit::client::Server) -> bool {
-    a.auth_header() == b.auth_header()
+    a.tls_pin() == b.tls_pin() && a.auth_header() == b.auth_header()
         && canonical_endpoint_url(&a.base).is_some_and(|ca| canonical_endpoint_url(&b.base).as_deref() == Some(ca.as_str()))
 }
 

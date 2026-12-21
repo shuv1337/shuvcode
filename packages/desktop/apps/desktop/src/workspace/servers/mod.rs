@@ -12,7 +12,7 @@ pub mod dialog;
 #[cfg(not(target_arch = "wasm32"))]
 mod ephemeral;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use ephemeral::{add_ephemeral, remove_ephemeral};
+pub(crate) use ephemeral::{add_ephemeral, has_ephemeral, remove_ephemeral};
 mod half;
 pub mod health;
 pub(crate) mod host;

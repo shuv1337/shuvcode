@@ -41,7 +41,7 @@ fn page_href(host: &dyn RestoreHost) -> String {
     if host.settings_open() {
         return Page::Settings(Some(host.settings_page_id().to_owned())).href();
     }
-    match host.route() {
+    match host.persisted_route() {
         RestoreRoute::Home => Page::Home,
         RestoreRoute::Draft(id) => Page::Draft(id),
         RestoreRoute::Session { server, id } => Page::Session {
@@ -60,9 +60,11 @@ fn tabs_recent_json(host: &dyn RestoreHost) -> Value {
         .or_else(|| host.current_tab_uid())
         .or_else(|| host.home_return_tab().map(str::to_owned))
         .and_then(|uid| host.tab_key_by_uid(&uid))
+        .filter(|k| k.server().is_none_or(|server| !server.is_ephemeral()))
         .map(|k| k.encode());
     let target = host
         .last_project()
+        .filter(|(server, _)| !server.is_ephemeral())
         .map(|(server, directory)| json!({ "server": server, "directory": directory }));
     let mut recent = json!({ "key": key, "target": target });
     // A subagent's page: the session routed in that tab, as Desktop keeps it on the tab itself
@@ -121,7 +123,7 @@ fn global_entries() -> [GlobalEntry; 4] {
 /// it, so neither row grows without bound (3,600 sessions made `side.rest` 1.2 MB).
 fn window_keys(host: &dyn RestoreHost) -> [(&'static str, Value); 9] {
     let tabs = host.tabs();
-    let route = host.route();
+    let route = host.persisted_route();
     let hot = |k: &str| {
         tabs.iter().any(|t| t.id == k)
             || matches!(&route, RestoreRoute::Session { id, .. } if id == k)
@@ -264,8 +266,8 @@ fn save_global_if_changed(host: &mut dyn RestoreHost, key: &'static str, value: 
 
 fn sync_exit_route_if_changed(host: &mut dyn RestoreHost, route_ver: u64) {
     if host.restore().exit_route_ver.get() != Some(route_ver) {
-        let active = host.active_session_id().map(str::to_owned);
-        host.set_active_exit_session(active.as_deref());
+        let route = host.persisted_route();
+        host.set_active_exit_session(route.session_id());
         host.restore().exit_route_ver.set(Some(route_ver));
     }
 }
@@ -721,7 +723,7 @@ fn poll_restore_mode(host: &mut dyn RestoreHost, now: bool) {
     if let Some(v) = host.restore_versions() {
         return poll_restore_versioned(host, v, now);
     }
-    let route = host.route();
+    let route = host.persisted_route();
     host.set_active_exit_session(route.session_id());
     let stamp = restore_stamp(host);
     if host.restore().stamp.get() == Some(stamp) {

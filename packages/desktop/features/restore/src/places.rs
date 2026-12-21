@@ -114,7 +114,7 @@ pub fn restore_places(host: &mut dyn RestoreHost) {
     host.kept_places_mut().order = touched.iter().map(|(k, _)| k.clone()).collect();
     host.restore_expanded(touched.clone());
     host.restore_places(places.clone());
-    if let RestoreRoute::Session { id, .. } = host.route() {
+    if let RestoreRoute::Session { id, .. } = host.persisted_route() {
         host.reopen_place(&id);
     }
     let mut canonical = v;

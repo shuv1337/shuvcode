@@ -348,7 +348,7 @@ pub fn flush_undo(host: &mut dyn RestoreHost) {
         let value = serialize_history(&edit);
         store_history_sync(host, prev_key, doc, len, prev_print, value);
     }
-    if host.composer().is_secure() {
+    if host.composer().is_secure() || host.restore().shown_server().is_some_and(ServerKey::is_ephemeral) {
         return;
     }
     let Some(key) = host.restore().shown.clone() else { return };
@@ -477,7 +477,7 @@ fn check_undo_fast(
     now: f64,
     skip_asked: bool,
 ) -> UndoFast {
-    if window_id.is_empty() || composer.is_secure() {
+    if window_id.is_empty() || composer.is_secure() || r.shown_server().is_some_and(ServerKey::is_ephemeral) {
         return UndoFast::Skip;
     }
     let Some(key) = r.shown.as_deref() else { return UndoFast::Skip };

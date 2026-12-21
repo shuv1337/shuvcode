@@ -163,8 +163,8 @@ pub(super) fn spawn(mut command: Command) -> Option<(Child, OwnedHandle)> {
     if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
         || resume(child.id()).is_none()
     {
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill().ok();
+        child.wait().ok();
         return None;
     }
     Some((child, job))
@@ -172,7 +172,7 @@ pub(super) fn spawn(mut command: Command) -> Option<(Child, OwnedHandle)> {
 
 fn resume(pid: u32) -> Option<()> {
     // SAFETY: std::process hides the primary thread handle. The suspended
-    // process has exactly one initial thread. Snapshot and thread are RAII-owned.
+    // process may also have running security agent threads. Snapshot and thread are RAII-owned.
     unsafe {
         let snapshot = owned(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0))?;
         let mut entry = THREADENTRY32 {
@@ -181,10 +181,18 @@ fn resume(pid: u32) -> Option<()> {
         };
         let mut more = Thread32First(snapshot.as_raw_handle(), &mut entry);
         while more != 0 {
-            if entry.th32OwnerProcessID == pid {
+            if entry.dwSize as usize
+                >= std::mem::offset_of!(THREADENTRY32, th32OwnerProcessID) + size_of::<u32>()
+                && entry.th32OwnerProcessID == pid
+            {
                 let thread = owned(OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID))?;
-                return (ResumeThread(thread.as_raw_handle()) == 1).then_some(());
+                match ResumeThread(thread.as_raw_handle()) {
+                    1 => return Some(()),
+                    0 => {}
+                    _ => return None,
+                }
             }
+            entry.dwSize = size_of::<THREADENTRY32>() as u32;
             more = Thread32Next(snapshot.as_raw_handle(), &mut entry);
         }
         None
