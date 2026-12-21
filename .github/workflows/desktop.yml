@@ -17,6 +17,7 @@ on:
         value: ${{ jobs.plan.outputs.enabled }}
   pull_request:
     paths:
+      - .github/scripts/desktop-macos.sh
       - .github/scripts/desktop-windows.ps1
       - .github/workflows/desktop.yml
       - .github/workflows/publish.yml
@@ -77,7 +78,6 @@ jobs:
         include:
           - { target: linux-x64, os: linux, arch: x64, runner: ubuntu-24.04 }
           - { target: linux-arm64, os: linux, arch: arm64, runner: ubuntu-24.04-arm }
-          - { target: darwin-arm64, os: darwin, arch: arm64, runner: macos-15 }
           - { target: windows-x64, os: windows, arch: x64, runner: windows-2025 }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -157,23 +157,6 @@ jobs:
           cargo build --locked -p opencode-desktop --profile release-thin
           bash apps/desktop/scripts/package-linux.sh target/release-thin/opencode-desktop "$RUNNER_TEMP/raw"
 
-      - name: Build, smoke and package macOS Desktop
-        if: matrix.os == 'darwin'
-        working-directory: packages/desktop
-        env:
-          # The standard arm64 macOS runner has 7 GB RAM; fat LTO uses about 10 GB in one rustc.
-          CARGO_BUILD_JOBS: "2"
-          OPENCODE_RUNE_TARGET: aarch64-apple-darwin
-          OPENCODE_RUNE_PROFILE: release-thin
-          OPENCODE_RUNE_SQUIRREL_BRIDGE: "0"
-          OPENCODE_RUNE_LEGACY_MACOS_TRAMPOLINE: "0"
-        run: |
-          test "$(uname -m)" = arm64
-          bash apps/desktop/scripts/build-app.sh "$RUNNER_TEMP/app"
-          OPENCODE_RUNE_SMOKE_HEADLESS=1 bash apps/desktop/scripts/smoke-app.sh "$RUNNER_TEMP/app/Shuvcode.app"
-          mkdir -p "$RUNNER_TEMP/raw"
-          COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$RUNNER_TEMP/raw/Shuvcode.app.tar.gz" -C "$RUNNER_TEMP/app" Shuvcode.app
-
       - name: Build and package Windows Desktop
         if: matrix.os == 'windows'
         shell: pwsh
@@ -224,9 +207,80 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  build-darwin-pr:
+    name: Build darwin-arm64 (PR)
+    needs: [plan]
+    if: github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request' && needs.plan.outputs.enabled == 'true'
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+        with:
+          bun-version: "1.4.4"
+      - name: Install Rust toolchain
+        working-directory: packages/desktop
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/desktop -> target
+          key: desktop-darwin-arm64
+          cache-bin: false
+      - name: Build, smoke and package macOS Desktop
+        run: |
+          OPENCODE_VERSION="$(bun -p 'require("./packages/cli/package.json").version')" \
+            bash .github/scripts/desktop-macos.sh
+      - &upload-darwin
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shuvcode-desktop-darwin-arm64
+          path: desktop-staged
+          compression-level: 0
+          if-no-files-found: error
+
+  build-darwin-release:
+    name: Build darwin-arm64
+    needs: [plan]
+    if: >-
+      github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') &&
+      needs.plan.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    environment: fork-release
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+      - name: Install NoMac CLI
+        run: npm install --global --ignore-scripts @nomac/cli@0.38.4
+      - name: Build, smoke and package macOS Desktop on NoMac
+        env:
+          NOMAC_API_KEY: ${{ secrets.NOMAC_API_KEY }}
+          NOMAC_NO_AUTO_UPDATE: "1"
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NOMAC_API_KEY:-}" ]; then
+            echo "::error::NOMAC_API_KEY is empty"
+            exit 1
+          fi
+          [[ $RELEASE_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+-shuv\.[0-9]+$ && $OPENCODE_CHANNEL == latest ]]
+          # shellcheck disable=SC2016 # The remote shell forwards positional arguments.
+          nomac run --drive shuvcode-desktop --max-cost 1.50 --timeout 2400 --pull desktop-staged -- \
+            bash -lc 'exec bash .github/scripts/desktop-macos.sh --nomac "$@"' desktop-macos \
+            "$RELEASE_VERSION" "$OPENCODE_CHANNEL" "$GITHUB_REPOSITORY"
+      - *upload-darwin
+
   verify-desktop:
     if: github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request'
-    needs: [build-desktop]
+    needs: [build-desktop, build-darwin-pr]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

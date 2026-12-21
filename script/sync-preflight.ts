@@ -703,10 +703,15 @@ export async function desktopBoundary(cwd = root) {
     : [`packages/desktop/${script}: fork boundary failed\n${result.stderr.toString().trim()}`]
 }
 
+const forkBranch = "github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2'"
+const releaseGuard = `${forkBranch} && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')`
+
 export function desktopReleaseWired(text: string, publish: string) {
   const workflow = Bun.YAML.parse(text)
   const job = workflow?.jobs?.["build-desktop"]
   const plan = workflow?.jobs?.plan
+  const pr = workflow?.jobs?.["build-darwin-pr"]
+  const nomac = workflow?.jobs?.["build-darwin-release"]
   const staging = job?.steps?.find((step: { run?: string }) =>
     step.run?.includes("bun packages/cli/script/desktop-release.ts --target="),
   )
@@ -727,6 +732,8 @@ export function desktopReleaseWired(text: string, publish: string) {
   return (
     release?.on?.workflow_dispatch?.inputs?.desktop?.default === true &&
     desktop?.uses === "./.github/workflows/desktop.yml" &&
+    desktop.if === releaseGuard &&
+    desktop.secrets === "inherit" &&
     desktop.with?.build === "${{ inputs.desktop }}" &&
     desktop.with?.channel === "${{ inputs.channel || 'latest' }}" &&
     verified &&
@@ -735,10 +742,31 @@ export function desktopReleaseWired(text: string, publish: string) {
     plan?.if === "github.repository == 'shuv1337/shuvcode'" &&
     plan.outputs?.enabled === "${{ steps.plan.outputs.enabled }}" &&
     job?.needs?.includes("plan") &&
+    pr?.["runs-on"] === "macos-15" &&
+    pr.if ===
+      "github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request' && needs.plan.outputs.enabled == 'true'" &&
+    workflow.jobs["verify-desktop"]?.needs?.includes("build-darwin-pr") &&
+    [pr, nomac].every(
+      (build) =>
+        build?.needs?.includes("plan") &&
+        !build["continue-on-error"] &&
+        build.steps?.some(
+          (step: SigningStep) =>
+            step.run?.includes(".github/scripts/desktop-macos.sh") && !step.if && !step["continue-on-error"],
+        ) &&
+        build.steps.some(
+          (step: SigningStep) =>
+            step.uses?.startsWith("actions/upload-artifact@") &&
+            step.with?.name === "shuvcode-desktop-darwin-arm64" &&
+            step.with.path === "desktop-staged" &&
+            !step.if &&
+            !step["continue-on-error"],
+        ),
+    ) &&
     job.strategy?.matrix?.include
       ?.map((row: { target: string }) => row.target)
       .sort()
-      .join() === "darwin-arm64,linux-arm64,linux-x64,windows-x64" &&
+      .join() === "linux-arm64,linux-x64,windows-x64" &&
     job.strategy.matrix.include.some(
       (row: { target: string; os: string; arch: string; runner: string }) =>
         row.target === "windows-x64" && row.os === "windows" && row.arch === "x64" && row.runner === "windows-2025",
@@ -770,7 +798,15 @@ type SigningStep = {
   uses?: string
   run?: string
   if?: string
-  with?: { name?: string; path?: string; pattern?: string; "persist-credentials"?: boolean; "sparse-checkout"?: string }
+  env?: Record<string, string>
+  with?: {
+    ref?: string
+    name?: string
+    path?: string
+    pattern?: string
+    "persist-credentials"?: boolean
+    "sparse-checkout"?: string
+  }
   "continue-on-error"?: boolean
 }
 
@@ -831,6 +867,30 @@ export function signingBoundaryWired(
   scripts: Awaited<ReturnType<typeof signingScripts>>,
 ) {
   const packaging = Bun.YAML.parse(desktop)
+  const nomac = packaging.jobs?.["build-darwin-release"]
+  const run = nomac?.steps?.find((step: SigningStep) => step.run?.includes("nomac run --drive shuvcode-desktop"))
+  if (
+    nomac?.if !== `${releaseGuard} && needs.plan.outputs.enabled == 'true'` ||
+    nomac.environment !== "fork-release" ||
+    nomac["runs-on"] !== "ubuntu-24.04" ||
+    !nomac.steps?.some(
+      (step: SigningStep) =>
+        step.uses?.startsWith("actions/checkout@") &&
+        step.with?.ref === "${{ github.sha }}" &&
+        step.with["persist-credentials"] === false,
+    ) ||
+    run?.env?.NOMAC_API_KEY !== "${{ secrets.NOMAC_API_KEY }}" ||
+    !run.run.includes('if [ -z "${NOMAC_API_KEY:-}" ]; then') ||
+    !run.run.includes("--timeout 2400 --pull desktop-staged --") ||
+    !run.run.includes(".github/scripts/desktop-macos.sh --nomac")
+  )
+    return false
+  // Exempt only this step. Mutating the env map would also hide secret use through YAML aliases.
+  packaging.jobs["build-darwin-release"] = {
+    ...nomac,
+    environment: undefined,
+    steps: nomac.steps.with(nomac.steps.indexOf(run), { ...run, env: { ...run.env, NOMAC_API_KEY: undefined } }),
+  }
   if (
     !unprivileged(packaging) ||
     Object.keys(packaging.jobs ?? {}).some(
@@ -846,19 +906,20 @@ export function signingBoundaryWired(
     if (workflow.permissions?.contents !== "read" || Object.keys(workflow.permissions).length !== 1) return false
   }
 
-  const guard = "github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2'"
+  const gate = release.jobs?.["check-macos-signing"]
   const windows = release.jobs?.["sign-cli-windows"]
   const mac = release.jobs?.["sign-desktop-macos"]
   const inner = release.jobs?.["sign-desktop-windows-inner"]
   const pack = release.jobs?.["pack-desktop-windows-setup"]
   const setup = release.jobs?.["sign-desktop-windows-setup"]
-  const enabled = `${guard} && needs.build-desktop.outputs.enabled == 'true'`
-  const repack = `!failure() && !cancelled() && ${enabled} && needs.sign-desktop-windows-inner.outputs.signed == 'true'`
+  const enabled = `${releaseGuard} && needs.build-desktop.outputs.enabled == 'true'`
+  const repack = (guard: string) =>
+    `!failure() && !cancelled() && ${guard} && needs.build-desktop.outputs.enabled == 'true' && needs.sign-desktop-windows-inner.outputs.signed == 'true'`
   const builds = /\bcargo\b|\bbun\s+install\b|setup-bun/i
   if (
     inner?.if !== enabled ||
     inner.needs?.join?.() !== "build-desktop" ||
-    pack?.if !== repack ||
+    pack?.if !== repack(forkBranch) ||
     pack.needs?.join?.() !== "build-desktop,sign-desktop-windows-inner" ||
     pack["runs-on"] !== "windows-2025" ||
     !unprivileged(pack) ||
@@ -867,21 +928,34 @@ export function signingBoundaryWired(
     !pack.steps.some((step: SigningStep) => step.run?.includes("Assert-Checksum")) ||
     !pack.steps.some((step: SigningStep) => step.run?.includes("package.ps1") && step.run.includes("-Payload")) ||
     !pack.steps.some((step: SigningStep) => step.with?.name === "win-desktop-setup-unsigned-x64") ||
-    setup?.if !== `${repack} && needs.pack-desktop-windows-setup.result == 'success'` ||
+    setup?.if !== `${repack(releaseGuard)} && needs.pack-desktop-windows-setup.result == 'success'` ||
     setup.needs?.join?.() !== "build-desktop,sign-desktop-windows-inner,pack-desktop-windows-setup"
   )
     return false
   if (Object.keys(fixture.jobs ?? {}).join() !== "signing") return false
-  for (const job of [fixture.jobs.signing, windows, mac, inner, setup]) {
+  for (const job of [fixture.jobs.signing, windows, gate, mac, inner, setup]) {
     if (job?.environment !== "fork-release" || job["continue-on-error"]) return false
     if (builds.test(JSON.stringify(job))) return false
     if (job.permissions?.contents !== "read") return false
-    if (job === mac) {
-      if (job["runs-on"] !== "macos-15" || Object.keys(job.permissions).length !== 1) return false
-      if (job.if !== `${guard} && needs.build-desktop.outputs.enabled == 'true'`) return false
+    if (job === gate) {
+      if (
+        job["runs-on"] !== "ubuntu-24.04" ||
+        Object.keys(job.permissions).length !== 1 ||
+        job.if !== enabled ||
+        job.needs?.join?.() !== "build-desktop" ||
+        job.outputs?.signed !== "${{ steps.gate.outputs.signed }}" ||
+        job.steps?.[0]?.env?.APPLE_SIGNING_RELEASE_ENABLED !== "${{ vars.APPLE_SIGNING_RELEASE_ENABLED }}" ||
+        /\bsecrets\b/i.test(JSON.stringify(job))
+      )
+        return false
       continue
     }
-    if (job !== inner && job !== setup && job.if !== guard) return false
+    if (job === mac) {
+      if (job["runs-on"] !== "macos-15" || Object.keys(job.permissions).length !== 1) return false
+      if (job.if !== `${enabled} && needs.check-macos-signing.outputs.signed == 'true'`) return false
+      continue
+    }
+    if (job !== inner && job !== setup && job.if !== releaseGuard) return false
     if (job["runs-on"] !== "windows-2025") return false
     if (job.permissions["id-token"] !== "write" || Object.keys(job.permissions).length !== 2) return false
   }
@@ -891,12 +965,16 @@ export function signingBoundaryWired(
     !windows.needs.includes("build-node-cli")
   )
     return false
-  if (!Array.isArray(mac.needs) || !mac.needs.includes("build-desktop")) return false
+  if (mac.needs?.join?.() !== "build-desktop,check-macos-signing") return false
   for (const name of Object.keys(release.jobs)) {
     if (
-      ["sign-cli-windows", "sign-desktop-macos", "sign-desktop-windows-inner", "sign-desktop-windows-setup"].includes(
-        name,
-      )
+      [
+        "sign-cli-windows",
+        "check-macos-signing",
+        "sign-desktop-macos",
+        "sign-desktop-windows-inner",
+        "sign-desktop-windows-setup",
+      ].includes(name)
     )
       continue
     const environment = release.jobs[name].environment
@@ -960,6 +1038,7 @@ export function signingBoundaryWired(
       "sign-cli-windows",
     ]
     const desktopJobs = [
+      "check-macos-signing",
       "sign-desktop-macos",
       "sign-desktop-windows-inner",
       "pack-desktop-windows-setup",
@@ -971,8 +1050,9 @@ export function signingBoundaryWired(
       ...required.map((id) => `needs.${id}.result == 'success'`),
       signed("sign-cli-windows"),
       "(needs.build-desktop.outputs.enabled == 'false' || (needs.build-desktop.outputs.enabled == 'true'",
-      "needs.sign-desktop-macos.result == 'success'",
-      signed("sign-desktop-macos"),
+      "needs.check-macos-signing.result == 'success'",
+      "((needs.check-macos-signing.outputs.signed == 'false' && needs.sign-desktop-macos.result == 'skipped') || " +
+        "(needs.check-macos-signing.outputs.signed == 'true' && needs.sign-desktop-macos.result == 'success'))",
       "needs.sign-desktop-windows-inner.result == 'success'",
       "(needs.sign-desktop-windows-inner.outputs.signed == 'false' || (needs.sign-desktop-windows-inner.outputs.signed == 'true'",
       "needs.pack-desktop-windows-setup.result == 'success'",
@@ -987,7 +1067,7 @@ export function signingBoundaryWired(
     if (downloads?.length !== 5 || !downloads.some((step) => step.with?.pattern === "shuvcode-desktop-linux-*"))
       return false
     return [
-      ["darwin-arm64", "sign-desktop-macos"],
+      ["darwin-arm64", "check-macos-signing"],
       ["windows-x64", "sign-desktop-windows-inner"],
     ].every(([target, signer]) =>
       [true, false].every((signed) =>

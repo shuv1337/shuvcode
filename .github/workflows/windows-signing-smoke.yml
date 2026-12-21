@@ -8,7 +8,9 @@ permissions:
 
 jobs:
   signing:
-    if: github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2'
+    if: >-
+      github.repository == 'shuv1337/shuvcode' && github.ref == 'refs/heads/integration-v2' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')
     runs-on: windows-2025
     environment: fork-release
     permissions:
