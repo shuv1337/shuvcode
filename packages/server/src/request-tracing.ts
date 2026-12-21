@@ -1,7 +1,7 @@
 export { withoutParentSpan } from "@opencode/util/observability/tracing"
 
 import { MACHINE_FILE_TICKET_QUERY } from "@opencode/protocol/groups/machine"
-import { UrlParams } from "effect/http"
+import { FindMyWay, UrlParams } from "effect/http"
 import { AUTH_TOKEN_QUERY } from "./middleware/authorization"
 
 /**
@@ -13,3 +13,12 @@ export const REDACTED_URL_PARAMS = [
   AUTH_TOKEN_QUERY,
   MACHINE_FILE_TICKET_QUERY,
 ]
+
+// Match pairing paths the way the HTTP router does, including case and duplicate slashes.
+// Use a fixed method for this path lookup so rejected methods are redacted as well.
+const secretPaths = FindMyWay.make<true>()
+secretPaths.on("GET", "/auth/connect/*", true)
+
+export function isSecretPath(url: string) {
+  return secretPaths.find("GET", url) !== undefined
+}

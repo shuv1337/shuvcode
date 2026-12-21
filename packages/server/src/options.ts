@@ -4,6 +4,7 @@ import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Schema } from "effect"
 import type { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
 import path from "node:path"
+import { ServerPairing } from "./pairing"
 
 /** The application runtime: everything the service graph reads, with or without an HTTP listener in front. */
 export const AppOptions = Schema.Struct({
@@ -70,6 +71,9 @@ const HttpListenerOptions = Schema.Struct({
 export const ServerOptions = Schema.Struct({
   ...AppOptions.fields,
   ...HttpListenerOptions.fields,
+  /** @internal Optional supervisor-supplied code and absolute RMM session deadline (Unix milliseconds). */
+  pairing: Schema.optional(ServerPairing.Seed),
+  rmmLeaseExpiresAt: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   // Swaps the service graph for the simulation backend (`OPENCODE_SIMULATE`).
   simulation: Schema.optional(Schema.Boolean),
 })

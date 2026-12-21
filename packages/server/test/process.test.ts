@@ -1,5 +1,7 @@
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Clock, Effect, Redacted } from "effect"
+import { TestClock } from "effect/testing"
+import { once } from "node:events"
 import { createConnection } from "node:net"
 import path from "node:path"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -282,6 +284,145 @@ it.live("pairing links redirect browsers to the app and redeem codes for tokens 
     ).toBe(200)
     expect((yield* request(`/auth/connect/${client.code}`)).status).toBe(401)
     expect((yield* request("/auth/connect/unknown")).status).toBe(401)
+  }),
+)
+
+it.effect("RMM lease expiry interrupts an admitted prompt and disconnects SSE and WebSocket clients", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(1_800_000_000_000)
+    const now = yield* Clock.currentTimeMillis
+    const code = "test_0123456789-abcd"
+    const modelStarted = Promise.withResolvers<AbortSignal>()
+    const modelAborted = Promise.withResolvers<void>()
+    const { path: directory } = yield* tmpdirScoped()
+    const provider = "lease-fixture"
+    const server = yield* ServerProcess.start<never, never>(
+      {
+        port: 0,
+        password: "test-password",
+        pairing: { code: Redacted.make(code), ttlSecs: 10 },
+        rmmLeaseExpiresAt: now + 5_123,
+        database: { path: ":memory:" },
+        models: { fetch: false },
+        config: {
+          directory,
+          project: false,
+          content: JSON.stringify({
+            providers: {
+              [provider]: {
+                package: "@opencode/ai/providers/openai-compatible",
+                settings: { apiKey: "fixture", baseURL: "https://lease-fixture.invalid/v1" },
+                models: { chat: {} },
+              },
+            },
+          }),
+        },
+        fetch: (input, init) => {
+          const request = new Request(input, init)
+          if (new URL(request.url).hostname !== "lease-fixture.invalid") {
+            return Promise.resolve(new Response(null, { status: 404 }))
+          }
+          modelStarted.resolve(request.signal)
+          return new Promise((_, reject) => {
+            request.signal.addEventListener(
+              "abort",
+              () => {
+                modelAborted.resolve()
+                reject(request.signal.reason)
+              },
+              { once: true },
+            )
+          })
+        },
+      },
+      undefined,
+      (api) =>
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest
+          if (request.url !== "/lease-test-socket") return yield* api
+          const socket = yield* request.upgrade
+          const reader = yield* socket.reader
+          yield* Effect.forever(reader.pull).pipe(Effect.ignore)
+          return HttpServerResponse.empty()
+        }),
+    )
+    const base = HttpServer.formatAddress(server.address)
+    const basic = (secret: string) => ({ authorization: `Basic ${btoa(`opencode:${secret}`)}` })
+    const request = (pathname: string, init?: RequestInit) =>
+      Effect.promise((signal) => fetch(new URL(pathname, base), { ...init, signal }))
+    const disabled = yield* request("/api/pair", { method: "POST", headers: basic("test-password") })
+    expect(disabled.status).toBe(403)
+
+    const path = `/auth/connect/${code}`
+    expect((yield* request(path, { method: "HEAD" })).status).toBe(405)
+    const redeemed = yield* request(path)
+    expect(redeemed.status).toBe(200)
+    const session = (yield* Effect.promise(() => redeemed.json())) as { token: string }
+    expect((yield* request(path)).status).toBe(401)
+    expect((yield* request("/api/info", { headers: basic(session.token) })).status).toBe(200)
+
+    const events = yield* request("/api/event", { headers: basic(session.token) })
+    expect(events.status).toBe(200)
+    if (!events.body) return yield* Effect.die(new Error("Event response has no body"))
+    const reader = events.body.getReader()
+    yield* Effect.promise(() => readUntil(reader, "server.connected"))
+
+    const wsUrl = new URL("/lease-test-socket", base)
+    wsUrl.protocol = "ws:"
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(() => new WebSocket(wsUrl)),
+      (ws) => Effect.sync(() => ws.close()),
+    )
+    const closed = once(socket, "close")
+    yield* Effect.promise(() => once(socket, "open"))
+
+    const catalog = "/api/model?location%5Bdirectory%5D=" + encodeURIComponent(directory)
+    const headers = { ...basic(session.token), "content-type": "application/json" }
+    yield* TestClock.withLive(
+      Effect.gen(function* () {
+        while (true) {
+          const response = yield* request(catalog, { headers })
+          const models: { data: { providerID: string }[] } = yield* Effect.promise(() => response.json())
+          if (models.data.some((model) => model.providerID === provider)) return
+          yield* Effect.sleep("10 millis")
+        }
+      }).pipe(Effect.timeout("8 seconds")),
+    )
+    const created = yield* request("/api/session", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ location: { directory }, model: { providerID: provider, id: "chat" } }),
+    })
+    expect(created.status).toBe(200)
+    const body: { data: { id: string } } = yield* Effect.promise(() => created.json())
+    const admitted = yield* request(`/api/session/${body.data.id}/prompt`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: "Wait for the lease to expire." }),
+    })
+    expect(admitted.status).toBe(200)
+    const signal = yield* TestClock.withLive(
+      Effect.promise(() => modelStarted.promise).pipe(Effect.timeout("8 seconds")),
+    )
+
+    yield* TestClock.adjust(5_122)
+    expect((yield* request("/api/info", { headers: basic(session.token) })).status).toBe(200)
+    expect(signal.aborted).toBe(false)
+    expect(socket.readyState).toBe(WebSocket.OPEN)
+    yield* TestClock.adjust(1)
+    yield* TestClock.withLive(Effect.promise(() => modelAborted.promise).pipe(Effect.timeout("3 seconds")))
+    yield* Effect.promise(() => closed)
+    expect(socket.readyState).toBe(WebSocket.CLOSED)
+    yield* server.shutdown
+    yield* Effect.promise(async () => {
+      // A heartbeat can already be buffered when the socket closes.
+      while (!(await reader.read().catch(() => ({ done: true }))).done) {}
+    })
+    expect((yield* request("/api/info", { headers: basic(session.token) })).status).toBe(401)
+    expect((yield* request("/api/info", { headers: basic("test-password") })).status).toBe(401)
+    expect(
+      (yield* request("/api/info?auth_token=" + encodeURIComponent(btoa(`opencode:${session.token}`)))).status,
+    ).toBe(401)
   }),
 )
 

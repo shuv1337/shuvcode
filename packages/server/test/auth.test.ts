@@ -52,6 +52,26 @@ test("file tickets are scoped to one path, expire, resist tampering, and never p
   expect(ServerAuth.issueFileTicket({ ...config, password: Option.none() }, path)).toBeUndefined()
 })
 
+test("RMM credentials expire exactly at the lease deadline", () => {
+  const now = 1_800_000_000_000
+  const lease = now + 60_123
+  const config = { password: Option.some("secret"), username: "opencode", rmmLeaseExpiresAt: lease }
+  const regular = { ...config, rmmLeaseExpiresAt: undefined }
+  const token = ServerAuth.issueSession(config, now)
+  const ordinaryToken = ServerAuth.issueSession(regular, now)
+  const path = "gpu:~/clip.mp4"
+  const file = ServerAuth.issueFileTicket(config, path, now)
+  if (!token || !ordinaryToken || !file) throw new Error("Expected tokens")
+  expect(ServerAuth.verifySession(token, config, lease - 1)).toBe(true)
+  expect(ServerAuth.verifySession(token, config, lease)).toBe(false)
+  expect(ServerAuth.verifySession(token, regular, now)).toBe(false)
+  expect(ServerAuth.verifySession(ordinaryToken, config, now)).toBe(false)
+  expect(ServerAuth.issueSession(config, lease)).toBeUndefined()
+  expect(file.expires).toBe(lease)
+  expect(ServerAuth.verifyFileTicket(file.ticket, path, config, lease - 1)).toBe(true)
+  expect(ServerAuth.verifyFileTicket(file.ticket, path, config, lease)).toBe(false)
+})
+
 test("empty passwords disable auth consistently and non-canonical expiry strings are rejected", () => {
   const empty = { password: Option.some(""), username: "opencode" }
   expect(ServerAuth.required(empty)).toBe(false)
