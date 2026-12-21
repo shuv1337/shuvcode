@@ -61,8 +61,17 @@ describe("sync preflight", () => {
     const text = await Bun.file(new URL("../.github/workflows/desktop.yml", import.meta.url)).text()
     const publish = await Bun.file(new URL("../.github/workflows/publish.yml", import.meta.url)).text()
     expect(desktopReleaseWired(text, publish)).toBe(true)
-    for (const target of ["linux-x64", "linux-arm64", "darwin-arm64", "windows-x64"]) {
+    for (const target of ["linux-x64", "linux-arm64", "windows-x64"]) {
       expect(desktopReleaseWired(text.replace(`target: ${target}`, "target: removed"), publish)).toBe(false)
+    }
+    for (const changed of [
+      text.replace("shuvcode-desktop-darwin-arm64", "other"),
+      text.replace("build-darwin-release:", "other:"),
+      text.replace("build-desktop, build-darwin-pr", "build-desktop"),
+      text.replace("macos-15", "ubuntu-latest"),
+      text.replace("desktop-macos.sh --nomac", "other.sh --nomac"),
+    ]) {
+      expect(desktopReleaseWired(changed, publish)).toBe(false)
     }
     expect(desktopReleaseWired(text.replace("win-desktop-stage-x64", "shuvcode-desktop-stage-x64"), publish)).toBe(
       false,
@@ -123,6 +132,20 @@ describe("sync preflight", () => {
         expect(signingBoundaryWired(desktop, smoke, publish.slice(0, start) + changed, signer)).toBe(false)
       }
     }
+    for (const changed of [
+      desktop
+        .replace("        env:\n          NOMAC_API_KEY:", "        env: &nomac-env\n          NOMAC_API_KEY:")
+        .replace("  verify-desktop:", "  verify-desktop:\n    env: *nomac-env"),
+      desktop.replace("refs/heads/integration-v2", "refs/heads/dev"),
+      desktop.replace("github.event_name == 'workflow_dispatch' ||", "github.event_name == 'pull_request' ||"),
+      desktop.replace("environment: fork-release", "environment: other"),
+      desktop.replace("secrets.NOMAC_API_KEY", "secrets.OTHER"),
+      desktop.replace("NOMAC_NO_AUTO_UPDATE:", "OTHER: ${{ secrets.OTHER }}\n          NOMAC_NO_AUTO_UPDATE:"),
+      desktop.replace("  build-darwin-pr:", "  build-darwin-pr:\n    environment: fork-release"),
+      desktop.replace("ref: ${{ github.sha }}", "ref: main"),
+    ]) {
+      expect(signingBoundaryWired(changed, smoke, publish, signer)).toBe(false)
+    }
     for (const line of [
       "environment: fork-release",
       "secrets: inherit",
@@ -159,8 +182,11 @@ describe("sync preflight", () => {
       publish.replace("[build-cli, build-node-cli]", "[build-cli]"),
       publish.replace("refs/heads/integration-v2", "refs/heads/dev"),
       publish.replace("macos-15", "macos-14"),
+      publish.replace("ubuntu-24.04", "macos-15"),
+      publish.replace("needs.check-macos-signing.outputs.signed == 'true'", "true"),
+      publish.replace("vars.APPLE_SIGNING_RELEASE_ENABLED", "secrets.OTHER"),
       publish.replace("[build-desktop]", "[build-cli]"),
-      publish.replace("timeout-minutes: 45\n    outputs:", "  id-token: write\n    outputs:"),
+      publish.replace(/(  sign-desktop-macos:[\s\S]+?)contents: read/, "$1contents: read\n      id-token: write"),
       publish.replace("- sign-cli-windows", "- test"),
       publish.replace(/(  publish:[\s\S]+?)- sign-desktop-macos/, "$1- test"),
       publish.replace("persist-credentials: false", "persist-credentials: true"),
@@ -189,8 +215,10 @@ describe("sync preflight", () => {
         section.replace("needs.build-cli.result == 'success'", "true"),
         section.replace("needs.sign-cli-windows.result == 'success'", "true"),
         section.replace("needs.sign-desktop-macos.result == 'success'", "true"),
+        section.replace("needs.sign-desktop-macos.result == 'skipped'", "true"),
+        section.replace("needs.check-macos-signing.result == 'success'", "true"),
         section.replace("needs.sign-cli-windows.outputs.signed == 'false'", "true"),
-        section.replace("needs.sign-desktop-macos.outputs.signed == 'true'", "true"),
+        section.replace("needs.check-macos-signing.outputs.signed == 'true'", "true"),
         section.replace("- sign-desktop-windows-inner", "- test"),
         section.replace("- pack-desktop-windows-setup", "- test"),
         section.replace("- sign-desktop-windows-setup", "- test"),
@@ -204,8 +232,8 @@ describe("sync preflight", () => {
           "needs.build-desktop.outputs.enabled != 'true'",
         ),
         section.replace(
-          "&& needs.sign-desktop-macos.outputs.signed == 'false'",
-          "&& needs.sign-desktop-macos.outputs.signed != 'true'",
+          "&& needs.check-macos-signing.outputs.signed == 'false'",
+          "&& needs.check-macos-signing.outputs.signed != 'true'",
         ),
       ]) {
         expect(signingBoundaryWired(desktop, smoke, publish.slice(0, start) + changed, signer)).toBe(false)
