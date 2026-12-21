@@ -4,11 +4,12 @@ import { NodeServices } from "@effect/platform-node"
 import { Service } from "@opencode/client/effect/service"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
-import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION } from "./version"
+import { OPENCODE_ARTIFACT, OPENCODE_CHANNEL, OPENCODE_VERSION, RMM_BUILD } from "./version"
+import { ServerPairing } from "@opencode/server/pairing"
 import { AppProcess } from "@opencode/util/process"
 import { randomBytes, randomUUID } from "node:crypto"
 import { createRequire } from "node:module"
-import { Deferred, Effect, Option, Redacted, Schema } from "effect"
+import { Clock, Deferred, Effect, Option, Redacted, Schema } from "effect"
 import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -89,10 +90,14 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
       // Keep a package-manager install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed())
         yield* RetainedImage.retain(global.cache, "service")
-      const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
       const stdioInitEnabled = options.mode === "stdio" && truthy(process.env.OPENCODE_STDIO_INIT)
       unsetEnvEverywhere("OPENCODE_STDIO_INIT")
+      if (RMM_BUILD && !stdioInitEnabled) {
+        return yield* Effect.fail(new Error("RMM builds require serve --stdio with OPENCODE_STDIO_INIT enabled"))
+      }
       const stdioInit = stdioInitEnabled ? yield* readStdioInitPayload() : undefined
+      const rmmLeaseExpiresAt = RMM_BUILD ? yield* requireRmmLease(stdioInit?.expiresAt) : undefined
+      const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
       const environmentPassword = yield* Env.password
       const legacyConfigContent = process.env.OPENCODE_CONFIG_CONTENT
       // Keep server passwords, inline configs, and tunnel credentials out of process.env; inject optional
@@ -126,6 +131,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           port,
           cors: options.cors ?? config.cors,
           password,
+          pairing: stdioInit?.pairing,
+          rmmLeaseExpiresAt,
           pty: { handoff },
           simulation: truthy(process.env.OPENCODE_SIMULATE),
           database: {
@@ -325,6 +332,8 @@ const StdioTunnelIdentity = Schema.Struct({
 
 const StdioInitSchema = Schema.Struct({
   password: Schema.optional(Schema.NonEmptyString),
+  pairing: Schema.optional(ServerPairing.Seed),
+  expiresAt: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
   configContent: Schema.optional(Schema.String),
   env: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   tunnel: Schema.optional(
@@ -334,6 +343,23 @@ const StdioInitSchema = Schema.Struct({
       identity: StdioTunnelIdentity,
     }),
   ),
+})
+
+export function decodeStdioInitPayload(line: string) {
+  // Schema errors can contain the rejected input, including secrets in malformed JSON.
+  return Schema.decodeUnknownEffect(Schema.fromJsonString(StdioInitSchema))(line).pipe(
+    Effect.mapError(() => new Error("Invalid OPENCODE_STDIO_INIT payload")),
+  )
+}
+
+export const requireRmmLease = Effect.fnUntraced(function* (expiresAt: number | undefined) {
+  const now = yield* Clock.currentTimeMillis
+  if (expiresAt === undefined || expiresAt <= now || expiresAt > now + 4 * 60 * 60 * 1000) {
+    return yield* Effect.fail(
+      new Error("RMM requires an expiresAt deadline within the next four hours (Unix milliseconds)"),
+    )
+  }
+  return expiresAt
 })
 
 const STARTUP_SCRUB_EXACT_ENV = new Set([
@@ -474,9 +500,7 @@ function readStdioInitPayload() {
       }),
     )
 
-    return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(StdioInitSchema))(line).pipe(
-      Effect.mapError((cause) => new Error(`Invalid OPENCODE_STDIO_INIT payload: ${String(cause)}`)),
-    )
+    return yield* decodeStdioInitPayload(line)
   })
 }
 

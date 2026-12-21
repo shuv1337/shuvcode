@@ -1,5 +1,5 @@
 import { hostname } from "node:os"
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { PersistentPty } from "@opencode/core/persistent-pty"
@@ -34,7 +34,11 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
           }
         }),
       )
-      .handle("server.pair", () => allowed.pipe(Effect.andThen(pairing.issue())))
+      .handle("server.pair", () =>
+        auth.rmmLeaseExpiresAt === undefined
+          ? allowed.pipe(Effect.andThen(pairing.issue()))
+          : new ForbiddenError({ message: "Interactive pairing is disabled in RMM mode" }),
+      )
       .handle(
         "server.connect",
         Effect.fnUntraced(function* (ctx) {
@@ -49,7 +53,9 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
               HttpServerResponse.setHeader("cache-control", "no-store"),
             )
           }
-          const token = (yield* pairing.consume(ctx.params.code)) ? ServerAuth.issueSession(auth) : undefined
+          const token = (yield* pairing.consume(ctx.params.code))
+            ? ServerAuth.issueSession(auth, yield* Clock.currentTimeMillis)
+            : undefined
           if (token === undefined) {
             return yield* new UnauthorizedError({ message: "Pairing link expired or already used" })
           }

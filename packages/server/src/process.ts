@@ -15,16 +15,17 @@ import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { hasMachineFileTicketURL, isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
 import { Global } from "@opencode/util/global"
-import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Schema, Scope } from "effect"
+import { Cause, Clock, Context, Effect, Exit, Latch, Layer, Option, Ref, Schema, Scope } from "effect"
 import { HttpBody, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
+import type { Socket } from "node:net"
 import { ServerAuth } from "./auth"
 import { isAllowedCorsOrigin } from "./cors"
 import { machinesEnabled } from "./handlers/machine"
 import { authorizedRequest, unauthorizedResponse } from "./middleware/authorization"
 import { etagMiddleware } from "./middleware/etag"
-import { REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
+import { isSecretRequest, REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
 import { RemoteAccess } from "./remote-access"
 import { RequestSite } from "./request-site"
 import { createRoutes } from "./routes"
@@ -48,11 +49,16 @@ type App = Effect.Effect<
 export type Transform = (app: App) => App
 
 const errorResponseLogger = HttpMiddleware.make((app) =>
-  HttpMiddleware.logger(
-    Effect.tap(app, (response) =>
-      response.status < 400 ? HttpMiddleware.withLoggerDisabled(Effect.void) : Effect.void,
-    ),
-  ),
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    if (isSecretRequest(request))
+      return yield* app.pipe(HttpMiddleware.withLoggerDisabled, Effect.withTracerEnabled(false))
+    return yield* HttpMiddleware.logger(
+      Effect.tap(app, (response) =>
+        response.status < 400 ? HttpMiddleware.withLoggerDisabled(Effect.void) : Effect.void,
+      ),
+    )
+  }),
 )
 
 const acceptEncodingMember = /^([a-z0-9!#$%&'*+.^_`|~-]+)(?:;q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?))?$/
@@ -123,12 +129,23 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
 ) {
   const password = options.password
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
+  const auth = ServerAuth.Config.of({
+    password: Option.some(password),
+    username: "opencode",
+    rmmLeaseExpiresAt: options.rmmLeaseExpiresAt,
+  })
+  if (!ServerAuth.leaseActive(auth, yield* Clock.currentTimeMillis)) {
+    return yield* Effect.fail(new Error("RMM lease has expired"))
+  }
   const hostname = options.hostname ?? "127.0.0.1"
   const port = Option.fromNullishOr(options.port)
   const tmp = resolveTemporaryRoot(options.fs?.tmp)
   const shutdown = yield* Latch.make()
   const status = yield* Status.make()
   const bound = yield* listen({ hostname, port })
+  if (options.rmmLeaseExpiresAt !== undefined) {
+    yield* disconnectAtLeaseExpiry(bound.server, options.rmmLeaseExpiresAt)
+  }
   const localURLs = () => {
     const address = bound.server.address()
     if (address === null || typeof address === "string") return []
@@ -140,7 +157,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   // Off until the routes are up, which is when the flag can be read.
   const machinesFlag = yield* Ref.make(Effect.succeed(false))
   const app = dispatch(
-    password,
+    auth,
     status,
     application,
     machinesFlag,
@@ -167,6 +184,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     .pipe(
       Effect.provide(NodeHttpServer.layerHttpServices),
       Effect.provideService(UrlParams.CurrentRedactedNames, REDACTED_URL_PARAMS),
+      Effect.provideService(HttpMiddleware.TracerDisabledWhen, isSecretRequest),
       withoutParentSpan,
     )
   if (lifecycle)
@@ -247,6 +265,32 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   return yield* Effect.raceFirst(boot, shutdown.await.pipe(Effect.andThen(Effect.interrupt)))
 })
 
+const disconnectAtLeaseExpiry = Effect.fnUntraced(function* (
+  server: ReturnType<typeof createServer>,
+  expiresAt: number,
+) {
+  // Upgraded sockets bypass subsequent HTTP auth checks, and existing event streams can keep sending data.
+  const sockets = new Set<Socket>()
+  const track = (socket: Socket) => {
+    sockets.add(socket)
+    socket.once("close", () => sockets.delete(socket))
+  }
+  const disconnect = Effect.sync(() => {
+    server.off("connection", track)
+    for (const socket of sockets) socket.destroy()
+    sockets.clear()
+  })
+  yield* Effect.acquireRelease(
+    Effect.sync(() => server.on("connection", track)),
+    () => disconnect,
+  )
+  yield* Clock.currentTimeMillis.pipe(
+    Effect.flatMap((now) => Effect.sleep(Math.max(0, expiresAt - now))),
+    Effect.andThen(disconnect),
+    Effect.forkScoped({ startImmediately: true }),
+  )
+})
+
 function listen(options: { readonly hostname: string; readonly port: Option.Option<number> }) {
   if (Option.isSome(options.port)) return bind(options.hostname, options.port.value)
   const next = (port: number): ReturnType<typeof bind> =>
@@ -305,7 +349,7 @@ function errorCode(error: unknown) {
 }
 
 function dispatch(
-  password: string,
+  auth: ServerAuth.Info,
   status: Status.Interface,
   application: Ref.Ref<Option.Option<App>>,
   machinesFlag: Ref.Ref<Effect.Effect<boolean>>,
@@ -313,9 +357,9 @@ function dispatch(
   urls: () => ReadonlyArray<string>,
   tmp: string,
 ): App {
-  const auth = ServerAuth.Config.of({ password: Option.some(password), username: "opencode" })
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
+    if (!ServerAuth.leaseActive(auth, yield* Clock.currentTimeMillis)) return unauthorizedResponse(request)
     const url = rawRequestURL(request.url)
     const state = yield* status.current
     const app = yield* Ref.get(application)

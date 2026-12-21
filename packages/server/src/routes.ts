@@ -169,12 +169,12 @@ export function createEmbeddedRoutes(
 
 function makeRoutes(
   password: Option.Option<string>,
-  options: EmbeddedRoutesOptions,
+  options: EmbeddedRoutesOptions & Pick<ServerOptions, "pairing" | "rmmLeaseExpiresAt">,
   serviceURLs: () => ReadonlyArray<string>,
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
 ) {
-  const auth = ServerAuth.Config.configLayer({ password })
+  const auth = ServerAuth.Config.configLayer({ password, rmmLeaseExpiresAt: options.rmmLeaseExpiresAt })
   const tmp = resolveTemporaryRoot(options.fs?.tmp)
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
   // server's own credential, added here after the script handed the request over, so the script never sees it.
@@ -250,6 +250,11 @@ function makeRoutes(
       )
     : build(overrides)
   return serviceLayer.pipe(
+    Layer.tap((context) =>
+      options.pairing === undefined
+        ? Effect.void
+        : Context.get(context, ServerPairing.Service).seed(options.pairing.code, `${options.pairing.ttlSecs} seconds`),
+    ),
     Layer.flatMap((context) => {
       const services = Layer.succeedContext(context)
       const requestServices = Layer.merge(

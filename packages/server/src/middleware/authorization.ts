@@ -13,7 +13,7 @@ import {
   MACHINE_LINK_PATH,
 } from "@opencode/protocol/groups/machine"
 import { PAIRING_CONNECT_PATH } from "@opencode/protocol/groups/server"
-import { Effect, Layer, Redacted } from "effect"
+import { Clock, Effect, Layer, Redacted } from "effect"
 import { Base64 } from "effect/encoding"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 
@@ -79,18 +79,21 @@ export function unauthorizedResponse(request: HttpServerRequest.HttpServerReques
 }
 
 export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  return credentialFromRequest(request).pipe(Effect.map((credential) => ServerAuth.authorized(credential, config)))
+  return Effect.gen(function* () {
+    const credential = yield* credentialFromRequest(request)
+    return ServerAuth.authorized(credential, config, yield* Clock.currentTimeMillis)
+  })
 }
 
 /** Whether the request signs in with a session token issued by a pairing link rather than the server password. */
 export function pairedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  return credentialFromRequest(request).pipe(
-    Effect.map(
-      (credential) =>
-        credential.username === config.username &&
-        ServerAuth.verifySession(Redacted.value(credential.password), config),
-    ),
-  )
+  return Effect.gen(function* () {
+    const credential = yield* credentialFromRequest(request)
+    return (
+      credential.username === config.username &&
+      ServerAuth.verifySession(Redacted.value(credential.password), config, yield* Clock.currentTimeMillis)
+    )
+  })
 }
 
 export const authorizationLayer = Layer.effect(
@@ -101,6 +104,9 @@ export const authorizationLayer = Layer.effect(
     return Authorization.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
+        if (!ServerAuth.leaseActive(config, yield* Clock.currentTimeMillis)) {
+          return yield* new UnauthorizedError({ message: UNAUTHORIZED_MESSAGE })
+        }
         const route = yield* HttpRouter.RouteContext
         const params = yield* HttpServerRequest.ParsedSearchParams
         // Ticketed PTY and client MCP connects (browsers cannot set headers on WebSocket upgrades) and pairing links

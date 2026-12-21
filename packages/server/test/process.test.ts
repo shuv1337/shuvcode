@@ -1,5 +1,6 @@
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Clock, Effect, Redacted } from "effect"
+import { TestClock } from "effect/testing"
 import { createConnection } from "node:net"
 import path from "node:path"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -282,6 +283,53 @@ it.live("pairing links redirect browsers to the app and redeem codes for tokens 
     ).toBe(200)
     expect((yield* request(`/auth/connect/${client.code}`)).status).toBe(401)
     expect((yield* request("/auth/connect/unknown")).status).toBe(401)
+  }),
+)
+
+it.effect("RMM pairing issues one lease-bound session and disconnects its event stream at expiry", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(1_800_000_000_000)
+    const now = yield* Clock.currentTimeMillis
+    const code = "test_0123456789-abcd"
+    const server = yield* ServerProcess.start<never, never>({
+      port: 0,
+      password: "test-password",
+      pairing: { code: Redacted.make(code), ttlSecs: 10 },
+      rmmLeaseExpiresAt: now + 5_123,
+      database: { path: ":memory:" },
+      models: { fetch: false },
+    })
+    const base = HttpServer.formatAddress(server.address)
+    const basic = (secret: string) => ({ authorization: `Basic ${btoa(`opencode:${secret}`)}` })
+    const request = (pathname: string, init?: RequestInit) =>
+      Effect.promise((signal) => fetch(new URL(pathname, base), { ...init, signal }))
+    const disabled = yield* request("/api/pair", { method: "POST", headers: basic("test-password") })
+    expect(disabled.status).toBe(403)
+
+    const path = `/auth/connect/${code}`
+    const redeemed = yield* request(path)
+    expect(redeemed.status).toBe(200)
+    const session = (yield* Effect.promise(() => redeemed.json())) as { token: string }
+    expect((yield* request(path)).status).toBe(401)
+    expect((yield* request("/api/info", { headers: basic(session.token) })).status).toBe(200)
+
+    const events = yield* request("/api/event", { headers: basic(session.token) })
+    expect(events.status).toBe(200)
+    if (!events.body) return yield* Effect.die(new Error("Event response has no body"))
+    const reader = events.body.getReader()
+    yield* Effect.promise(() => readUntil(reader, "server.connected"))
+    yield* TestClock.adjust(5_122)
+    expect((yield* request("/api/info", { headers: basic(session.token) })).status).toBe(200)
+    yield* TestClock.adjust(1)
+    yield* Effect.promise(async () => {
+      // A heartbeat can already be buffered when the socket closes.
+      while (!(await reader.read().catch(() => ({ done: true }))).done) {}
+    })
+    expect((yield* request("/api/info", { headers: basic(session.token) })).status).toBe(401)
+    expect((yield* request("/api/info", { headers: basic("test-password") })).status).toBe(401)
+    expect(
+      (yield* request("/api/info?auth_token=" + encodeURIComponent(btoa(`opencode:${session.token}`)))).status,
+    ).toBe(401)
   }),
 )
 

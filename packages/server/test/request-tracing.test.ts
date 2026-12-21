@@ -65,6 +65,7 @@ it.live("handler spans nest under their request, not under server startup", () =
       password: "secret",
       app: { version: "test" },
       database: { path: ":memory:" },
+      models: { fetch: false },
       fs: { filewatcher: false },
     })
     const response = yield* Effect.promise(() =>
@@ -83,5 +84,12 @@ it.live("handler spans nest under their request, not under server startup", () =
     expect(Option.isNone(request!.parent)).toBe(true)
     expect(create?.traceId).toBe(request!.traceId)
     expect(create?.traceId).not.toBe(startup?.traceId)
+
+    const code = "test_0123456789-abcd"
+    const rejected = yield* Effect.promise(() =>
+      fetch(new URL(`/auth/connect/${code}`, HttpServer.formatAddress(server.address))),
+    )
+    expect(rejected.status).toBe(401)
+    expect(spans.some((span) => [...span.attributes.values()].some((value) => String(value).includes(code)))).toBe(false)
   }).pipe(Effect.withTracer(tracer), Effect.scoped)
 })
