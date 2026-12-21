@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Effect, Option, Scope, Tracer } from "effect"
+import { Effect, Logger, Option, References, Scope, Tracer } from "effect"
 import { HttpMiddleware, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { it } from "../../core/test/lib/effect"
 import { ServerProcess } from "../src/process"
@@ -51,6 +51,10 @@ test("requests ignore ambient parents and continue inbound trace context", async
 
 it.live("handler spans nest under their request, not under server startup", () => {
   const spans: Tracer.NativeSpan[] = []
+  const loggedUrls: unknown[] = []
+  const logger = Logger.make((entry) => {
+    loggedUrls.push(entry.fiber.getRef(References.CurrentLogAnnotations)["http.url"])
+  })
   const tracer = Tracer.make({
     span(options) {
       const span = new Tracer.NativeSpan(options)
@@ -85,11 +89,24 @@ it.live("handler spans nest under their request, not under server startup", () =
     expect(create?.traceId).toBe(request!.traceId)
     expect(create?.traceId).not.toBe(startup?.traceId)
 
+    const base = HttpServer.formatAddress(server.address)
     const code = "test_0123456789-abcd"
-    const rejected = yield* Effect.promise(() =>
-      fetch(new URL(`/auth/connect/${code}`, HttpServer.formatAddress(server.address))),
+    for (const [method, status] of [
+      ["GET", 401],
+      ["HEAD", 405],
+      ["POST", 404],
+    ] as const) {
+      const rejected = yield* Effect.promise(() => fetch(new URL(`/auth/connect/${code}`, base), { method }))
+      expect(rejected.status).toBe(status)
+      yield* Effect.promise(() => rejected.text())
+    }
+    const unauthorized = yield* Effect.promise(() => fetch(new URL("/api/info", base)))
+    expect(unauthorized.status).toBe(401)
+    yield* Effect.promise(() => unauthorized.text())
+    expect(loggedUrls).toContain("/api/info")
+    expect(loggedUrls.some((value) => String(value).includes(code))).toBe(false)
+    expect(spans.some((span) => [...span.attributes.values()].some((value) => String(value).includes(code)))).toBe(
+      false,
     )
-    expect(rejected.status).toBe(401)
-    expect(spans.some((span) => [...span.attributes.values()].some((value) => String(value).includes(code)))).toBe(false)
-  }).pipe(Effect.withTracer(tracer), Effect.scoped)
+  }).pipe(Effect.withTracer(tracer), Effect.provide(Logger.layer([logger])), Effect.scoped)
 })

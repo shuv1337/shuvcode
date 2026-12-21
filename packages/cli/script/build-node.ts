@@ -18,6 +18,8 @@ import { verifyArtifact } from "./verify-artifact"
 import { NativeArch } from "../../../script/native-arch"
 import { bundledModelsSnapshot, compiledModelsSnapshotModule } from "../../core/script/models-snapshot"
 
+if (process.argv.includes("--rmm")) throw new Error("--rmm requires the Bun harness build")
+
 const NODE_VERSION = "26.4.0"
 const dir = path.resolve(import.meta.dirname, "..")
 const outdir = path.resolve(

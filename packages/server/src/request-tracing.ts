@@ -15,9 +15,10 @@ export const REDACTED_URL_PARAMS = [
 ]
 
 // Match pairing paths the way the HTTP router does, including case and duplicate slashes.
+// Use a fixed method for this path lookup so rejected methods are redacted as well.
 const secretPaths = FindMyWay.make<true>()
 secretPaths.on("GET", "/auth/connect/*", true)
 
-export function isSecretRequest(request: { readonly url: string }) {
-  return secretPaths.find("GET", request.url) !== undefined
+export function isSecretPath(url: string) {
+  return secretPaths.find("GET", url) !== undefined
 }

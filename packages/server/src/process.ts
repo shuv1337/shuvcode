@@ -25,7 +25,7 @@ import { isAllowedCorsOrigin } from "./cors"
 import { machinesEnabled } from "./handlers/machine"
 import { authorizedRequest, unauthorizedResponse } from "./middleware/authorization"
 import { etagMiddleware } from "./middleware/etag"
-import { isSecretRequest, REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
+import { isSecretPath, REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
 import { RemoteAccess } from "./remote-access"
 import { RequestSite } from "./request-site"
 import { createRoutes } from "./routes"
@@ -51,7 +51,7 @@ export type Transform = (app: App) => App
 const errorResponseLogger = HttpMiddleware.make((app) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
-    if (isSecretRequest(request))
+    if (isSecretPath(request.url))
       return yield* app.pipe(HttpMiddleware.withLoggerDisabled, Effect.withTracerEnabled(false))
     return yield* HttpMiddleware.logger(
       Effect.tap(app, (response) =>
@@ -143,9 +143,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   const shutdown = yield* Latch.make()
   const status = yield* Status.make()
   const bound = yield* listen({ hostname, port })
-  if (options.rmmLeaseExpiresAt !== undefined) {
-    yield* disconnectAtLeaseExpiry(bound.server, options.rmmLeaseExpiresAt)
-  }
+  const disconnect = options.rmmLeaseExpiresAt === undefined ? Effect.void : yield* trackConnections(bound.server)
   const localURLs = () => {
     const address = bound.server.address()
     if (address === null || typeof address === "string") return []
@@ -184,7 +182,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     .pipe(
       Effect.provide(NodeHttpServer.layerHttpServices),
       Effect.provideService(UrlParams.CurrentRedactedNames, REDACTED_URL_PARAMS),
-      Effect.provideService(HttpMiddleware.TracerDisabledWhen, isSecretRequest),
+      Effect.provideService(HttpMiddleware.TracerDisabledWhen, (request) => isSecretPath(request.url)),
       withoutParentSpan,
     )
   if (lifecycle)
@@ -203,6 +201,24 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       Effect.andThen(Effect.sync(() => bound.server.closeAllConnections())),
     ),
   )
+  const expiresAt = options.rmmLeaseExpiresAt
+  if (expiresAt !== undefined) {
+    // Admitted work outlives its request socket. Close the application graph to interrupt it.
+    yield* Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) => Effect.sleep(Math.max(0, expiresAt - now))),
+      Effect.andThen(
+        Effect.uninterruptible(
+          disconnect.pipe(
+            Effect.andThen(status.beginStopping),
+            Effect.andThen(Ref.set(application, Option.none())),
+            Effect.andThen(shutdown.open),
+            Effect.andThen(Scope.close(applicationScope, Exit.void)),
+          ),
+        ),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+  }
 
   // Built without the startup span: route handlers and background fibers capture this context, and would
   // otherwise nest every request and session turn for the life of the process under one trace.
@@ -261,14 +277,17 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       )
     }),
   )
+  if (expiresAt !== undefined) {
+    return yield* Effect.raceFirst(
+      boot,
+      shutdown.await.pipe(Effect.andThen(Effect.fail(new Error("RMM server stopped during startup")))),
+    )
+  }
   if (!lifecycle) return yield* boot
   return yield* Effect.raceFirst(boot, shutdown.await.pipe(Effect.andThen(Effect.interrupt)))
 })
 
-const disconnectAtLeaseExpiry = Effect.fnUntraced(function* (
-  server: ReturnType<typeof createServer>,
-  expiresAt: number,
-) {
+const trackConnections = Effect.fnUntraced(function* (server: ReturnType<typeof createServer>) {
   // Upgraded sockets bypass subsequent HTTP auth checks, and existing event streams can keep sending data.
   const sockets = new Set<Socket>()
   const track = (socket: Socket) => {
@@ -284,11 +303,7 @@ const disconnectAtLeaseExpiry = Effect.fnUntraced(function* (
     Effect.sync(() => server.on("connection", track)),
     () => disconnect,
   )
-  yield* Clock.currentTimeMillis.pipe(
-    Effect.flatMap((now) => Effect.sleep(Math.max(0, expiresAt - now))),
-    Effect.andThen(disconnect),
-    Effect.forkScoped({ startImmediately: true }),
-  )
+  return disconnect
 })
 
 function listen(options: { readonly hostname: string; readonly port: Option.Option<number> }) {

@@ -96,6 +96,9 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
         return yield* Effect.fail(new Error("RMM builds require serve --stdio with OPENCODE_STDIO_INIT enabled"))
       }
       const stdioInit = stdioInitEnabled ? yield* readStdioInitPayload() : undefined
+      if (!RMM_BUILD && (stdioInit?.pairing !== undefined || stdioInit?.expiresAt !== undefined)) {
+        return yield* Effect.fail(new Error("RMM stdio options require an RMM build"))
+      }
       const rmmLeaseExpiresAt = RMM_BUILD ? yield* requireRmmLease(stdioInit?.expiresAt) : undefined
       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
       const environmentPassword = yield* Env.password
@@ -284,12 +287,14 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
             },
           }),
         )
-        stdioRemoteUrl = yield* Deferred.await(attached).pipe(
+        const ready = Deferred.await(attached).pipe(
           Effect.timeoutOrElse({
             duration: "20 seconds",
             orElse: () => Effect.fail(new Error("Timed out attaching ephemeral shuvtunnel bridge")),
           }),
         )
+        stdioRemoteUrl = yield* RMM_BUILD ? Effect.raceFirst(ready, server.shutdown.pipe(Effect.as(undefined))) : ready
+        if (stdioRemoteUrl === undefined) return
       }
       console.log(
         options.mode === "stdio"
@@ -297,11 +302,11 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
           : `server listening on ${url}`,
       )
       if (foreground && !environmentPassword) console.log(`server password ${password}`)
-      return yield* options.mode === "service"
-        ? server.shutdown
-        : options.mode === "stdio"
-          ? waitForStdinClose()
-          : Effect.never
+      if (options.mode === "stdio") {
+        const stdin = waitForStdinClose()
+        return yield* RMM_BUILD ? Effect.raceFirst(stdin, server.shutdown) : stdin
+      }
+      return yield* options.mode === "service" ? server.shutdown : Effect.never
     }).pipe(Effect.annotateLogs({ role: "server" })),
   )
 })

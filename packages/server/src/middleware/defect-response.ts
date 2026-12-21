@@ -3,7 +3,7 @@ import { UnknownError } from "@opencode/protocol/errors"
 import { Cause, Effect } from "effect"
 import { HttpRouter, HttpServerError, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { PAIRING_CONNECT_PATH } from "@opencode/protocol/groups/server"
-import { isSecretRequest } from "../request-tracing"
+import { isSecretPath } from "../request-tracing"
 
 const respond = HttpServerResponse.schemaJson(UnknownError)
 
@@ -20,7 +20,7 @@ export const defectResponseLayer = HttpRouter.middleware(
           if (response.status !== 500 || response.body._tag !== "Empty") return yield* Effect.failCause(cause)
           const request = yield* HttpServerRequest.HttpServerRequest
           const ref = `err_${crypto.randomUUID().slice(0, 8)}`
-          const secret = isSecretRequest(request)
+          const secret = isSecretPath(request.url)
           const url = secret
             ? PAIRING_CONNECT_PATH
             : UrlParams.redactUrl(request.url, yield* UrlParams.CurrentRedactedNames)

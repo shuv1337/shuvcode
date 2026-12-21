@@ -42,8 +42,10 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
       .handle(
         "server.connect",
         Effect.fnUntraced(function* (ctx) {
-          yield* allowed
           const request = yield* HttpServerRequest.HttpServerRequest
+          // The router also dispatches HEAD to GET handlers. Only GET may consume a code.
+          if (request.method !== "GET") return HttpServerResponse.empty({ status: 405, headers: { allow: "GET" } })
+          yield* allowed
           // Browser navigations ask for HTML: redirect to the web app with the pairing code in the URL fragment
           // without consuming the code or setting any cookie. Rune Web redeems it via GET /auth/connect/:code with
           // Accept: application/json and stores the token explicitly.

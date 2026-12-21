@@ -60,12 +60,12 @@ it.effect("RMM requires an absolute future lease within the supervisor's four-ho
   }),
 )
 
-function launchRmm(root: string) {
+function launchStdio(root: string, rmm: boolean) {
   return Bun.spawn(
     [
       process.execPath,
       "run",
-      "--define=OPENCODE_RMM_BUILD:true",
+      ...(rmm ? ["--define=OPENCODE_RMM_BUILD:true"] : []),
       path.join(import.meta.dir, "../src/index.ts"),
       "serve",
       "--stdio",
@@ -82,29 +82,36 @@ function launchRmm(root: string) {
   )
 }
 
-test("an RMM stdio process rejects invalid pairing before announcing readiness", async () => {
-  await using root = await tmpdir("rmm-init-invalid-")
-  const child = launchRmm(root.path)
-  try {
-    child.stdin.write(JSON.stringify({ pairing: { code, ttlSecs: 0 }, expiresAt: Date.now() + 120_000 }) + "\n")
-    await child.stdin.flush()
-    const [stdout, stderr, exit] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ])
-    expect(stdout).toBe("")
-    expect(stderr).toContain("Invalid OPENCODE_STDIO_INIT payload")
-    expect(stderr.includes(code)).toBe(false)
-    expect(exit).toBe(1)
-  } finally {
-    child.stdin.end()
-  }
-})
+test.each([
+  { rmm: true, pairing: { code, ttlSecs: 0 }, lease: true, error: "Invalid OPENCODE_STDIO_INIT payload" },
+  { rmm: false, pairing: { code, ttlSecs: 60 }, lease: false, error: "RMM stdio options require an RMM build" },
+  { rmm: false, pairing: undefined, lease: true, error: "RMM stdio options require an RMM build" },
+])(
+  "rejects invalid or wrong-binary RMM startup before announcing readiness %#",
+  async ({ rmm, pairing, lease, error }) => {
+    await using root = await tmpdir("rmm-init-invalid-")
+    const child = launchStdio(root.path, rmm)
+    try {
+      child.stdin.write(JSON.stringify({ pairing, expiresAt: lease ? Date.now() + 120_000 : undefined }) + "\n")
+      await child.stdin.flush()
+      const [stdout, stderr, exit] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ])
+      expect(stdout).toBe("")
+      expect(stderr).toContain(error)
+      expect(stderr.includes(code)).toBe(false)
+      expect(exit).toBe(1)
+    } finally {
+      child.stdin.end()
+    }
+  },
+)
 
 test("an RMM stdio process serves the seeded code exactly once without printing it", async () => {
   await using root = await tmpdir("rmm-init-valid-")
-  const child = launchRmm(root.path)
+  const child = launchStdio(root.path, true)
   const stderr = new Response(child.stderr).text()
   const reader = child.stdout.pipeThrough(new TextDecoderStream()).getReader()
   try {
