@@ -51,7 +51,8 @@ pub(super) fn dial(server: &Server, url: &str) -> ConnectOutcome {
     // A `wss://` server's certificate is checked as the operating system checks it (`net_trust`);
     // a `ws://` one (the local server) builds no TLS configuration.
     let tls = url.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("wss:"));
-    match tungstenite::client_tls_with_config(req, tcp, None, tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls)) {
+    if !tls && server.tls_pin().is_some() { return ConnectOutcome::Failed; }
+    match tungstenite::client_tls_with_config(req, tcp, None, server.tls_pin().map(net_trust::pinned_leaf_config).or_else(|| tls.then(net_trust::rustls_client_config).flatten()).map(tungstenite::Connector::Rustls)) {
         Ok((ws, _)) => ConnectOutcome::Connected(Box::new(ws)),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(resp)))
             if matches!(resp.status().as_u16(), 404 | 405 | 501) =>

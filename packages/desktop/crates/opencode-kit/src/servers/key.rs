@@ -38,6 +38,11 @@ impl ServerKey {
         ServerKey(Arc::from([plugin, ":", id].concat()))
     }
 
+    /// Only the bridge registry issues these per-lease keys. Never restore them from disk.
+    pub fn is_ephemeral(&self) -> bool {
+        self.as_str().starts_with("rmm:lease-")
+    }
+
     pub fn is_sidecar(&self) -> bool {
         &*self.0 == Self::SIDECAR
     }

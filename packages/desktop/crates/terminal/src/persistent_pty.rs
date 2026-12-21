@@ -142,7 +142,7 @@ pub(crate) fn run_persistent_worker(
         Err(status) => return finish(&shared, &waker, status),
     };
     let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id) else { return };
-    let ws = match connect(&url) {
+    let ws = match connect(&server, &url) {
         Ok(socket) => socket,
         // Setting the socket up failed (`socket.errored`).
         Err(_) => return worker.errored(),
@@ -209,7 +209,7 @@ fn interleave_addrs(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAdd
 /// [`CONNECT_TIMEOUT`] deadline, then clears socket timeouts before switching to non-blocking mode
 /// for [`SocketWait::watch`].
 #[cfg(not(target_arch = "wasm32"))]
-fn connect(url: &str) -> tungstenite::Result<Socket> {
+fn connect(server: &Server, url: &str) -> tungstenite::Result<Socket> {
     use std::net::ToSocketAddrs as _;
     use tungstenite::client::IntoClientRequest as _;
     let request = url.into_client_request()?;
@@ -217,6 +217,7 @@ fn connect(url: &str) -> tungstenite::Result<Socket> {
     let host = uri.host().ok_or(tungstenite::Error::Url(tungstenite::error::UrlError::NoHostName))?;
     let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
     let tls = uri.scheme_str() == Some("wss");
+    if !tls && server.tls_pin().is_some() { return Err(tungstenite::Error::Io(ErrorKind::PermissionDenied.into())); }
     let port = uri.port_u16().unwrap_or(if tls { 443 } else { 80 });
     let addrs = interleave_addrs((host.as_str(), port).to_socket_addrs()?.collect());
     if addrs.is_empty() {
@@ -260,7 +261,7 @@ fn connect(url: &str) -> tungstenite::Result<Socket> {
     }
     tcp_stream.set_read_timeout(Some(handshake_remaining))?;
     tcp_stream.set_write_timeout(Some(handshake_remaining))?;
-    let socket = match tungstenite::client_tls_with_config(request, tcp_stream, None, tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls)) {
+    let socket = match tungstenite::client_tls_with_config(request, tcp_stream, None, server.tls_pin().map(net_trust::pinned_leaf_config).or_else(|| tls.then(net_trust::rustls_client_config).flatten()).map(tungstenite::Connector::Rustls)) {
         Ok((socket, _)) => socket,
         Err(tungstenite::HandshakeError::Failure(e)) => return Err(e),
         Err(tungstenite::HandshakeError::Interrupted(_)) => return Err(tungstenite::Error::Io(ErrorKind::WouldBlock.into())),

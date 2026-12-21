@@ -82,10 +82,10 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
         return Err(down(WireKind::Other("invalid Authorization header".into())));
     }
 
-    let (mut transport, request_target, proxy_auth) = match select_proxy(&server.base) {
+    let (mut transport, request_target, proxy_auth) = match server.tls_pin.is_none().then(|| select_proxy(&server.base)).flatten() {
         Some(proxy) => connect_via_proxy(&proxy, &parsed, deadline)?,
         None => {
-            let transport = connect_direct(&parsed, deadline)?;
+            let transport = connect_direct(&parsed, deadline, server.tls_pin)?;
             (transport, parsed.origin_target("/api/event"), None)
         }
     };
@@ -173,13 +173,16 @@ fn proxy_auth_header(proxy: &ureq::Proxy) -> Option<String> {
     Some(format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(creds.as_bytes())))
 }
 
-fn connect_direct(parsed: &ParsedBase, deadline: Instant) -> Result<SseTransport, WireError> {
+fn connect_direct(parsed: &ParsedBase, deadline: Instant, pin: Option<[u8; 32]>) -> Result<SseTransport, WireError> {
     let addrs = resolve_addrs_bounded(&parsed.connect_host, parsed.port, deadline)?;
     let tcp = connect_tcp(&addrs, deadline)?;
     tcp.set_nodelay(true).ok();
+    if pin.is_some() && !parsed.tls {
+        return Err(down(WireKind::Tls("Pinned SSE requires TLS".into())));
+    }
     if parsed.tls {
         let rem = remaining(deadline)?;
-        let tls = net_trust::TlsTcpStream::connect(tcp, &parsed.connect_host, rem).map_err(map_tls_err)?;
+        let tls = net_trust::TlsTcpStream::connect_with_pin(tcp, &parsed.connect_host, rem, pin).map_err(map_tls_err)?;
         Ok(SseTransport::Tls(Box::new(tls)))
     } else {
         Ok(SseTransport::Plain(tcp))

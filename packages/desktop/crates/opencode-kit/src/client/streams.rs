@@ -227,7 +227,10 @@ fn answers(server: &Server) -> Result<bool, WireError> {
         .http_status_as_error(false)
         .max_redirects(0)
         .max_idle_connections(0);
-    let agent = net_trust::build_agent(if http::loopback(&server.base) { config.proxy(None) } else { config }.build());
+    let agent = match server.tls_pin {
+        Some(pin) => net_trust::pinned_agent(config.proxy(None).build(), pin),
+        None => net_trust::build_agent(if http::loopback(&server.base) { config.proxy(None) } else { config }.build()),
+    };
     let mut req = agent.get(format!("{}/api/info", server.base));
     if let Some(a) = &server.auth {
         req = req.header("Authorization", a);

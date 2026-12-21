@@ -205,12 +205,12 @@ fn write_store(mut target: StoreTarget<'_>, f: impl FnOnce(&mut Store)) {
     let (selection, collapsed, hidden) = STORE.with_borrow_mut(|s| {
         f(s);
         s.version += 1;
-        let selection = json!({
+        let selection = (!s.selection.server.as_ref().is_some_and(ServerKey::is_ephemeral)).then(|| json!({
             "server": s.selection.server.as_ref().map(ServerKey::as_str),
             "directory": s.selection.directory,
-        });
-        let collapsed: Map<String, Value> = s.collapsed.iter().map(|(k, b)| (k.as_str().to_owned(), json!(b))).collect();
-        let hidden: Map<String, Value> = s.hidden.iter().map(|k| (k.as_str().to_owned(), json!(true))).collect();
+        }));
+        let collapsed: Map<String, Value> = s.collapsed.iter().filter(|(k, _)| !k.is_ephemeral()).map(|(k, b)| (k.as_str().to_owned(), json!(b))).collect();
+        let hidden: Map<String, Value> = s.hidden.iter().filter(|k| !k.is_ephemeral()).map(|k| (k.as_str().to_owned(), json!(true))).collect();
         (selection, collapsed, hidden)
     });
     let attended = match &target {
@@ -221,6 +221,7 @@ fn write_store(mut target: StoreTarget<'_>, f: impl FnOnce(&mut Store)) {
         return;
     }
     update_store_key(&mut target, "layout", |m| {
+        let Some(selection) = selection else { return };
         if let Some(home) = m.entry("home").or_insert_with(|| json!({})).as_object_mut() {
             home.insert("selection".into(), selection);
         }

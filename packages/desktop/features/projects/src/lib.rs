@@ -238,7 +238,7 @@ pub fn touch_project(host: &mut dyn ProjectsHost, id: &str) {
 /// (`server.usedProjectIDs` and `server.closedProjectIDs`) when live and persistence is enabled.
 pub fn save_used_projects(host: &mut dyn ProjectsHost) {
     let Some(base) = host.live_server().map(|s| s.base.clone()) else { return };
-    if !host.persists() {
+    if !host.persists() || host.active_server().is_ephemeral() {
         return;
     }
     let scope = used_projects_scope(host, &base);

@@ -86,6 +86,8 @@ pub(super) fn list_host(host: &dyn ServerRuntimeHost) -> Vec<Entry> {
         let name = x.label();
         out.push(Entry { conn: x.into_conn(), name });
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    out.extend(super::ephemeral::entry());
     for (key, rec) in host.contributed_plugin_servers() {
         let status = match rec.state {
             ServerState::Ready if !rec.url.is_empty() => {
@@ -176,6 +178,10 @@ pub fn server_for(conn: &ServerConn) -> Option<opencode_kit::client::Server> {
         return super::runtime::own_server().map(|s| s.with_scope(key.as_str()));
     }
     let http = conn.http()?;
+    #[cfg(not(target_arch = "wasm32"))]
+    if key.is_ephemeral() {
+        return super::ephemeral::client(conn);
+    }
     let expected = http.apply_auth(opencode_kit::client::Server::anonymous(&http.url));
     let (reused, local) = super::runtime::with_runtime_listed(|listed, own| {
         let local = conn.local(own.map(|o| o.base.as_str()));

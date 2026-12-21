@@ -307,7 +307,7 @@ impl RestoreHost for App {
     fn set_route(&mut self, route: RestoreRoute) { *self.route = from_restore_route(route); }
 
     fn tabs(&self) -> Vec<RestoreTab> {
-        self.tabs.iter().map(|t| RestoreTab { uid: t.uid(), id: t.id.clone(), server: t.server.clone(), title: t.title.clone(), is_draft: t.is_draft() }).collect()
+        self.tabs.iter().filter(|t| !t.server.is_ephemeral()).map(|t| RestoreTab { uid: t.uid(), id: t.id.clone(), server: t.server.clone(), title: t.title.clone(), is_draft: t.is_draft() }).collect()
     }
 
     fn current_tab_uid(&self) -> Option<String> { App::current_tab(self) }
@@ -665,6 +665,7 @@ impl App {
     pub fn resume_settings_page(&mut self) { resume_settings_page(self); }
 
     pub fn save_on_close(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))] crate::workspace::rmm::shutdown(self);
         if self.window.is_settings() {
             self.before_close();
             self.after_close();
@@ -676,6 +677,7 @@ impl App {
     }
 
     pub fn save_on_quit(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))] crate::workspace::rmm::shutdown(self);
         if self.window.is_settings() { self.after_quit(); return; }
         self.flush_launch_saved();
         save_on_quit(self);

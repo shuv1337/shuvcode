@@ -393,6 +393,10 @@ fn server_for(conn: &ServerConn, own: Option<&Server>) -> Server {
     let Some(http) = conn.http().filter(|_| !conn.builtin()) else {
         return own.cloned().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER)).with_scope(key.as_str());
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(server) = super::ephemeral::client(conn) {
+        return server;
+    }
     // Added and plugin servers have the same passive page readers as the initial server.
     let server = http.apply_auth(Server::anonymous(&http.url)).with_scope(key.as_str());
     if conn.local(own.map(|o| o.base.as_str())) { server } else { server.with_remote_files() }

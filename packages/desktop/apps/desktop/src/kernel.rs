@@ -375,6 +375,7 @@ pub fn build() -> Kernel<App> {
     );
     #[cfg(not(target_arch = "wasm32"))]
     b.register_slot(&crate::servers::sidecar::VERSION_NOTICE);
+    #[cfg(not(target_arch = "wasm32"))] crate::workspace::rmm::register(&mut b);
     #[cfg(all(not(target_arch = "wasm32"), feature = "stories"))]
     b.register_slot(&crate::open_story::OPEN_DEMO);
     #[cfg(not(target_arch = "wasm32"))]
@@ -468,8 +469,7 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
     speech_poll.after("notifications.poll");
     #[cfg(target_arch = "wasm32")]
     let _ = speech_poll;
-    // Known: requires `launch.poll` (`INGEST_SERVERS`) for `Source::Live { writes: Some(_) }`;
-    // precaution: mutates `settings_open`, `route`, `tabs`, `projects`, and `composer.focused`.
+    // Requires launch.poll. Mutates settings, route, tabs, projects and composer focus.
     b.register_overlay(
         OverlayRegistration::<App>::new(crate::deep_links::DEEP_LINK_OVERLAY_ID).with_is_open(crate::deep_links::asking)
             .with_render(crate::overlays::layer::ACTION_DIALOG, |s, cx| {

@@ -178,7 +178,7 @@ pub(crate) fn loopback(base: &str) -> bool {
 
 /// The agent a server's requests share (connections kept alive between them). A plain `http://`
 /// base (the local server) reads no certificate store (`net_trust::agent_config_for`).
-pub(crate) fn agent_for(base: &str) -> ureq::Agent {
+pub(crate) fn agent_for(base: &str, _pin: Option<[u8; 32]>) -> ureq::Agent {
     let config = net_trust::agent_config_for(base)
         .http_status_as_error(false)
         .max_redirects(0)
@@ -188,6 +188,10 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
         .max_idle_connections(MAX_IDLE_CONNECTIONS_PER_SERVER)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_SERVER);
     let config = if loopback(base) { config.proxy(None) } else { config };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(pin) = _pin {
+        return net_trust::pinned_agent(config.proxy(None).build(), pin);
+    }
     net_trust::build_agent(config.build())
 }
 
@@ -196,12 +200,12 @@ impl Server {
     /// thread, so an `https` server's first use reads the certificate store there, not where the
     /// server was named.
     pub(crate) fn agent(&self) -> std::borrow::Cow<'_, ureq::Agent> {
-        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base)));
+        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base, self.tls_pin)));
         if *cached_base == self.base {
             std::borrow::Cow::Borrowed(agent)
         } else {
             // Defensive fallback if an external embedder mutated `pub base` after construction.
-            std::borrow::Cow::Owned(agent_for(&self.base))
+            std::borrow::Cow::Owned(agent_for(&self.base, self.tls_pin))
         }
     }
 
@@ -676,4 +680,26 @@ pub(crate) fn kind_of(content_type: &str, empty: bool) -> String {
         t if t.eq_ignore_ascii_case("text/html") => "a web page (text/html)".to_owned(),
         t => format!("an answer of type {t}"),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Server {
+    /// A fresh pool and transport state keep pinned sessions isolated from ordinary clients.
+    ///
+    /// ```
+    /// use opencode_kit::client::Server;
+    /// assert!(Server::pinned("http://example.org", [1; 32]).is_none());
+    /// let s = Server::pinned("https://example.org", [2; 32]).unwrap().with_password("secret");
+    /// assert_eq!(s.clone().with_scope("scope").tls_pin(), Some([2; 32]));
+    /// assert_eq!(Server::anonymous(&s.base).tls_pin(), None);
+    /// assert!(!format!("{s:?}").contains("secret"));
+    /// ```
+    pub fn pinned(base: &str, pin: [u8; 32]) -> Option<Self> {
+        base.strip_prefix("https://")?;
+        let mut server = Self::anonymous(base).with_remote_files();
+        server.tls_pin = Some(pin);
+        Some(server)
+    }
+
+    pub fn tls_pin(&self) -> Option<[u8; 32]> { self.tls_pin }
 }
