@@ -214,6 +214,7 @@ for (const marker of ["Replaces:", "Obsoletes:", "compat_relaunch", "opencode-ru
 mustContain("scripts/install-local.sh", "StartupWMClass=dev.shuv.shuvcode.desktop", "local launcher");
 mustContain("plugins/pairing/machine.js", "remoteDisabled: true", "read-only remote setting");
 mustNotContain("plugins/pairing/init.js", '"set-remote"', "no remote mutation dispatch");
+mustNotContain("plugins/pairing/controller.js", '"set-remote"', "no remote mutation dispatch");
 const cli = "apps/desktop/src/workspace/servers/sidecar/cli.rs";
 mustContain(cli, '"shuvcode.exe" } else { "shuvcode"', "fork CLI lookup");
 mustNotContain(cli, "find_official", "no official CLI fallback");
@@ -235,7 +236,7 @@ for (const file of [
   "features/connect/src/list_intern/model.rs",
   "features/connect/src/view.rs",
   "features/settings/src/pages/models.rs",
-  "features/settings/src/pages/providers.rs",
+  "features/settings/src/pages/providers/view.rs",
 ]) {
   mustContain(file, "hidden_provider", "filter retired providers");
 }

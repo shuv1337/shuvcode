@@ -159,13 +159,16 @@ pub(crate) fn connection_required(s: &App) -> bool {
 }
 
 fn home_heading() -> El {
+    let label = t!("home.title");
     el().key("home-heading")
         .absolute(0.0, 0.0)
-        .w_full()
+        .w(1.0)
         .h(1.0)
+        .clip_soft(0.0)
         .role("heading")
         .level(1)
-        .label_static(t!("home.title"))
+        .label_static(label)
+        .child(text(label).color(rune::Color::TRANSPARENT).nowrap())
 }
 
 pub(super) fn connection(s: &App, p: &Pal) -> El {
@@ -374,7 +377,7 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     }
     let filtering = s.settings.home_search() && !s.search.text.trim().is_empty();
     let project_loading = selected.is_some() && {
-        let (scope, _) = crate::home_search::HomeSearchHost::home_search_scope(s);
+        let (scope, _) = crate::home_search::home_search_scope(s);
         s.kernel.slots.get(&crate::home_search::HOME_SEARCH).project_sessions.is_loading(&scope)
     };
     let waiting = crate::launch::waiting(s)

@@ -21,10 +21,10 @@ impl InstallLocation {
         let Some(target) = dir.or(registered.as_deref()).or(default.as_deref()) else {
             return Err("no folder to install in".into());
         };
-        if updated && !has_receipt(target) { return Ok(None); }
-        let location = Self { root: target.to_owned() };
-        location.revalidate(p)?;
-        Ok(Some(location))
+        let root = ru::checked_path_for(&p.to_spec(), target)?;
+        if updated && !has_receipt(&root) { return Ok(None); }
+        validate_location(p, &root)?;
+        Ok(Some(Self { root }))
     }
 
     pub fn revalidate(&self, p: &Product) -> Result<(), String> {

@@ -13,7 +13,9 @@ use rune::{El, Family, Link, LinkPaint, Span, TextEdit, TextStyle, Tx, col, el, 
 use super::{BODY, header, page, select, select_some, text_field, text_field_with_commit};
 use crate::host::SettingsHost;
 use crate::preferences::{self, ChoiceCurrent, ChoiceWrite, PreferenceKey, PreferencePage, PreferenceRow, RowDescription, map_options};
-use crate::types::{CODE_FONTS, Font, ReduceMotion, Renderer, RendererOverride, Scheme, TERMINAL_FONTS, TextRenderer, UI_FONTS, ZOOM_LEVELS};
+use crate::types::{
+    CODE_FONTS, Font, ReduceMotion, Renderer, RendererOverride, Scheme, ScreenReaderMode, TERMINAL_FONTS, TextRenderer, UI_FONTS, ZOOM_LEVELS, custom_name, font_index, matches_font_name,
+};
 use crate::{Settings, list, setting, setting_with};
 
 /// Desktop's defaults, shown as each field's placeholder (`sansDefault`, `monoDefault`,
@@ -113,29 +115,21 @@ impl Fields {
 
 /// The bundled face a typed name is: matched without case or spaces.
 fn find(names: &[&str], typed: &str) -> Option<usize> {
-    let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
-    let typed = squash(typed);
-    names.iter().position(|n| squash(n) == typed)
+    names.iter().position(|n| matches_font_name(n, typed))
 }
 
-fn resolve_bundled_font<'a>(fonts: &[Font], typed: &'a str) -> (usize, &'a str) {
-    let names: Vec<&str> = fonts.iter().map(|f| f.name).collect();
-    match if typed.is_empty() { Some(0) } else { find(&names, typed) } {
-        Some(i) => (i, ""),
-        None => (0, typed),
-    }
+fn resolve_bundled_font(fonts: &[Font], typed: &str) -> (usize, String) {
+    (font_index(fonts, Some(typed)), custom_name(fonts, Some(typed)))
 }
 
 fn ui_changed(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    let typed = s.settings_pages().fonts.ui.text.trim().to_owned();
-    let (index, custom) = resolve_bundled_font(&UI_FONTS, &typed);
-    s.set_ui_font(index, custom, tx);
+    let (index, custom) = resolve_bundled_font(&UI_FONTS, s.settings_pages().fonts.ui.text.trim());
+    s.set_ui_font(index, &custom, tx);
 }
 
 fn code_changed(s: &mut dyn SettingsHost, tx: &mut Tx) {
-    let typed = s.settings_pages().fonts.code.text.trim().to_owned();
-    let (index, custom) = resolve_bundled_font(&CODE_FONTS, &typed);
-    s.set_code_font(index, custom, tx);
+    let (index, custom) = resolve_bundled_font(&CODE_FONTS, s.settings_pages().fonts.code.text.trim());
+    s.set_code_font(index, &custom, tx);
 }
 
 fn terminal_target(typed: &str) -> (usize, &str) {
@@ -223,6 +217,17 @@ const REDUCE_MOTION: PreferenceRow = PreferenceRow::select(
 .keywords("animation accessibility")
 .omit_search_description();
 
+const SCREEN_READER: PreferenceRow = PreferenceRow::select(
+    PreferencePage::Appearance,
+    PreferenceKey::new("settings-screen-reader", "settings-screen-reader-select"),
+    key!("rune.settings.appearance.row.screenReader.title"),
+    RowDescription::Static(key!("rune.settings.appearance.row.screenReader.description")),
+    |_| map_options(&ScreenReaderMode::ALL, ScreenReaderMode::name, ScreenReaderMode::label),
+    ChoiceCurrent::Static(|s| s.screen_reader.name()),
+    ChoiceWrite::Setting(|s, id| s.screen_reader = ScreenReaderMode::parse(Some(id))),
+)
+.keywords("accessibility assistive nvda jaws voiceover narrator orca talkback speech");
+
 const SMOOTH_TIMELINE: PreferenceRow = PreferenceRow::switch(
     PreferencePage::Appearance,
     PreferenceKey::new("settings-smooth-timeline", "smooth-timeline-switch"),
@@ -234,7 +239,7 @@ const SMOOTH_TIMELINE: PreferenceRow = PreferenceRow::switch(
 .read_host(|host| host.settings().effective_smooth_timeline(host.is_settled_software()))
 .keywords("motion animation pending working queue steer tray delivery");
 
-pub(crate) const PREFERENCES: &[PreferenceRow] = &[COLOR_SCHEME, REDUCE_MOTION, SMOOTH_TIMELINE];
+pub(crate) const PREFERENCES: &[PreferenceRow] = &[COLOR_SCHEME, REDUCE_MOTION, SCREEN_READER, SMOOTH_TIMELINE];
 
 fn pick_text_renderer(s: &mut dyn SettingsHost, id: &str, _tx: &mut Tx) {
     s.set_text_renderer(TextRenderer::parse(Some(id)));
@@ -439,6 +444,7 @@ fn view_inner(s: &dyn SettingsHost, ops: &dyn AppearanceOps, p: &Pal) -> El {
             ),
         ),
         ops.pref_row(p, &REDUCE_MOTION),
+        ops.pref_row(p, &SCREEN_READER),
         ops.pref_row(p, &SMOOTH_TIMELINE),
         (
             "settings-text-renderer",

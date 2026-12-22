@@ -3,10 +3,14 @@
 //! The state and config roots default to ~/.local/state and ~/.config respectively.
 //! Packagers can set `OPENCODE_RUNE_SERVICE_FILE` at build time to match a custom CLI.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::ffi::OsString;
+#[cfg(not(target_arch = "wasm32"))]
 use std::net::Ipv6Addr;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +36,7 @@ impl std::fmt::Debug for LocalService {
 
 /// Parses a `service.json` written by Shuvcode: the registration (`url`) or the
 /// CLI's config (`hostname`, `port`).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn parse_service_json(text: &str) -> Option<LocalService> {
     let v: Value = serde_json::from_str(text).ok()?;
     let (raw_host, port) = match v.get("url") {
@@ -68,12 +73,14 @@ pub fn parse_service_json(text: &str) -> Option<LocalService> {
     Some(LocalService { base: format!("http://{host}:{port}"), port, password })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const SERVICE_FILE: &str = match option_env!("OPENCODE_RUNE_SERVICE_FILE") {
     Some(name) => name,
     None => "service.json",
 };
 
 /// The registration written by the bundled CLI, unless Desktop explicitly uses the local channel.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn registration_filename(var: impl Fn(&str) -> Option<OsString>) -> &'static str {
     if var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local") {
         return "service-local.json";
@@ -82,6 +89,7 @@ pub fn registration_filename(var: impl Fn(&str) -> Option<OsString>) -> &'static
 }
 
 /// The files to try, in order, from an environment lookup (see the module docs).
+#[cfg(not(target_arch = "wasm32"))]
 fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = rune_core::dirs::home_from(&var);
@@ -100,20 +108,30 @@ fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     .collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_local_service_from(paths: &[PathBuf]) -> Option<LocalService> {
     paths.iter().find_map(|p| read_one(p))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_one(path: &Path) -> Option<LocalService> {
     let text = std::fs::read_to_string(path).ok()?;
     parse_service_json(&text)
 }
 
 /// Reads the first valid `service.json` where OpenCode's clients look.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn read_local_service() -> Option<LocalService> {
     read_local_service_from(&candidate_paths(|k| std::env::var_os(k)))
 }
 
+/// Browsers have no local `service.json`, so discovery always returns `None`.
+#[cfg(target_arch = "wasm32")]
+pub fn read_local_service() -> Option<LocalService> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn local_port(base: &str) -> Option<u16> {
     let (scheme, rest) = base.trim_end_matches('/').split_once("://")?;
     if scheme != "http" {
@@ -127,11 +145,8 @@ fn local_port(base: &str) -> Option<u16> {
 }
 
 /// Returns the `service.json` password when `base` targets the same local port.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn password_for_base(base: &str) -> Option<String> {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(password) = page_password(base) {
-        return Some(password);
-    }
     let svc = read_local_service()?;
     // shuv1337 fork: the registered service may be on a non-loopback (Tailscale) address.
     if svc.base == base.trim_end_matches('/') {
@@ -142,6 +157,12 @@ pub fn password_for_base(base: &str) -> Option<String> {
     let port = local_port(base)?;
     let svc_port = local_port(&svc.base)?;
     (svc_port == port).then_some(svc.password).flatten()
+}
+
+/// Returns the remembered page password for `base` (browsers have no `service.json`).
+#[cfg(target_arch = "wasm32")]
+pub fn password_for_base(base: &str) -> Option<String> {
+    page_password(base)
 }
 
 /// The passwords a page was handed for its servers (`?password=` in its address), by base: a

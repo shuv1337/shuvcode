@@ -136,10 +136,16 @@ fn render_filtered_row(
         .hover(if on { pal.pressed } else { pal.hover })
         .role("option")
         .checked(highlighted)
+        .focus_selected(highlighted)
+        .position_in_set(i + 1, ctx.filtered.len())
         .child(icon(t.icon(), 16.0).color(if on { t.color(pal.dark) } else { pal.icon_muted }))
         .child(label);
     let r = attach_pick(r, Rc::clone(&id));
     let status = ctx.kinds.and_then(|k| k.get(path.as_str())).and_then(|k| kind_status(k));
+    let r = match status {
+        Some(st) => r.label(format!("{trimmed}, {}", chrome::status_label(st))),
+        None => r,
+    };
     let r = r.children(status.map(|st| chrome::change_letter(pal, st)));
     attach_ctx(r, id)
 }
@@ -158,6 +164,7 @@ pub fn filtered_files_view_with_pick<H: FilesHost + 'static>(
         return filtered_empty(p);
     };
     let (count, keys_vec, act_owned, pal) = (filtered.len(), Rc::clone(&filtered), active_path.map(str::to_owned), *p);
+    let sid_owned: Rc<str> = Rc::from(session_id);
     let list = filtered_list_shell()
         .virtual_rows_key_with(
             count,
@@ -177,9 +184,9 @@ pub fn filtered_files_view_with_pick<H: FilesHost + 'static>(
                     &|r, id| match &pick {
                         Some(attach) => attach(r, id.to_string()),
                         None => {
-                            let dbl = Rc::clone(&id);
-                            r.on_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page(s, &id, true, tx))
-                                .on_double_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page(s, &dbl, false, tx))
+                            let (sid, sid_dbl, dbl) = (Rc::clone(&sid_owned), Rc::clone(&sid_owned), Rc::clone(&id));
+                            r.on_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page_in(s, &sid, &id, true, tx))
+                                .on_double_press(move |s: &mut H, tx: &mut Tx| ops::open_workspace_file_or_page_in(s, &sid_dbl, &dbl, false, tx))
                         }
                     },
                     attach_open_in_context::<H>,

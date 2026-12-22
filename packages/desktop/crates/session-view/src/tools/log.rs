@@ -2,10 +2,13 @@
 //! virtual row so even a log made entirely of newlines doesn't need a key per byte. Split a
 //! long physical line too: a minified result with no newlines must never reach a single shaper.
 
+#[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+pub(super) mod split_bridge;
+
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rune::{Color, El, GrowthSpec, TextStyle, col, text};
 
@@ -20,10 +23,52 @@ const LOG_CACHE_MAINT_BYTES: usize = 1 << 20;
 /// so trimming whitespace around a tiny snippet never pins a multi-MB allocation.
 const SHARED_ARC_MAX_SLACK: usize = 4096;
 
+#[inline]
+fn lock_buf(buf: &Mutex<String>) -> MutexGuard<'_, String> {
+    buf.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Geometrically grows `buf` up to `cap` before appending `s` so monotonic streaming appends stay
+/// amortized `O(delta)` without overshooting the cache budget.
+fn push_str_capped(buf: &mut String, s: &str, cap: usize) {
+    let needed = buf.len().saturating_add(s.len());
+    if needed > buf.capacity() && needed <= cap {
+        let target = buf.capacity().max(4096).saturating_mul(2).max(needed).min(cap);
+        buf.reserve_exact(target - buf.len());
+    }
+    buf.push_str(s);
+}
+
+enum LogBacking {
+    /// Caller-owned or standalone immutable backing slice (`text[start..start + len]`).
+    Shared { text: Arc<str>, start: usize },
+    /// Strictly append-only backing buffer shared across frames of a growing log stream so
+    /// mounted virtual-row closures keep reading `0..prev_len` safely while new bytes append in
+    /// place without copying the full prefix.
+    Append(Arc<Mutex<String>>),
+}
+
 struct LogChunks {
-    text: Arc<str>,
-    start: usize,
+    backing: LogBacking,
     ends: Vec<u32>,
+}
+
+impl LogChunks {
+    #[inline]
+    fn with_slice<R>(&self, start: usize, end: usize, f: impl FnOnce(&str) -> R) -> R {
+        match &self.backing {
+            LogBacking::Shared { text, start: base } => f(&text[base + start..base + end]),
+            LogBacking::Append(buf) => {
+                // `scan_chunks_from` bounds every row slice to `<= 1024` bytes; copy only that
+                // single virtualized chunk and drop the lock before running `f`.
+                let slice = {
+                    let guard = lock_buf(buf);
+                    guard[start..end].to_owned()
+                };
+                f(&slice)
+            }
+        }
+    }
 }
 
 struct LogCacheEntry {
@@ -36,15 +81,24 @@ struct LogCacheEntry {
 
 impl LogCacheEntry {
     #[inline]
-    fn raw_bytes(&self) -> &[u8] {
-        &self.chunks.text.as_bytes()[self.chunks.start..self.chunks.start + self.len]
+    fn matches_shared(&self, arc: &Arc<str>, start: usize) -> bool {
+        matches!(&self.chunks.backing, LogBacking::Shared { text, start: s } if Arc::ptr_eq(text, arc) && *s == start)
+    }
+
+    #[inline]
+    fn bytes_eq(&self, prefix: &[u8]) -> bool {
+        match &self.chunks.backing {
+            LogBacking::Shared { text, start } => text.as_bytes().get(*start..*start + self.len) == Some(prefix),
+            LogBacking::Append(buf) => lock_buf(buf).as_bytes().get(..self.len) == Some(prefix),
+        }
     }
 
     fn retained_bytes(&self) -> usize {
-        self.chunks
-            .text
-            .len()
-            .saturating_add(self.chunks.ends.capacity().saturating_mul(std::mem::size_of::<u32>()))
+        let text_bytes = match &self.chunks.backing {
+            LogBacking::Shared { text, .. } => text.len(),
+            LogBacking::Append(buf) => lock_buf(buf).capacity(),
+        };
+        text_bytes.saturating_add(self.chunks.ends.capacity().saturating_mul(std::mem::size_of::<u32>()))
     }
 
     fn matches_prefix(&self, bytes: &[u8]) -> bool {
@@ -72,6 +126,13 @@ thread_local! {
 }
 
 pub(super) fn cache_bytes() -> usize {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { cache_bytes_impl() }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::cache_bytes() }
+}
+
+fn cache_bytes_impl() -> usize {
     LOG_CACHE.with(|cell| {
         cell.try_borrow()
             .map(|c| {
@@ -84,6 +145,13 @@ pub(super) fn cache_bytes() -> usize {
 }
 
 pub(super) fn rest_trim(full_rest: bool) {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { rest_trim_impl(full_rest) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::rest_trim(full_rest) }
+}
+
+fn rest_trim_impl(full_rest: bool) {
     LOG_CACHE.with(|cell| {
         let Ok(mut cache) = cell.try_borrow_mut() else { return };
         if full_rest {
@@ -92,6 +160,9 @@ pub(super) fn rest_trim(full_rest: bool) {
             for entry in cache.iter_mut() {
                 if let Some(chunks) = Arc::get_mut(&mut entry.chunks) {
                     chunks.ends.shrink_to_fit();
+                }
+                if let LogBacking::Append(buf) = &entry.chunks.backing {
+                    lock_buf(buf).shrink_to_fit();
                 }
             }
             let mut total: usize = cache.iter().map(LogCacheEntry::retained_bytes).sum();
@@ -110,7 +181,7 @@ fn ensure_log_rest_hook() {
     LOG_REST_HOOK.with(|done| {
         if !done.get() {
             done.set(true);
-            rune::register_thread_rest_hook(|| rest_trim(true));
+            rune::register_thread_rest_hook(|| rest_trim_impl(true));
         }
     });
 }
@@ -188,15 +259,14 @@ fn resolve_chunks(raw: &str, shared: Option<Arc<str>>) -> Arc<LogChunks> {
             let mut ends = Vec::new();
             scan_chunks_from(raw, 0, &mut ends);
             let (text, start) = shared_slice.unwrap_or_else(|| (Arc::from(raw), 0));
-            return Arc::new(LogChunks { text, start, ends });
+            return Arc::new(LogChunks { backing: LogBacking::Shared { text, start }, ends });
         };
         // Exact hit: O(1) live-Arc identity match, or O(1) sample filter followed by full byte
         // equality (immune to address reuse).
         if let Some(idx) = cache.iter().position(|e| {
             e.len == len
-                && (shared_slice.as_ref().is_some_and(|(arc, start)| {
-                    Arc::ptr_eq(&e.chunks.text, arc) && e.chunks.start == *start
-                }) || (e.head == head && e.mid == mid && e.tail == tail && e.raw_bytes() == bytes))
+                && (shared_slice.as_ref().is_some_and(|(arc, start)| e.matches_shared(arc, *start))
+                    || (e.head == head && e.mid == mid && e.tail == tail && e.bytes_eq(bytes)))
         }) {
             let last = cache.len() - 1;
             if idx != last
@@ -211,13 +281,16 @@ fn resolve_chunks(raw: &str, shared: Option<Arc<str>>) -> Arc<LogChunks> {
         let best_prefix = cache
             .iter()
             .enumerate()
-            .filter(|(_, e)| {
-                len > e.len && e.matches_prefix(bytes) && e.raw_bytes() == &bytes[..e.len]
-            })
+            .filter(|(_, e)| len > e.len && e.matches_prefix(bytes) && e.bytes_eq(&bytes[..e.len]))
             .max_by_key(|(_, e)| e.len)
             .map(|(i, _)| i);
-        let (mut ends, extended) = if let Some(prev) = best_prefix.and_then(|idx| cache.remove(idx)) {
+        let can_append = shared_slice.is_none() && len <= LOG_CACHE_MAX_BYTES;
+        let (mut ends, prev_buf, extended) = if let Some(prev) = best_prefix.and_then(|idx| cache.remove(idx)) {
             let prev_len = prev.len;
+            let prev_buf = match &prev.chunks.backing {
+                LogBacking::Append(buf) if can_append => Some((Arc::clone(buf), prev_len)),
+                _ => None,
+            };
             let mut prev_ends = match Arc::try_unwrap(prev.chunks) {
                 Ok(chunks) => chunks.ends,
                 Err(chunks) => chunks.ends.clone(),
@@ -234,17 +307,39 @@ fn resolve_chunks(raw: &str, shared: Option<Arc<str>>) -> Arc<LogChunks> {
             }
             let resume = prev_ends.last().map_or(0, |&e| e as usize);
             scan_chunks_from(raw, resume, &mut prev_ends);
-            (prev_ends, true)
+            (prev_ends, prev_buf, true)
         } else {
             let mut fresh = Vec::new();
             scan_chunks_from(raw, 0, &mut fresh);
-            (fresh, false)
+            (fresh, None, false)
         };
         if !extended {
             ends.shrink_to_fit();
         }
-        let (text, start) = shared_slice.unwrap_or_else(|| (Arc::from(raw), 0));
-        let chunks = Arc::new(LogChunks { text, start, ends });
+        let backing = if let Some((text, start)) = shared_slice {
+            LogBacking::Shared { text, start }
+        } else if let Some((buf, prev_len)) = prev_buf {
+            let cap = if len <= INLINE { INLINE } else { LOG_CACHE_MAX_BYTES };
+            let reused = {
+                let mut guard = lock_buf(&buf);
+                if guard.len() == prev_len && raw.is_char_boundary(prev_len) {
+                    push_str_capped(&mut guard, &raw[prev_len..], cap);
+                    true
+                } else {
+                    false
+                }
+            };
+            if reused {
+                LogBacking::Append(buf)
+            } else {
+                LogBacking::Append(Arc::new(Mutex::new(String::from(raw))))
+            }
+        } else if len <= LOG_CACHE_MAX_BYTES {
+            LogBacking::Append(Arc::new(Mutex::new(String::from(raw))))
+        } else {
+            LogBacking::Shared { text: Arc::from(raw), start: 0 }
+        };
+        let chunks = Arc::new(LogChunks { backing, ends });
         push_log_entry(
             &mut cache,
             LogCacheEntry { len, head, mid, tail, chunks: Arc::clone(&chunks) },
@@ -326,6 +421,21 @@ fn rows_shared<S: TimelineHost>(
     linked: bool,
     height: f32,
 ) -> El {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { rows_shared_impl::<S>(p, raw, shared, font, ink, linked, height) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::rows_shared::<S>(p, raw, shared, font, ink, linked, height) }
+}
+
+fn rows_shared_impl<S: TimelineHost>(
+    p: &Pal,
+    raw: &str,
+    shared: Option<Arc<str>>,
+    font: TextStyle,
+    ink: Color,
+    linked: bool,
+    height: f32,
+) -> El {
     render::<S>(p, raw, shared, height, move |p, line| {
         let line = if linked {
             super::plain::clean(line)
@@ -345,6 +455,13 @@ fn rows_shared<S: TimelineHost>(
 }
 
 pub(super) fn error<S: TimelineHost>(p: &Pal, raw: &str) -> El {
+    #[cfg(not(all(target_arch = "wasm32", rune_wasm_split)))]
+    { error_impl::<S>(p, raw) }
+    #[cfg(all(target_arch = "wasm32", rune_wasm_split))]
+    { split_bridge::error::<S>(p, raw) }
+}
+
+fn error_impl<S: TimelineHost>(p: &Pal, raw: &str) -> El {
     let picked = rune::SelectionStyle::new(p.danger_bg).ink(p.text).inactive(p.danger_bg, Some(p.text));
     render::<S>(p, raw, None, 20.0, move |p, line| {
         let words = super::plain::linked::<S>(p, &super::plain::clean(line), crate::style::TOOL_CODE, p.danger);
@@ -374,9 +491,9 @@ fn render<S: TimelineHost>(
             height * 4.0,
             |_: &S, i, emit| opencode_ui::virtual_key::emit_index_key("", i, emit),
             move |_: &S, i| {
-                let begin = chunks.start + if i == 0 { 0 } else { chunks.ends[i - 1] as usize };
-                let slice = &chunks.text[begin..chunks.start + chunks.ends[i] as usize];
-                show(&p, slice.strip_suffix('\n').unwrap_or(slice))
+                let start = if i == 0 { 0 } else { chunks.ends[i - 1] as usize };
+                let end = chunks.ends[i] as usize;
+                chunks.with_slice(start, end, |slice| show(&p, slice.strip_suffix('\n').unwrap_or(slice)))
             },
         )
         .virtual_rows_version(0)
