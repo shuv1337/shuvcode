@@ -1028,7 +1028,7 @@ describe("SessionRestart background recovery", () => {
                 type: "text",
                 text: `Command moved to the background (shell ID: ${info.id}).\nPID: ${info.pid}\nOutput is streaming to: ${info.file}`,
               },
-              { type: "text" },
+              { type: "text", text: expect.stringContaining("You will be notified automatically") },
             ],
           },
         },

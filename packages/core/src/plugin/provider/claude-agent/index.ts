@@ -11,10 +11,11 @@ import { ClaudeProvider } from "./provider.js"
 import { ClaudeSessionHooks } from "./session.js"
 import { ClaudeWebSearchProvider } from "./websearch.js"
 import { Environment } from "../../../environment/index.js"
-import type { PluginInternal } from "../../internal.js"
 
 export const ID = "opencode.provider.claude-agent"
 
+// Only the test fixture supplies ClaudeWebSearch.Service. Infer that requirement here
+// so this factory stays outside the product plugin registry.
 // Tests pass a fake ClaudeIO here. The registry lives outside setup's scope, so a reload can adopt its processes.
 // Restart tests pass their own and close it, as an exiting opencode would.
 export const make = (io: ClaudeIO.Interface, registry = ClaudeSessions.registry()) =>
@@ -67,7 +68,7 @@ export const make = (io: ClaudeIO.Interface, registry = ClaudeSessions.registry(
       yield* ClaudeInstructions.register(ctx)
       yield* ClaudeWebSearchProvider.register(ctx, io)
     }),
-  } satisfies PluginInternal.InternalPlugin)
+  })
 
 // Product import. `make` still builds the upstream plugin for the on-disk tests.
 // This export does not register a provider, integration, or model.

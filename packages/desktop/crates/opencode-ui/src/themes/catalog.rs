@@ -2,7 +2,6 @@
 
 use std::sync::{Arc, RwLock};
 
-#[cfg(any(target_arch = "wasm32", bundle_themes))]
 use super::AssetJson;
 use super::{BASE, Head, Info, ThemeSource, Tokens};
 
@@ -17,7 +16,6 @@ pub(super) fn static_entries(src: &'static str) -> impl Iterator<Item = Arc<Info
         let head = one.next().expect("theme catalog ended before ]").expect("invalid embedded theme");
         let (json, after) = rest.split_at(one.byte_offset());
         rest = after;
-        #[cfg(any(target_arch = "wasm32", bundle_themes))]
         let json = AssetJson::Static(json);
         Some(Arc::new(Info {
             id: head.id,
