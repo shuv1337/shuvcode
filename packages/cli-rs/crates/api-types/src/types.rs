@@ -7891,7 +7891,7 @@ pub struct McpLaunchLocal {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct McpLaunchRemote {
     pub r#type: tag::Remote,
-    pub url: String,
+    pub origin: String,
     #[serde(rename = "queryKeys")]
     pub query_keys: Vec<String>,
     #[serde(rename = "headerKeys")]

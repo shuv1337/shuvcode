@@ -54,6 +54,7 @@ it.live("returns non-secret launch summaries on GET /api/mcp and supports exact 
     yield* Effect.promise(() =>
       Promise.all([fs.mkdir(global, { recursive: true }), fs.mkdir(project, { recursive: true })]),
     )
+    const pathToken = ["sk", "live", "secret", "123"].join("-")
     yield* Effect.promise(() =>
       fs.writeFile(
         configPath,
@@ -69,7 +70,7 @@ it.live("returns non-secret launch summaries on GET /api/mcp and supports exact 
               },
               remote: {
                 type: "remote",
-                url: "https://alice:url-pass-secret@mcp.example.com/v1/mcp?token=query-super-secret&profile=work#frag-secret",
+                url: `https://alice:url-pass-secret@mcp.example.com/${pathToken}/mcp?token=query-super-secret&profile=work#frag-secret`,
                 headers: { Authorization: "Bearer header-super-secret", "X-Team": "team-secret" },
                 oauth: { client_id: "cid", client_secret: "oauth-super-secret" },
                 disabled: true,
@@ -126,6 +127,7 @@ it.live("returns non-secret launch summaries on GET /api/mcp and supports exact 
       "server.js",
       "--profile",
       "profile-alpha",
+      pathToken,
       "env-super-secret",
       "alice",
       "url-pass-secret",
@@ -147,9 +149,9 @@ it.live("returns non-secret launch summaries on GET /api/mcp and supports exact 
     })
     expect(initialByName.get("remote")?.launch).toEqual({
       type: "remote",
-      url: "https://mcp.example.com/v1/mcp",
+      origin: "https://mcp.example.com",
       queryKeys: ["profile", "token"],
-      headerKeys: ["Authorization", "X-Team"],
+      headerKeys: ["authorization", "x-team"],
     })
     expect(initialByName.get("invalid")?.launch).toBeUndefined()
     const rawInvalid = (JSON.parse(initial.text) as { data: Array<Record<string, unknown>> }).data.find(
@@ -180,15 +182,27 @@ it.live("returns non-secret launch summaries on GET /api/mcp and supports exact 
 
     const remoteCandidate = {
       type: "remote",
-      url: "https://alice:url-pass-secret@mcp.example.com/v1/mcp?token=query-super-secret&profile=work#frag-secret",
-      headers: { "X-Team": "team-secret", Authorization: "Bearer header-super-secret" },
+      url: `https://alice:url-pass-secret@mcp.example.com/${pathToken}/mcp?token=query-super-secret&profile=work#frag-secret`,
+      headers: { "x-team": "team-secret", authorization: "Bearer header-super-secret" },
       oauth: { client_id: "cid", client_secret: "oauth-super-secret" },
     }
     expect(yield* matchesMcp("remote", remoteCandidate)).toEqual({ status: 200, matches: true })
     expect(
       yield* matchesMcp("remote", {
         ...remoteCandidate,
-        url: "https://alice:url-pass-secret@mcp.example.com/v1/mcp?token=query-super-secret&profile=personal#frag-secret",
+        url: "https://alice:url-pass-secret@mcp.example.com/different-path/mcp?token=query-super-secret&profile=work#frag-secret",
+      }),
+    ).toEqual({ status: 200, matches: false })
+    expect(
+      yield* matchesMcp("remote", {
+        ...remoteCandidate,
+        url: `https://alice:url-pass-secret@mcp.example.com/${pathToken}/mcp?token=query-super-secret&profile=personal#frag-secret`,
+      }),
+    ).toEqual({ status: 200, matches: false })
+    expect(
+      yield* matchesMcp("remote", {
+        ...remoteCandidate,
+        headers: { "x-team": "different-team-secret", authorization: "Bearer header-super-secret" },
       }),
     ).toEqual({ status: 200, matches: false })
     expect(
@@ -265,9 +279,9 @@ it.live("returns non-secret launch summaries on GET /api/mcp and supports exact 
     expect(afterRemote.text).not.toContain("runtime-header-secret")
     expect(afterRemote.data.find((item) => item.name === "local")?.launch).toEqual({
       type: "remote",
-      url: "https://runtime.example.com/mcp",
+      origin: "https://runtime.example.com",
       queryKeys: ["profile", "token"],
-      headerKeys: ["X-Runtime"],
+      headerKeys: ["x-runtime"],
       identity: "personal-sso",
     })
     expect(yield* matchesMcp("local", personalRuntime)).toEqual({ status: 200, matches: false })

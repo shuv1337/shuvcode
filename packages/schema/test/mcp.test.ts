@@ -72,15 +72,15 @@ describe("Mcp server launch identity", () => {
     ).toThrow()
   })
 
-  test("decodes and encodes remote launch identity with optional identity", () => {
+  test("decodes and encodes remote launch summary with optional identity", () => {
     const anonymous = Schema.decodeUnknownSync(Mcp.Server)({
       name: "remote",
       status: { status: "connected" },
       launch: {
         type: "remote",
-        url: "https://mcp.example.com/v1/mcp",
+        origin: "https://mcp.example.com",
         queryKeys: ["profile"],
-        headerKeys: ["Authorization"],
+        headerKeys: ["authorization"],
       },
     })
     expect(Schema.encodeSync(Mcp.Server)(anonymous)).toEqual({
@@ -88,9 +88,9 @@ describe("Mcp server launch identity", () => {
       status: { status: "connected" },
       launch: {
         type: "remote",
-        url: "https://mcp.example.com/v1/mcp",
+        origin: "https://mcp.example.com",
         queryKeys: ["profile"],
-        headerKeys: ["Authorization"],
+        headerKeys: ["authorization"],
       },
     })
 
@@ -99,7 +99,7 @@ describe("Mcp server launch identity", () => {
       status: { status: "needs_auth", error: "sign in" },
       launch: {
         type: "remote",
-        url: "https://mcp.example.com/v1/mcp",
+        origin: "https://mcp.example.com",
         queryKeys: [],
         headerKeys: [],
         identity: "acme-sso",
@@ -110,7 +110,7 @@ describe("Mcp server launch identity", () => {
       status: { status: "needs_auth", error: "sign in" },
       launch: {
         type: "remote",
-        url: "https://mcp.example.com/v1/mcp",
+        origin: "https://mcp.example.com",
         queryKeys: [],
         headerKeys: [],
         identity: "acme-sso",

@@ -2,32 +2,34 @@ export * as McpLaunch from "./launch.js"
 
 import { createHash, timingSafeEqual } from "node:crypto"
 import type { Mcp } from "@opencode/schema/mcp"
-import { redactString, redactUrl } from "@opencode/util/redact"
+import { redactString, redactText } from "@opencode/util/redact"
 import type { Schema } from "effect"
 import { canonicalJson } from "../util/canonical-json.js"
 import { McpTarget } from "./target.js"
 
 /**
- * Derives the strictly non-secret runtime launch summary for `GET /api/mcp`.
- * Never emits CLI argument values, environment values, header values, URL credentials/query/hash,
- * or OAuth secrets. Clients verifying exact launch equality must call `experimental.mcp.matches`.
+ * Derives the structural runtime launch summary for `GET /api/mcp`.
+ * Omits CLI argument text, environment values, header values, URL path/query/fragment/credentials,
+ * and OAuth secrets. Clients verifying exact launch equality must call `experimental.mcp.matches`.
  */
-export function fromTarget(target: McpTarget.Target, directory: string): Mcp.Launch {
+export function fromTarget(target: McpTarget.Target, directory: string): Mcp.Launch | undefined {
   if (target.type === "local") {
     return {
       type: "local",
-      command: redactString(target.command),
+      command: redactText(redactString(target.command)),
       argCount: target.args.length,
-      cwd: McpTarget.resolveCwd(directory, target.config.cwd),
+      cwd: redactText(McpTarget.resolveCwd(directory, target.config.cwd)),
       envKeys: sortedKeys(target.config.environment),
     }
   }
+  // Omit launch summary for non-hierarchical schemes that have no origin, avoiding opaque URL leaks.
+  if (target.url.origin === "null") return undefined
   return {
     type: "remote",
-    url: normalizeUrl(target.url),
+    origin: target.url.origin,
     queryKeys: sortedUnique(target.url.searchParams.keys()),
-    headerKeys: sortedKeys(target.config.headers),
-    ...(target.config.identity ? { identity: target.config.identity } : {}),
+    headerKeys: sortedLowerKeys(target.config.headers),
+    ...(target.config.identity ? { identity: redactText(target.config.identity) } : {}),
   }
 }
 
@@ -58,10 +60,22 @@ function canonicalLaunch(target: McpTarget.Target, directory: string) {
   return canonicalJson({
     type: "remote",
     url: target.url.href,
-    headers: target.config.headers ?? {},
+    headers: canonicalHeaders(target.config.headers),
     oauth: canonicalOAuth(target.config.oauth),
     identity: target.config.identity || null,
   })
+}
+
+// Mirrors Fetch `RequestInit.headers` / `Headers`: HTTP header names are case-insensitive and duplicate
+// names differing only by case fold in insertion order joined by `, `.
+function canonicalHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
+  if (!headers) return {}
+  const folded: Record<string, string> = {}
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase()
+    folded[lower] = lower in folded ? `${folded[lower]}, ${value}` : value
+  }
+  return folded
 }
 
 function canonicalOAuth(oauth: Mcp.RemoteConfig["oauth"]): Schema.Json {
@@ -76,19 +90,14 @@ function canonicalOAuth(oauth: Mcp.RemoteConfig["oauth"]): Schema.Json {
   } satisfies Record<keyof Mcp.OAuthConfig, Schema.Json>
 }
 
-function normalizeUrl(url: URL) {
-  const clean = new URL(url)
-  clean.username = ""
-  clean.password = ""
-  clean.search = ""
-  clean.hash = ""
-  return redactString(redactUrl(clean.toString()))
-}
-
 function sortedUnique(values: Iterable<string>) {
   return Array.from(new Set(values)).toSorted()
 }
 
 function sortedKeys(record: Readonly<Record<string, string>> | undefined) {
   return record ? sortedUnique(Object.keys(record)) : []
+}
+
+function sortedLowerKeys(record: Readonly<Record<string, string>> | undefined) {
+  return record ? sortedUnique(Object.keys(record).map((key) => key.toLowerCase())) : []
 }

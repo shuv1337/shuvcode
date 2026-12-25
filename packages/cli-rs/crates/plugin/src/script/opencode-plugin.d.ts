@@ -2574,10 +2574,10 @@ declare module "opencode:plugin" {
     _meta?: Record<string, unknown>
   }
 
-  /** Non-secret summary of an active MCP server entry's effective runtime launch configuration (key names and executable/origin only). Not sufficient by itself to prove secret/value equality; clients checking whether a candidate config matches the running server must use `experimental.mcp.matches`. */
+  /** Structural summary of an active MCP server entry's effective runtime launch configuration (redacted executable, argument count, resolved cwd, key names, remote origin, and optional identity ID — never CLI argument text, environment values, header values, URL path/query/fragment/credentials, or OAuth secrets). Not a secret-free guarantee for arbitrary user-chosen file paths or key names, and not sufficient to prove equality; use `experimental.mcp.matches`. */
   export type McpLaunch = McpLaunchLocal | McpLaunchRemote
 
-  /** Non-secret summary of a local MCP server's effective runtime launch configuration (executable, argument count, resolved cwd, and environment key names only). Does not prove argument or secret equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
+  /** Structural summary of a local MCP server's effective runtime launch configuration (redacted executable, argument count, resolved cwd, and environment key names). Omits CLI argument text and environment values, is not a secret-free guarantee for arbitrary user-chosen file paths or key names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
   export type McpLaunchLocal = {
     type: "local"
     command: string
@@ -2586,10 +2586,10 @@ declare module "opencode:plugin" {
     envKeys: string[]
   }
 
-  /** Non-secret summary of a remote MCP server's effective runtime launch configuration (normalized origin/path URL, query parameter names, header names, and optional identity ID only). Does not prove query, header, or OAuth secret equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
+  /** Structural summary of a remote MCP server's effective runtime launch configuration (URL origin only, query parameter names, lowercased header names, and optional identity ID). Omits URL path, query values, fragment, credentials, header values, and OAuth secrets, is not a secret-free guarantee for arbitrary key or identity names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
   export type McpLaunchRemote = {
     type: "remote"
-    url: string
+    origin: string
     queryKeys: string[]
     headerKeys: string[]
     identity?: string

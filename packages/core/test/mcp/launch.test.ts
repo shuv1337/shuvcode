@@ -116,21 +116,29 @@ describe("MCP effective launch summary and matching", () => {
     }),
   )
 
-  it.live("exposes strictly non-secret remote launch summary without credentials, query, header, or OAuth secrets", () =>
+  it.live("exposes remote origin only without path tokens, credentials, query, header, or OAuth secrets", () =>
     Effect.gen(function* () {
+      const pathToken = ["sk", "live", "secret", "123"].join("-")
       const place = yield* (yield* world).open({
         servers: {
           oauth: remote(
-            "https://alice:url-pass-secret@mcp.example.com:443/v1/mcp?z=query-z-secret&api_key=query-key-secret&z=dup#frag-secret",
+            `https://alice:url-pass-secret@mcp.example.com:443/${pathToken}/mcp?z=query-z-secret&api_key=query-key-secret&z=dup#frag-secret`,
             {
               disabled: true,
-              headers: { "X-Team": "header-team-secret", Authorization: "Bearer header-auth-secret" },
+              headers: {
+                "X-Team": "header-team-secret",
+                "x-team": "header-team-dup",
+                Authorization: "Bearer header-auth-secret",
+              },
               oauth: { client_id: "cid", client_secret: "oauth-client-secret" },
             },
           ),
-          sso: remote("https://sso.example.com:8443/mcp", {
+          sso: remote("https://sso.example.com:8443/v2/mcp", {
             disabled: true,
             identity: "acme-oidc",
+          }),
+          opaque: remote("custom:opaque-secret-token", {
+            disabled: true,
           }),
         },
       })
@@ -138,31 +146,36 @@ describe("MCP effective launch summary and matching", () => {
       const servers = yield* place.mcp.servers()
       const encoded = JSON.stringify(Schema.encodeSync(Schema.Array(Mcp.Server))(servers))
       for (const secret of [
+        pathToken,
         "alice",
         "url-pass-secret",
         "query-z-secret",
         "query-key-secret",
         "frag-secret",
         "header-team-secret",
+        "header-team-dup",
         "header-auth-secret",
         "oauth-client-secret",
+        "opaque-secret-token",
       ])
         expect(encoded).not.toContain(secret)
 
       const byName = new Map(servers.map((server) => [server.name, server]))
       expect(byName.get("oauth")?.launch).toEqual({
         type: "remote",
-        url: "https://mcp.example.com/v1/mcp",
+        origin: "https://mcp.example.com",
         queryKeys: ["api_key", "z"],
-        headerKeys: ["Authorization", "X-Team"],
+        headerKeys: ["authorization", "x-team"],
       })
       expect(byName.get("sso")?.launch).toEqual({
         type: "remote",
-        url: "https://sso.example.com:8443/mcp",
+        origin: "https://sso.example.com:8443",
         queryKeys: [],
         headerKeys: [],
         identity: "acme-oidc",
       })
+      // Non-hierarchical URLs without an origin omit launch.
+      expect(byName.get("opaque")?.launch).toBeUndefined()
     }),
   )
 
@@ -289,19 +302,47 @@ describe("MCP effective launch summary and matching", () => {
         },
       })
 
-      // Same effective launch with normalized port, reordered headers, and omitted non-launch metadata matches.
+      // Same effective launch with normalized port, case-variant/reordered headers, and omitted non-launch metadata matches.
       expect(
         yield* place.mcp.matches(
           "api",
           new ConfigMCP.Remote({
             type: "remote",
             url: "https://alice:pw1@mcp.example.com/mcp?profile=work&token=tok1",
-            headers: { "X-A": "a", "X-B": "b" },
+            headers: { "x-a": "a", "x-b": "b" },
             oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
             identity: "acme",
           }),
         ),
       ).toBe(true)
+
+      // Different pathname on the same origin must not match even though GET /api/mcp emits origin only.
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp/other?profile=work&token=tok1",
+            headers: { "X-A": "a", "X-B": "b" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(false)
+
+      // Case-insensitive header name with different value must not match.
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp?profile=work&token=tok1",
+            headers: { "x-a": "a", "x-b": "different" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(false)
 
       // Undefined headers/oauth match empty {} objects, while oauth: false is distinct.
       expect(
@@ -448,9 +489,9 @@ describe("MCP effective launch summary and matching", () => {
       const replacedRemote = (yield* place.mcp.servers()).find((item) => item.name === "tool")
       expect(replacedRemote?.launch).toEqual({
         type: "remote",
-        url: "https://runtime.example.com/mcp",
+        origin: "https://runtime.example.com",
         queryKeys: ["env"],
-        headerKeys: ["X-Api-Key"],
+        headerKeys: ["x-api-key"],
       })
       expect(yield* place.mcp.matches("tool", personalConfig)).toBe(false)
       expect(yield* place.mcp.matches("tool", remoteConfig)).toBe(true)

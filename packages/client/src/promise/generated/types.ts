@@ -346,7 +346,7 @@ export type McpLaunchLocal = { type: "local"; command: string; argCount: number;
 
 export type McpLaunchRemote = {
   type: "remote"
-  url: string
+  origin: string
   queryKeys: Array<string>
   headerKeys: Array<string>
   identity?: string

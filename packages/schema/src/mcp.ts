@@ -125,26 +125,27 @@ const LocalLaunch = Schema.Struct({
 }).annotate({
   identifier: "Mcp.Launch.Local",
   description:
-    "Non-secret summary of a local MCP server's effective runtime launch configuration (executable, argument count, resolved cwd, and environment key names only). Does not prove argument or secret equality; use `experimental.mcp.matches` to compare a candidate config against the running server.",
+    "Structural summary of a local MCP server's effective runtime launch configuration (redacted executable, argument count, resolved cwd, and environment key names). Omits CLI argument text and environment values, is not a secret-free guarantee for arbitrary user-chosen file paths or key names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server.",
 })
 
 const RemoteLaunch = Schema.Struct({
   type: Schema.Literal("remote"),
-  url: Schema.String,
+  origin: Schema.String,
   queryKeys: Schema.Array(Schema.String),
   headerKeys: Schema.Array(Schema.String),
   identity: optional(Schema.String),
 }).annotate({
   identifier: "Mcp.Launch.Remote",
   description:
-    "Non-secret summary of a remote MCP server's effective runtime launch configuration (normalized origin/path URL, query parameter names, header names, and optional identity ID only). Does not prove query, header, or OAuth secret equality; use `experimental.mcp.matches` to compare a candidate config against the running server.",
+    "Structural summary of a remote MCP server's effective runtime launch configuration (URL origin only, query parameter names, lowercased header names, and optional identity ID). Omits URL path, query values, fragment, credentials, header values, and OAuth secrets, is not a secret-free guarantee for arbitrary key or identity names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server.",
 })
 
 /**
- * Non-secret summary of an active MCP server entry's effective runtime launch configuration, reflecting runtime
- * overrides such as `mcp.add`. CLI argument text, environment values, header values, URL credentials/query/hash, and
- * OAuth secrets are never emitted; this summary is not sufficient by itself to prove secret/value equality — use
- * `experimental.mcp.matches` to check whether a candidate config matches the running server.
+ * Structural summary of an active MCP server entry's effective runtime launch configuration, reflecting runtime
+ * overrides such as `mcp.add` (redacted executable, argument count, resolved cwd, key names, remote origin, and
+ * optional identity ID — never CLI argument text, environment values, header values, URL path/query/fragment/
+ * credentials, or OAuth secrets). Not a secret-free guarantee for arbitrary user-chosen file paths or key names,
+ * and not sufficient on its own to prove launch equality — use `experimental.mcp.matches`.
  */
 export type Launch = typeof Launch.Type
 export const Launch = Schema.Union([LocalLaunch, RemoteLaunch]).pipe(
@@ -152,7 +153,7 @@ export const Launch = Schema.Union([LocalLaunch, RemoteLaunch]).pipe(
   Schema.annotate({
     identifier: "Mcp.Launch",
     description:
-      "Non-secret summary of an active MCP server entry's effective runtime launch configuration (key names and executable/origin only). Not sufficient by itself to prove secret/value equality; clients checking whether a candidate config matches the running server must use `experimental.mcp.matches`.",
+      "Structural summary of an active MCP server entry's effective runtime launch configuration (redacted executable, argument count, resolved cwd, key names, remote origin, and optional identity ID — never CLI argument text, environment values, header values, URL path/query/fragment/credentials, or OAuth secrets). Not a secret-free guarantee for arbitrary user-chosen file paths or key names, and not sufficient to prove equality; use `experimental.mcp.matches`.",
   }),
 )
 
@@ -165,8 +166,8 @@ export const Server = Schema.Struct({
   // Set for remote servers registered as OAuth integrations; lets clients act on the right integration
   // without matching by name, which could collide with provider or plugin integrations.
   integrationID: optional(IntegrationID),
-  // Non-secret effective runtime launch summary of the active entry; omitted when config failed to parse or is
-  // shadowed by an attached client server.
+  // Structural runtime launch summary of the active entry; omitted when config failed to parse, lacks a
+  // hierarchical remote origin, or is shadowed by an attached client server.
   launch: optional(Launch),
 }).annotate({ identifier: "Mcp.Server" })
 
