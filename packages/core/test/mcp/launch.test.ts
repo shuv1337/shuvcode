@@ -1,7 +1,9 @@
 import path from "node:path"
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Mcp } from "@opencode/schema/mcp"
+import { McpLaunch } from "@opencode/core/mcp/launch"
+import type { McpTarget } from "@opencode/core/mcp/target"
 import { McpStdio } from "@opencode/core/mcp/stdio"
 import { Global } from "@opencode/util/global"
 import { REDACTED } from "@opencode/util/redact"
@@ -528,4 +530,11 @@ describe("MCP effective launch summary and matching", () => {
       expect(yield* place.mcp.matches("unknown", local({ command: ["node", "ok.js"] }))).toBe(false)
     }),
   )
+
+  test("distinguishes __proto__ and constructor header values in McpLaunch.matches", () => {
+    const target = (headers: Record<string, string>): McpTarget.Remote => ({ type: "remote", config: remote("https://mcp.example.com/mcp", { headers }), url: new URL("https://mcp.example.com/mcp"), redirect: undefined, metadata: undefined })
+    const protoA = target(JSON.parse('{"__proto__":"a"}'))
+    expect([McpLaunch.matches(protoA, target(JSON.parse('{"__proto__":"a"}')), "/"), McpLaunch.matches(protoA, target(JSON.parse('{"__proto__":"b"}')), "/"), McpLaunch.matches(protoA, target({}), "/")]).toEqual([true, false, false])
+    expect([McpLaunch.matches(target({ constructor: "a" }), target({ constructor: "a" }), "/"), McpLaunch.matches(target({ constructor: "a" }), target({ constructor: "b" }), "/"), McpLaunch.matches(target({ constructor: "a" }), target({}), "/")]).toEqual([true, false, false])
+  })
 })

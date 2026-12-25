@@ -68,14 +68,14 @@ function canonicalLaunch(target: McpTarget.Target, directory: string) {
 
 // Mirrors Fetch `RequestInit.headers` / `Headers`: HTTP header names are case-insensitive and duplicate
 // names differing only by case fold in insertion order joined by `, `.
-function canonicalHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
-  if (!headers) return {}
-  const folded: Record<string, string> = {}
+function canonicalHeaders(headers: Readonly<Record<string, string>> | undefined): Array<[string, string]> {
+  if (!headers) return []
+  const folded = new Map<string, string>()
   for (const [key, value] of Object.entries(headers)) {
     const lower = key.toLowerCase()
-    folded[lower] = lower in folded ? `${folded[lower]}, ${value}` : value
+    folded.set(lower, folded.has(lower) ? `${folded.get(lower)}, ${value}` : value)
   }
-  return folded
+  return Array.from(folded.entries()).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
 
 function canonicalOAuth(oauth: Mcp.RemoteConfig["oauth"]): Schema.Json {
