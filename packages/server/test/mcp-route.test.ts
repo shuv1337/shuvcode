@@ -1,7 +1,13 @@
+import fs from "node:fs/promises"
+import path from "node:path"
 import { expect } from "bun:test"
-import { Effect } from "effect"
+import { Config } from "@opencode/schema/config"
+import { Mcp } from "@opencode/schema/mcp"
+import { Effect, Schema } from "effect"
+import { withEnv } from "../../core/test/fixture/env"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
+import { serveRoutes } from "./fixture/routes"
 import { startServer } from "./fixture/server"
 
 it.live("routes MCP server names longer than 100 characters to their handler (#53401)", () =>
@@ -36,5 +42,191 @@ it.live("refuses an MCP App's call of a tool its server does not offer it", () =
 
     expect(response.status).toBe(403)
     expect(yield* Effect.promise(() => response.json())).toMatchObject({ _tag: "ForbiddenError" })
+  }),
+)
+
+it.live("returns effective runtime launch identity on GET /api/mcp without leaking secrets", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped("opencode-mcp-launch-route-")
+    const global = path.join(tmp.path, "global")
+    const project = path.join(tmp.path, "project")
+    const configPath = path.join(project, "opencode.json")
+    yield* Effect.promise(() =>
+      Promise.all([fs.mkdir(global, { recursive: true }), fs.mkdir(project, { recursive: true })]),
+    )
+    yield* Effect.promise(() =>
+      fs.writeFile(
+        configPath,
+        JSON.stringify({
+          mcp: {
+            servers: {
+              local: {
+                type: "local",
+                command: ["node", "server.js", "--profile", "work"],
+                cwd: "./subdir",
+                environment: { SECRET_TOKEN: "env-super-secret", NODE_ENV: "prod" },
+                disabled: true,
+              },
+              remote: {
+                type: "remote",
+                url: "https://alice:url-pass-secret@mcp.example.com/v1/mcp?token=query-super-secret&profile=work#frag-secret",
+                headers: { Authorization: "Bearer header-super-secret", "X-Team": "team-secret" },
+                oauth: { client_id: "cid", client_secret: "oauth-super-secret" },
+                disabled: true,
+              },
+              invalid: {
+                type: "local",
+                command: [],
+              },
+            },
+          },
+        }),
+      ),
+    )
+
+    const server = yield* serveRoutes({
+      database: { path: ":memory:" },
+      config: { directory: global },
+      fs: { filewatcher: false },
+      models: { fetch: false },
+    })
+    yield* withEnv({ OPENCODE_CONFIG_DIR: undefined }, () => server.pluginsLoaded(project))
+
+    const mcpUrl = (suffix = "") => {
+      const url = new URL(suffix ? `/api/experimental/mcp/${suffix}` : "/api/mcp", "http://opencode.local")
+      url.searchParams.set("location[directory]", project)
+      return url
+    }
+    const listMcp = () =>
+      Effect.promise(async () => {
+        const res = await server.fetch(mcpUrl())
+        const text = await res.text()
+        return {
+          status: res.status,
+          text,
+          data: Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Mcp.Server) }))(JSON.parse(text)).data,
+        }
+      })
+
+    const initial = yield* listMcp()
+    expect(initial.status).toBe(200)
+    for (const secret of [
+      "env-super-secret",
+      "alice",
+      "url-pass-secret",
+      "query-super-secret",
+      "frag-secret",
+      "header-super-secret",
+      "team-secret",
+      "oauth-super-secret",
+    ])
+      expect(initial.text).not.toContain(secret)
+
+    const initialByName = new Map(initial.data.map((item) => [item.name, item]))
+    expect(initialByName.get("local")?.launch).toEqual({
+      type: "local",
+      command: "node",
+      args: ["server.js", "--profile", "work"],
+      cwd: path.resolve(project, "./subdir"),
+      envKeys: ["NODE_ENV", "SECRET_TOKEN"],
+    })
+    expect(initialByName.get("remote")?.launch).toEqual({
+      type: "remote",
+      url: "https://mcp.example.com/v1/mcp",
+      queryKeys: ["profile", "token"],
+      headerKeys: ["Authorization", "X-Team"],
+    })
+    expect(initialByName.get("invalid")?.launch).toBeUndefined()
+    const rawInvalid = (JSON.parse(initial.text) as { data: Array<Record<string, unknown>> }).data.find(
+      (item) => item["name"] === "invalid",
+    )
+    expect(rawInvalid && "launch" in rawInvalid).toBe(false)
+
+    // Replace configured local server at runtime via PUT /api/experimental/mcp/:server.
+    const putLocal = yield* Effect.promise(() =>
+      server.fetch(mcpUrl("local"), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          config: {
+            type: "local",
+            command: ["node", "server.js", "--profile", "personal", "--api-key=cli-super-secret"],
+            cwd: "./runtime-dir",
+            environment: { RUNTIME_KEY: "runtime-env-secret" },
+            disabled: true,
+          },
+        }),
+      }),
+    )
+    expect(putLocal.status).toBe(204)
+
+    const afterLocal = yield* listMcp()
+    expect(afterLocal.status).toBe(200)
+    expect(afterLocal.text).not.toContain("cli-super-secret")
+    expect(afterLocal.text).not.toContain("runtime-env-secret")
+    const updatedLocal = afterLocal.data.find((item) => item.name === "local")
+    expect(updatedLocal?.launch).toMatchObject({
+      type: "local",
+      command: "node",
+      cwd: path.resolve(project, "./runtime-dir"),
+      envKeys: ["RUNTIME_KEY"],
+    })
+    expect(updatedLocal?.launch?.type === "local" && updatedLocal.launch.args.slice(0, 3)).toEqual([
+      "server.js",
+      "--profile",
+      "personal",
+    ])
+    expect(updatedLocal?.launch?.type === "local" && updatedLocal.launch.args[3]).toMatch(
+      /^--api-key=\[redacted:[0-9a-f]{16}\]$/,
+    )
+
+    // /api/config still shows the original configured entry while /api/mcp shows the runtime override.
+    const configUrl = new URL("/api/config", "http://opencode.local")
+    configUrl.searchParams.set("location[directory]", project)
+    const configRes = yield* Effect.promise(() => server.fetch(configUrl))
+    expect(configRes.status).toBe(200)
+    const entries = Schema.decodeUnknownSync(Schema.Array(Config.Entry))(yield* Effect.promise(() => configRes.json()))
+    const doc = entries.find(
+      (entry): entry is Config.Document => entry.type === "document" && entry.path === configPath,
+    )
+    expect(doc?.info.mcp?.servers?.["local"]).toMatchObject({
+      type: "local",
+      cwd: "./subdir",
+    })
+
+    // Replace local with remote at runtime.
+    const putRemote = yield* Effect.promise(() =>
+      server.fetch(mcpUrl("local"), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          config: {
+            type: "remote",
+            url: "https://runtime.example.com/mcp?profile=personal&token=runtime-query-secret",
+            headers: { "X-Runtime": "runtime-header-secret" },
+            identity: "personal-sso",
+            disabled: true,
+          },
+        }),
+      }),
+    )
+    expect(putRemote.status).toBe(204)
+
+    const afterRemote = yield* listMcp()
+    expect(afterRemote.text).not.toContain("runtime-query-secret")
+    expect(afterRemote.text).not.toContain("runtime-header-secret")
+    expect(afterRemote.data.find((item) => item.name === "local")?.launch).toEqual({
+      type: "remote",
+      url: "https://runtime.example.com/mcp",
+      queryKeys: ["profile", "token"],
+      headerKeys: ["X-Runtime"],
+      identity: "personal-sso",
+    })
+
+    // Remove the server and verify it disappears from GET /api/mcp.
+    const del = yield* Effect.promise(() => server.fetch(mcpUrl("local"), { method: "DELETE" }))
+    expect(del.status).toBe(204)
+    const afterRemove = yield* listMcp()
+    expect(afterRemove.data.map((item) => item.name)).toEqual(["invalid", "remote"])
   }),
 )

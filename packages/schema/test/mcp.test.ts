@@ -35,3 +35,80 @@ describe("Mcp resources", () => {
     })
   })
 })
+
+describe("Mcp server launch identity", () => {
+  test("keeps launch optional for backwards compatibility", () => {
+    const server = Schema.decodeUnknownSync(Mcp.Server)({
+      name: "docs",
+      status: { status: "connected" },
+    })
+    expect(server).toEqual({ name: "docs", status: { status: "connected" } })
+    expect(Schema.encodeSync(Mcp.Server)(server)).toEqual({
+      name: "docs",
+      status: { status: "connected" },
+    })
+  })
+
+  test("decodes and encodes local launch identity", () => {
+    const input = {
+      name: "local",
+      status: { status: "disabled" as const },
+      launch: {
+        type: "local" as const,
+        command: "node",
+        args: ["server.js", "--profile", "work"],
+        cwd: "/workspace/tools",
+        envKeys: ["NODE_ENV", "PROFILE"],
+      },
+    }
+    const decoded = Schema.decodeUnknownSync(Mcp.Server)(input)
+    expect(decoded).toEqual(input)
+    expect(Schema.encodeSync(Mcp.Server)(decoded)).toEqual(input)
+  })
+
+  test("decodes and encodes remote launch identity with optional identity", () => {
+    const anonymous = Schema.decodeUnknownSync(Mcp.Server)({
+      name: "remote",
+      status: { status: "connected" },
+      launch: {
+        type: "remote",
+        url: "https://mcp.example.com/v1/mcp",
+        queryKeys: ["profile"],
+        headerKeys: ["Authorization"],
+      },
+    })
+    expect(Schema.encodeSync(Mcp.Server)(anonymous)).toEqual({
+      name: "remote",
+      status: { status: "connected" },
+      launch: {
+        type: "remote",
+        url: "https://mcp.example.com/v1/mcp",
+        queryKeys: ["profile"],
+        headerKeys: ["Authorization"],
+      },
+    })
+
+    const withIdentity = Schema.decodeUnknownSync(Mcp.Server)({
+      name: "sso",
+      status: { status: "needs_auth", error: "sign in" },
+      launch: {
+        type: "remote",
+        url: "https://mcp.example.com/v1/mcp",
+        queryKeys: [],
+        headerKeys: [],
+        identity: "acme-sso",
+      },
+    })
+    expect(Schema.encodeSync(Mcp.Server)(withIdentity)).toEqual({
+      name: "sso",
+      status: { status: "needs_auth", error: "sign in" },
+      launch: {
+        type: "remote",
+        url: "https://mcp.example.com/v1/mcp",
+        queryKeys: [],
+        headerKeys: [],
+        identity: "acme-sso",
+      },
+    })
+  })
+})

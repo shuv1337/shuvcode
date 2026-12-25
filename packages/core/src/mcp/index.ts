@@ -52,6 +52,7 @@ import { EventStreamRejectedError, EventStreamTerminatedError, reopen } from "./
 import { canonicalJson } from "../util/canonical-json.js"
 import { McpConnection } from "./connection.js"
 import { McpError } from "./errors.js"
+import { McpLaunch } from "./launch.js"
 import { McpLifecycle } from "./lifecycle.js"
 import { McpPool } from "./pool.js"
 import { McpResilience } from "./resilience.js"
@@ -112,6 +113,7 @@ export class ToolCallError extends Schema.TaggedError<ToolCallError>()("MCP.Tool
 type ServerEntry = {
   readonly config: Mcp.ServerConfig
   readonly target: Result.Result<McpTarget.Target, McpError.InvalidConfigError>
+  readonly launch: Mcp.Launch | undefined
   phase: McpLifecycle.Phase
   readonly startup: Latch.Latch
   readonly connection: McpConnection.Connection
@@ -1047,6 +1049,7 @@ export const layer = (options?: Options) =>
         const entry: ServerEntry = {
           config,
           target,
+          launch: Result.isSuccess(target) ? McpLaunch.fromTarget(target.success, location.directory) : undefined,
           identity,
           phase: { _tag: "Starting", started, settled: Latch.makeUnsafe() },
           startup: Latch.makeUnsafe(),
@@ -1367,6 +1370,8 @@ export const layer = (options?: Options) =>
                 status: status(entry),
                 title: entry.connection.client?.title,
                 integrationID: entry.integrationID,
+                // Omit launch identity when a client-attached WebSocket server shadows this name's tools.
+                launch: (attached.get(name)?.length ?? 0) > 0 ? undefined : entry.launch,
               }),
             )
         }),

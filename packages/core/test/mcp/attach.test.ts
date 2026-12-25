@@ -153,7 +153,7 @@ describe("MCP attached clients", () => {
   it.live("stay out of server status, and own their tools over a configured server of the same name", () =>
     Effect.gen(function* () {
       const place = yield* (yield* world).open({})
-      yield* attach(place, ["mine"])
+      const attached = yield* attach(place, ["mine"])
       expect(yield* place.mcp.servers()).toEqual([])
       // An unknown tool still goes to the client that holds the name, and fails there.
       expect(yield* place.mcp.callTool({ server: "client", name: "missing" }).pipe(Effect.flip)).toBeInstanceOf(
@@ -161,14 +161,21 @@ describe("MCP attached clients", () => {
       )
       yield* place.mcp.add("client", new ConfigMCP.Local({ type: "local", command: ["unused"], disabled: true }))
       yield* place.mcp.reload()
-      expect((yield* place.mcp.servers()).map((server) => [server.name, server.status.status])).toEqual([
-        ["client", "disabled"],
-      ])
+      const shadowed = yield* place.mcp.servers()
+      expect(shadowed.map((server) => [server.name, server.status.status])).toEqual([["client", "disabled"]])
+      // Never misreport the shadowed configured server's launch identity while an attached client serves tools.
+      expect(shadowed[0]?.launch).toBeUndefined()
       expect((yield* place.mcp.callTool({ server: "client", name: "mine" })).content).toEqual([
         { type: "text", text: "mine" },
       ])
+      yield* attached.disconnect
+      yield* until(
+        "launch identity restored after detach",
+        place.mcp.servers(),
+        (servers) => servers[0]?.launch?.type === "local" && servers[0].launch.command === "unused",
+      )
       yield* place.mcp.remove("client")
-      expect(yield* names(place)).toContain("mine")
+      expect(yield* names(place)).toEqual([])
     }),
   )
 })

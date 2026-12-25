@@ -7877,6 +7877,65 @@ impl McpServerStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct McpLaunchLocal {
+    pub r#type: tag::Local,
+    pub command: String,
+    pub args: Vec<String>,
+    pub cwd: String,
+    #[serde(rename = "envKeys")]
+    pub env_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct McpLaunchRemote {
+    pub r#type: tag::Remote,
+    pub url: String,
+    #[serde(rename = "queryKeys")]
+    pub query_keys: Vec<String>,
+    #[serde(rename = "headerKeys")]
+    pub header_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+}
+
+/// `Mcp.Launch`, tagged by `type`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum McpLaunch {
+    Local(McpLaunchLocal),
+    Remote(McpLaunchRemote),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for McpLaunch {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl McpLaunch {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("type").as_str() {
+            Some("local") => raw.variant().map(Self::Local),
+            Some("remote") => raw.variant().map(Self::Remote),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl McpLaunch {
+    /// The `type` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Local(value) => value.r#type.as_str(),
+            Self::Remote(value) => value.r#type.as_str(),
+            Self::Unknown(value) => value.get("type").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpServer {
     pub name: String,
@@ -7885,6 +7944,8 @@ pub struct McpServer {
     pub title: Option<String>,
     #[serde(rename = "integrationID", default, skip_serializing_if = "Option::is_none")]
     pub integration_id: Option<IntegrationID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<McpLaunch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

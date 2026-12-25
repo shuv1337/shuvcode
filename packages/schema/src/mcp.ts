@@ -116,6 +116,33 @@ export const SubscriptionStatus = Schema.Union([
 ]).annotate({ identifier: "Mcp.SubscriptionStatus" })
 export type SubscriptionStatus = typeof SubscriptionStatus.Type
 
+const LocalLaunch = Schema.Struct({
+  type: Schema.Literal("local"),
+  command: Schema.String,
+  args: Schema.Array(Schema.String),
+  cwd: Schema.String,
+  envKeys: Schema.Array(Schema.String),
+}).annotate({ identifier: "Mcp.Launch.Local" })
+
+const RemoteLaunch = Schema.Struct({
+  type: Schema.Literal("remote"),
+  url: Schema.String,
+  queryKeys: Schema.Array(Schema.String),
+  headerKeys: Schema.Array(Schema.String),
+  identity: optional(Schema.String),
+}).annotate({ identifier: "Mcp.Launch.Remote" })
+
+/**
+ * Effective runtime launch identity of an active MCP server entry, reflecting runtime overrides such as `mcp.add`.
+ * Secret values (environment values, header values, OAuth secrets, URL credentials/query values, and sensitive CLI
+ * argument values) are never emitted.
+ */
+export type Launch = typeof Launch.Type
+export const Launch = Schema.Union([LocalLaunch, RemoteLaunch]).pipe(
+  Schema.toTaggedUnion("type"),
+  Schema.annotate({ identifier: "Mcp.Launch" }),
+)
+
 export interface Server extends Schema.Schema.Type<typeof Server> {}
 export const Server = Schema.Struct({
   name: Schema.String,
@@ -125,6 +152,9 @@ export const Server = Schema.Struct({
   // Set for remote servers registered as OAuth integrations; lets clients act on the right integration
   // without matching by name, which could collide with provider or plugin integrations.
   integrationID: optional(IntegrationID),
+  // Effective runtime launch identity of the active entry; omitted when config failed to parse or is shadowed by an
+  // attached client server.
+  launch: optional(Launch),
 }).annotate({ identifier: "Mcp.Server" })
 
 export interface Resource extends Schema.Schema.Type<typeof Resource> {}

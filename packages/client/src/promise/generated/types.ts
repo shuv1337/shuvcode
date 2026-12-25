@@ -342,6 +342,22 @@ export type McpStatusFailed = { status: "failed"; error: string }
 
 export type McpStatusNeedsAuth = { status: "needs_auth"; error: string }
 
+export type McpLaunchLocal = {
+  type: "local"
+  command: string
+  args: Array<string>
+  cwd: string
+  envKeys: Array<string>
+}
+
+export type McpLaunchRemote = {
+  type: "remote"
+  url: string
+  queryKeys: Array<string>
+  headerKeys: Array<string>
+  identity?: string
+}
+
 export type McpResource = { server: string; name: string; uri: string; description?: string; mimeType?: string }
 
 export type McpResourceTemplate = {
@@ -1126,12 +1142,7 @@ export type IntegrationAttempt = {
 
 export type IntegrationCommandAttempt = { attemptID: IntegrationAttemptID; time: { created: number; expires: number } }
 
-export type McpServer = {
-  name: string
-  status: McpStatusConnected | McpStatusPending | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth
-  title?: string
-  integrationID?: IntegrationID
-}
+export type McpLaunch = McpLaunchLocal | McpLaunchRemote
 
 export type McpResourceCatalog = { resources: Array<McpResource>; templates: Array<McpResourceTemplate> }
 
@@ -2771,6 +2782,14 @@ export type VoiceSessionResponse = { data: { transport: VoiceTransport } }
 export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExternal
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
+
+export type McpServer = {
+  name: string
+  status: McpStatusConnected | McpStatusPending | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth
+  title?: string
+  integrationID?: IntegrationID
+  launch?: McpLaunch
+}
 
 export type PtyCreated = {
   id: EventID

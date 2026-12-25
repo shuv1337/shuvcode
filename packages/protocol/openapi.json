@@ -26504,6 +26504,74 @@
         "required": ["isError", "content"],
         "additionalProperties": false
       },
+      "Mcp.Launch": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Mcp.Launch.Local"
+          },
+          {
+            "$ref": "#/components/schemas/Mcp.Launch.Remote"
+          }
+        ]
+      },
+      "Mcp.Launch.Local": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["local"]
+          },
+          "command": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "envKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["type", "command", "args", "cwd", "envKeys"],
+        "additionalProperties": false
+      },
+      "Mcp.Launch.Remote": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["remote"]
+          },
+          "url": {
+            "type": "string"
+          },
+          "queryKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "headerKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "identity": {
+            "type": "string"
+          }
+        },
+        "required": ["type", "url", "queryKeys", "headerKeys"],
+        "additionalProperties": false
+      },
       "Mcp.LocalConfigEncoded": {
         "type": "object",
         "properties": {
@@ -26823,6 +26891,9 @@
           },
           "integrationID": {
             "$ref": "#/components/schemas/Integration.ID"
+          },
+          "launch": {
+            "$ref": "#/components/schemas/Mcp.Launch"
           }
         },
         "required": ["name", "status"],

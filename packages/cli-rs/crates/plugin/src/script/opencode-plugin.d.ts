@@ -2574,6 +2574,24 @@ declare module "opencode:plugin" {
     _meta?: Record<string, unknown>
   }
 
+  export type McpLaunch = McpLaunchLocal | McpLaunchRemote
+
+  export type McpLaunchLocal = {
+    type: "local"
+    command: string
+    args: string[]
+    cwd: string
+    envKeys: string[]
+  }
+
+  export type McpLaunchRemote = {
+    type: "remote"
+    url: string
+    queryKeys: string[]
+    headerKeys: string[]
+    identity?: string
+  }
+
   export type McpLocalConfigEncoded = {
     type: "local"
     command: string[]
@@ -2669,6 +2687,7 @@ declare module "opencode:plugin" {
     status: McpStatusConnected | McpStatusPending | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth
     title?: string
     integrationID?: IntegrationID
+    launch?: McpLaunch
   }
 
   export type McpStatusChanged = _Event1<"mcp.status.changed", {
