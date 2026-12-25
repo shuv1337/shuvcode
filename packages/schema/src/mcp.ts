@@ -1,7 +1,7 @@
 export * as Mcp from "./mcp.js"
 
 import { Schema } from "effect"
-import { optional, PositiveInt } from "./schema.js"
+import { NonNegativeInt, optional, PositiveInt } from "./schema.js"
 import { IntegrationID } from "./integration-id.js"
 
 export class TimeoutConfig extends Schema.Class<TimeoutConfig>("Mcp.TimeoutConfig")({
@@ -116,6 +116,47 @@ export const SubscriptionStatus = Schema.Union([
 ]).annotate({ identifier: "Mcp.SubscriptionStatus" })
 export type SubscriptionStatus = typeof SubscriptionStatus.Type
 
+const LocalLaunch = Schema.Struct({
+  type: Schema.Literal("local"),
+  command: Schema.String,
+  argCount: NonNegativeInt,
+  cwd: Schema.String,
+  envKeys: Schema.Array(Schema.String),
+}).annotate({
+  identifier: "Mcp.Launch.Local",
+  description:
+    "Structural summary of a local MCP server's effective runtime launch configuration (redacted executable, argument count, resolved cwd, and environment key names). Omits CLI argument text and environment values, is not a secret-free guarantee for arbitrary user-chosen file paths or key names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server.",
+})
+
+const RemoteLaunch = Schema.Struct({
+  type: Schema.Literal("remote"),
+  origin: Schema.String,
+  queryKeys: Schema.Array(Schema.String),
+  headerKeys: Schema.Array(Schema.String),
+  identity: optional(Schema.String),
+}).annotate({
+  identifier: "Mcp.Launch.Remote",
+  description:
+    "Structural summary of a remote MCP server's effective runtime launch configuration (URL origin only, query parameter names, lowercased header names, and optional identity ID). Omits URL path, query values, fragment, credentials, header values, and OAuth secrets, is not a secret-free guarantee for arbitrary key or identity names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server.",
+})
+
+/**
+ * Structural summary of an active MCP server entry's effective runtime launch configuration, reflecting runtime
+ * overrides such as `mcp.add` (redacted executable, argument count, resolved cwd, key names, remote origin, and
+ * optional identity ID — never CLI argument text, environment values, header values, URL path/query/fragment/
+ * credentials, or OAuth secrets). Not a secret-free guarantee for arbitrary user-chosen file paths or key names,
+ * and not sufficient on its own to prove launch equality — use `experimental.mcp.matches`.
+ */
+export type Launch = typeof Launch.Type
+export const Launch = Schema.Union([LocalLaunch, RemoteLaunch]).pipe(
+  Schema.toTaggedUnion("type"),
+  Schema.annotate({
+    identifier: "Mcp.Launch",
+    description:
+      "Structural summary of an active MCP server entry's effective runtime launch configuration (redacted executable, argument count, resolved cwd, key names, remote origin, and optional identity ID — never CLI argument text, environment values, header values, URL path/query/fragment/credentials, or OAuth secrets). Not a secret-free guarantee for arbitrary user-chosen file paths or key names, and not sufficient to prove equality; use `experimental.mcp.matches`.",
+  }),
+)
+
 export interface Server extends Schema.Schema.Type<typeof Server> {}
 export const Server = Schema.Struct({
   name: Schema.String,
@@ -125,6 +166,9 @@ export const Server = Schema.Struct({
   // Set for remote servers registered as OAuth integrations; lets clients act on the right integration
   // without matching by name, which could collide with provider or plugin integrations.
   integrationID: optional(IntegrationID),
+  // Structural runtime launch summary of the active entry; omitted when config failed to parse, lacks a
+  // hierarchical remote origin, or is shadowed by an attached client server.
+  launch: optional(Launch),
 }).annotate({ identifier: "Mcp.Server" })
 
 export interface Resource extends Schema.Schema.Type<typeof Resource> {}

@@ -38,6 +38,15 @@ export const McpHandler = HttpApiBuilder.group(Api, "server.mcp", (handlers) =>
         }),
       )
       .handle(
+        "mcp.matches",
+        Effect.fnUntraced(function* (ctx) {
+          const service = yield* Mcp.Service
+          return yield* response(
+            service.matches(ctx.params.server, ctx.payload.config).pipe(Effect.map((matches) => ({ matches }))),
+          )
+        }),
+      )
+      .handle(
         "mcp.add",
         Effect.fnUntraced(function* (ctx) {
           const service = yield* Mcp.Service

@@ -8317,6 +8317,133 @@
         "summary": "List MCP servers"
       }
     },
+    "/api/experimental/mcp/{server}/matches": {
+      "post": {
+        "tags": ["mcp"],
+        "operationId": "experimental.mcp.matches",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Absolute path of the directory."
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true,
+            "description": "Location to run the request in, sent as location[directory]. Omit to use the server's default location."
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/Location.PublicRef"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "matches": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["matches"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LocationNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          }
+        },
+        "description": "Compare a candidate MCP server configuration against the effective runtime launch configuration of the named server without exposing secrets. Experimental: may change without compatibility guarantees.",
+        "summary": "Check if MCP server matches config",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "config": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Mcp.LocalConfigEncoded"
+                      },
+                      {
+                        "$ref": "#/components/schemas/Mcp.RemoteConfigEncoded"
+                      }
+                    ]
+                  }
+                },
+                "required": ["config"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/experimental/mcp/{server}": {
       "put": {
         "tags": ["mcp"],
@@ -26504,6 +26631,76 @@
         "required": ["isError", "content"],
         "additionalProperties": false
       },
+      "Mcp.Launch": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/Mcp.Launch.Local"
+          },
+          {
+            "$ref": "#/components/schemas/Mcp.Launch.Remote"
+          }
+        ],
+        "description": "Structural summary of an active MCP server entry's effective runtime launch configuration (redacted executable, argument count, resolved cwd, key names, remote origin, and optional identity ID — never CLI argument text, environment values, header values, URL path/query/fragment/credentials, or OAuth secrets). Not a secret-free guarantee for arbitrary user-chosen file paths or key names, and not sufficient to prove equality; use `experimental.mcp.matches`."
+      },
+      "Mcp.Launch.Local": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["local"]
+          },
+          "command": {
+            "type": "string"
+          },
+          "argCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "envKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["type", "command", "argCount", "cwd", "envKeys"],
+        "additionalProperties": false,
+        "description": "Structural summary of a local MCP server's effective runtime launch configuration (redacted executable, argument count, resolved cwd, and environment key names). Omits CLI argument text and environment values, is not a secret-free guarantee for arbitrary user-chosen file paths or key names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server."
+      },
+      "Mcp.Launch.Remote": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["remote"]
+          },
+          "origin": {
+            "type": "string"
+          },
+          "queryKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "headerKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "identity": {
+            "type": "string"
+          }
+        },
+        "required": ["type", "origin", "queryKeys", "headerKeys"],
+        "additionalProperties": false,
+        "description": "Structural summary of a remote MCP server's effective runtime launch configuration (URL origin only, query parameter names, lowercased header names, and optional identity ID). Omits URL path, query values, fragment, credentials, header values, and OAuth secrets, is not a secret-free guarantee for arbitrary key or identity names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server."
+      },
       "Mcp.LocalConfigEncoded": {
         "type": "object",
         "properties": {
@@ -26823,6 +27020,9 @@
           },
           "integrationID": {
             "$ref": "#/components/schemas/Integration.ID"
+          },
+          "launch": {
+            "$ref": "#/components/schemas/Mcp.Launch"
           }
         },
         "required": ["name", "status"],

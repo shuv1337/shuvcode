@@ -52,6 +52,7 @@ import { EventStreamRejectedError, EventStreamTerminatedError, reopen } from "./
 import { canonicalJson } from "../util/canonical-json.js"
 import { McpConnection } from "./connection.js"
 import { McpError } from "./errors.js"
+import { McpLaunch } from "./launch.js"
 import { McpLifecycle } from "./lifecycle.js"
 import { McpPool } from "./pool.js"
 import { McpResilience } from "./resilience.js"
@@ -112,6 +113,7 @@ export class ToolCallError extends Schema.TaggedError<ToolCallError>()("MCP.Tool
 type ServerEntry = {
   readonly config: Mcp.ServerConfig
   readonly target: Result.Result<McpTarget.Target, McpError.InvalidConfigError>
+  readonly launch: Mcp.Launch | undefined
   phase: McpLifecycle.Phase
   readonly startup: Latch.Latch
   readonly connection: McpConnection.Connection
@@ -211,6 +213,7 @@ const cloneConfig = (config: Mcp.ServerConfig) => structuredClone(config) as Typ
 
 export interface Interface extends State.Transformable<Editor> {
   readonly servers: () => Effect.Effect<ServerInfo[]>
+  readonly matches: (server: ServerName | string, config: Mcp.ServerConfig) => Effect.Effect<boolean>
   readonly add: (server: ServerName | string, config: Mcp.ServerConfig) => Effect.Effect<void>
   readonly connect: (server: ServerName | string) => Effect.Effect<void, NotFoundError>
   readonly disconnect: (server: ServerName | string) => Effect.Effect<void, NotFoundError>
@@ -1047,6 +1050,7 @@ export const layer = (options?: Options) =>
         const entry: ServerEntry = {
           config,
           target,
+          launch: Result.isSuccess(target) ? McpLaunch.fromTarget(target.success, location.directory) : undefined,
           identity,
           phase: { _tag: "Starting", started, settled: Latch.makeUnsafe() },
           startup: Latch.makeUnsafe(),
@@ -1367,8 +1371,20 @@ export const layer = (options?: Options) =>
                 status: status(entry),
                 title: entry.connection.client?.title,
                 integrationID: entry.integrationID,
+                // Omit launch summary when a client-attached WebSocket server shadows this name's tools.
+                launch: (attached.get(name)?.length ?? 0) > 0 ? undefined : entry.launch,
               }),
             )
+        }),
+        matches: Effect.fn("MCP.matches")(function* (server, config) {
+          const name = ServerName.make(server)
+          const entry = entries.get(name)
+          if (!entry) return false
+          if ((attached.get(name)?.length ?? 0) > 0) return false
+          if (Result.isFailure(entry.target)) return false
+          const candidate = McpTarget.parse(name, config)
+          if (Result.isFailure(candidate)) return false
+          return McpLaunch.matches(entry.target.success, candidate.success, location.directory)
         }),
         add: Effect.fn("MCP.add")(function* (server, config) {
           const name = ServerName.make(server)

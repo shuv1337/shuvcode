@@ -2574,6 +2574,27 @@ declare module "opencode:plugin" {
     _meta?: Record<string, unknown>
   }
 
+  /** Structural summary of an active MCP server entry's effective runtime launch configuration (redacted executable, argument count, resolved cwd, key names, remote origin, and optional identity ID — never CLI argument text, environment values, header values, URL path/query/fragment/credentials, or OAuth secrets). Not a secret-free guarantee for arbitrary user-chosen file paths or key names, and not sufficient to prove equality; use `experimental.mcp.matches`. */
+  export type McpLaunch = McpLaunchLocal | McpLaunchRemote
+
+  /** Structural summary of a local MCP server's effective runtime launch configuration (redacted executable, argument count, resolved cwd, and environment key names). Omits CLI argument text and environment values, is not a secret-free guarantee for arbitrary user-chosen file paths or key names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
+  export type McpLaunchLocal = {
+    type: "local"
+    command: string
+    argCount: number
+    cwd: string
+    envKeys: string[]
+  }
+
+  /** Structural summary of a remote MCP server's effective runtime launch configuration (URL origin only, query parameter names, lowercased header names, and optional identity ID). Omits URL path, query values, fragment, credentials, header values, and OAuth secrets, is not a secret-free guarantee for arbitrary key or identity names, and does not prove launch equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
+  export type McpLaunchRemote = {
+    type: "remote"
+    origin: string
+    queryKeys: string[]
+    headerKeys: string[]
+    identity?: string
+  }
+
   export type McpLocalConfigEncoded = {
     type: "local"
     command: string[]
@@ -2669,6 +2690,7 @@ declare module "opencode:plugin" {
     status: McpStatusConnected | McpStatusPending | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth
     title?: string
     integrationID?: IntegrationID
+    launch?: McpLaunch
   }
 
   export type McpStatusChanged = _Event1<"mcp.status.changed", {
@@ -5359,6 +5381,16 @@ declare module "opencode:plugin" {
           server: string
           location?: { directory?: string }
         }) => Promise<void>
+        matches: (input: {
+          server: string
+          location?: { directory?: string }
+          config: McpLocalConfigEncoded | McpRemoteConfigEncoded
+        }) => Promise<{
+          location: LocationPublicRef
+          data: {
+            matches: boolean
+          }
+        }>
         remove: (input: {
           server: string
           location?: { directory?: string }

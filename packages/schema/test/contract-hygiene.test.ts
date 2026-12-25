@@ -186,6 +186,8 @@ describe("contract hygiene", () => {
       Job.Subagent,
       Job.Image,
       Job.Info,
+      Mcp.Launch,
+      Mcp.Server,
       Mcp.Resource,
       Mcp.ResourceTemplate,
       Mcp.ResourceCatalog,
