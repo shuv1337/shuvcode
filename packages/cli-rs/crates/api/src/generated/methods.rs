@@ -112,6 +112,7 @@ impl Client {
     endpoint!(" `POST /api/experimental/integration/wellknown` (`wellknown.add`)", experimental_integration_wellknown_add, experimental_integration_wellknown_add_call, empty, (), input: ExperimentalIntegrationWellknownAddInput);
     endpoint!(" `GET /api/mcp` (`list`)", mcp_list, mcp_list_call, json, McpListOutput, input: McpListInput);
     endpoint!(" `GET /api/mcp/resource` (`resource.catalog`)", mcp_resource_catalog, mcp_resource_catalog_call, json, McpResourceCatalogOutput, input: McpResourceCatalogInput);
+    endpoint!(" `POST /api/experimental/mcp/:server/matches` (`matches`)", experimental_mcp_matches, experimental_mcp_matches_call, json, ExperimentalMcpMatchesOutput, input: ExperimentalMcpMatchesInput);
     endpoint!(" `PUT /api/experimental/mcp/:server` (`add`)", experimental_mcp_add, experimental_mcp_add_call, empty, (), input: ExperimentalMcpAddInput);
     endpoint!(" `DELETE /api/experimental/mcp/:server` (`remove`)", experimental_mcp_remove, experimental_mcp_remove_call, empty, (), input: ExperimentalMcpRemoveInput);
     endpoint!(" `POST /api/experimental/mcp/:server/connect` (`connect`)", experimental_mcp_connect, experimental_mcp_connect_call, empty, (), input: ExperimentalMcpConnectInput);

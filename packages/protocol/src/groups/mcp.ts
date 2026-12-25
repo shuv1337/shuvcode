@@ -40,6 +40,25 @@ export const makeMcpGroup = <LocationId extends HttpApiMiddleware.AnyId, Locatio
         ),
     )
     .add(
+      HttpApiEndpoint.post("mcp.matches", "/api/experimental/mcp/:server/matches", {
+        params: { server: Schema.String },
+        query: LocationQuery,
+        // Wrapped in a struct because the client codegen flattens payload fields and cannot
+        // represent a top-level union payload.
+        payload: Schema.Struct({ config: Mcp.ServerConfig }),
+        success: Location.response(Schema.Struct({ matches: Schema.Boolean })),
+      })
+        .annotateMerge(locationQueryOpenApi)
+        .annotateMerge(
+          OpenApi.annotations({
+            identifier: "experimental.mcp.matches",
+            summary: "Check if MCP server matches config",
+            description:
+              "Compare a candidate MCP server configuration against the effective runtime launch configuration of the named server without exposing secrets. Experimental: may change without compatibility guarantees.",
+          }),
+        ),
+    )
+    .add(
       HttpApiEndpoint.put("mcp.add", "/api/experimental/mcp/:server", {
         params: { server: Schema.String },
         query: LocationQuery,

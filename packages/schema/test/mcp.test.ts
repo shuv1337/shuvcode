@@ -49,14 +49,14 @@ describe("Mcp server launch identity", () => {
     })
   })
 
-  test("decodes and encodes local launch identity", () => {
+  test("decodes and encodes local launch summary and rejects negative argCount", () => {
     const input = {
       name: "local",
       status: { status: "disabled" as const },
       launch: {
         type: "local" as const,
         command: "node",
-        args: ["server.js", "--profile", "work"],
+        argCount: 3,
         cwd: "/workspace/tools",
         envKeys: ["NODE_ENV", "PROFILE"],
       },
@@ -64,6 +64,12 @@ describe("Mcp server launch identity", () => {
     const decoded = Schema.decodeUnknownSync(Mcp.Server)(input)
     expect(decoded).toEqual(input)
     expect(Schema.encodeSync(Mcp.Server)(decoded)).toEqual(input)
+    expect(() =>
+      Schema.decodeUnknownSync(Mcp.Server)({
+        ...input,
+        launch: { ...input.launch, argCount: -1 },
+      }),
+    ).toThrow()
   })
 
   test("decodes and encodes remote launch identity with optional identity", () => {

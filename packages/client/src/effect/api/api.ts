@@ -1957,6 +1957,19 @@ export interface McpApi<E = never> {
   }
 }
 
+export type ExperimentalMcpMatchesInput = {
+  readonly server: string
+  readonly location?: { readonly directory?: string | undefined } | undefined
+  readonly config: Mcp.LocalConfig | Mcp.RemoteConfig
+}
+export type ExperimentalMcpMatchesOutput = {
+  readonly location: Location.PublicRef
+  readonly data: { readonly matches: boolean }
+}
+export type ExperimentalMcpMatchesOperation<E = never> = (
+  input: ExperimentalMcpMatchesInput,
+) => Effect.Effect<ExperimentalMcpMatchesOutput, E>
+
 export type ExperimentalMcpAddInput = {
   readonly server: string
   readonly location?: { readonly directory?: string | undefined } | undefined
@@ -2034,6 +2047,7 @@ export type ExperimentalMcpClientTokenOperation<E = never> = (
 ) => Effect.Effect<ExperimentalMcpClientTokenOutput, E>
 
 export interface ExperimentalMcpApi<E = never> {
+  readonly matches: ExperimentalMcpMatchesOperation<E>
   readonly add: ExperimentalMcpAddOperation<E>
   readonly remove: ExperimentalMcpRemoveOperation<E>
   readonly connect: ExperimentalMcpConnectOperation<E>

@@ -2574,16 +2574,19 @@ declare module "opencode:plugin" {
     _meta?: Record<string, unknown>
   }
 
+  /** Non-secret summary of an active MCP server entry's effective runtime launch configuration (key names and executable/origin only). Not sufficient by itself to prove secret/value equality; clients checking whether a candidate config matches the running server must use `experimental.mcp.matches`. */
   export type McpLaunch = McpLaunchLocal | McpLaunchRemote
 
+  /** Non-secret summary of a local MCP server's effective runtime launch configuration (executable, argument count, resolved cwd, and environment key names only). Does not prove argument or secret equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
   export type McpLaunchLocal = {
     type: "local"
     command: string
-    args: string[]
+    argCount: number
     cwd: string
     envKeys: string[]
   }
 
+  /** Non-secret summary of a remote MCP server's effective runtime launch configuration (normalized origin/path URL, query parameter names, header names, and optional identity ID only). Does not prove query, header, or OAuth secret equality; use `experimental.mcp.matches` to compare a candidate config against the running server. */
   export type McpLaunchRemote = {
     type: "remote"
     url: string
@@ -5378,6 +5381,16 @@ declare module "opencode:plugin" {
           server: string
           location?: { directory?: string }
         }) => Promise<void>
+        matches: (input: {
+          server: string
+          location?: { directory?: string }
+          config: McpLocalConfigEncoded | McpRemoteConfigEncoded
+        }) => Promise<{
+          location: LocationPublicRef
+          data: {
+            matches: boolean
+          }
+        }>
         remove: (input: {
           server: string
           location?: { directory?: string }

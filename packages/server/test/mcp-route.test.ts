@@ -45,7 +45,7 @@ it.live("refuses an MCP App's call of a tool its server does not offer it", () =
   }),
 )
 
-it.live("returns effective runtime launch identity on GET /api/mcp without leaking secrets", () =>
+it.live("returns non-secret launch summaries on GET /api/mcp and supports exact comparison via matches", () =>
   Effect.gen(function* () {
     const tmp = yield* tmpdirScoped("opencode-mcp-launch-route-")
     const global = path.join(tmp.path, "global")
@@ -62,7 +62,7 @@ it.live("returns effective runtime launch identity on GET /api/mcp without leaki
             servers: {
               local: {
                 type: "local",
-                command: ["node", "server.js", "--profile", "work"],
+                command: ["node", "server.js", "--profile", "profile-alpha"],
                 cwd: "./subdir",
                 environment: { SECRET_TOKEN: "env-super-secret", NODE_ENV: "prod" },
                 disabled: true,
@@ -107,10 +107,25 @@ it.live("returns effective runtime launch identity on GET /api/mcp without leaki
           data: Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Mcp.Server) }))(JSON.parse(text)).data,
         }
       })
+    const matchesMcp = (name: string, config: Record<string, unknown>) =>
+      Effect.promise(async () => {
+        const res = await server.fetch(mcpUrl(`${name}/matches`), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ config }),
+        })
+        const body = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Struct({ matches: Schema.Boolean }) }))(
+          await res.json(),
+        )
+        return { status: res.status, matches: body.data.matches }
+      })
 
     const initial = yield* listMcp()
     expect(initial.status).toBe(200)
-    for (const secret of [
+    for (const forbidden of [
+      "server.js",
+      "--profile",
+      "profile-alpha",
       "env-super-secret",
       "alice",
       "url-pass-secret",
@@ -120,13 +135,13 @@ it.live("returns effective runtime launch identity on GET /api/mcp without leaki
       "team-secret",
       "oauth-super-secret",
     ])
-      expect(initial.text).not.toContain(secret)
+      expect(initial.text).not.toContain(forbidden)
 
     const initialByName = new Map(initial.data.map((item) => [item.name, item]))
     expect(initialByName.get("local")?.launch).toEqual({
       type: "local",
       command: "node",
-      args: ["server.js", "--profile", "work"],
+      argCount: 3,
       cwd: path.resolve(project, "./subdir"),
       envKeys: ["NODE_ENV", "SECRET_TOKEN"],
     })
@@ -142,45 +157,80 @@ it.live("returns effective runtime launch identity on GET /api/mcp without leaki
     )
     expect(rawInvalid && "launch" in rawInvalid).toBe(false)
 
+    // Daemon-side exact matching compares unredacted args/env/query/headers/oauth/userinfo without exposing them.
+    const workCandidate = {
+      type: "local",
+      command: ["node", "server.js", "--profile", "profile-alpha"],
+      cwd: path.resolve(project, "subdir"),
+      environment: { NODE_ENV: "prod", SECRET_TOKEN: "env-super-secret" },
+    }
+    expect(yield* matchesMcp("local", workCandidate)).toEqual({ status: 200, matches: true })
+    expect(
+      yield* matchesMcp("local", {
+        ...workCandidate,
+        command: ["node", "server.js", "--profile", "personal"],
+      }),
+    ).toEqual({ status: 200, matches: false })
+    expect(
+      yield* matchesMcp("local", {
+        ...workCandidate,
+        environment: { NODE_ENV: "prod", SECRET_TOKEN: "wrong-secret" },
+      }),
+    ).toEqual({ status: 200, matches: false })
+
+    const remoteCandidate = {
+      type: "remote",
+      url: "https://alice:url-pass-secret@mcp.example.com/v1/mcp?token=query-super-secret&profile=work#frag-secret",
+      headers: { "X-Team": "team-secret", Authorization: "Bearer header-super-secret" },
+      oauth: { client_id: "cid", client_secret: "oauth-super-secret" },
+    }
+    expect(yield* matchesMcp("remote", remoteCandidate)).toEqual({ status: 200, matches: true })
+    expect(
+      yield* matchesMcp("remote", {
+        ...remoteCandidate,
+        url: "https://alice:url-pass-secret@mcp.example.com/v1/mcp?token=query-super-secret&profile=personal#frag-secret",
+      }),
+    ).toEqual({ status: 200, matches: false })
+    expect(
+      yield* matchesMcp("remote", {
+        ...remoteCandidate,
+        oauth: { client_id: "cid", client_secret: "wrong-oauth-secret" },
+      }),
+    ).toEqual({ status: 200, matches: false })
+    expect(yield* matchesMcp("invalid", { type: "local", command: [] })).toEqual({ status: 200, matches: false })
+    expect(yield* matchesMcp("missing", workCandidate)).toEqual({ status: 200, matches: false })
+
     // Replace configured local server at runtime via PUT /api/experimental/mcp/:server.
+    const personalRuntime = {
+      type: "local",
+      command: ["node", "server.js", "--profile", "personal", "--api-key=cli-super-secret"],
+      cwd: "./runtime-dir",
+      environment: { RUNTIME_KEY: "runtime-env-secret" },
+    }
     const putLocal = yield* Effect.promise(() =>
       server.fetch(mcpUrl("local"), {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          config: {
-            type: "local",
-            command: ["node", "server.js", "--profile", "personal", "--api-key=cli-super-secret"],
-            cwd: "./runtime-dir",
-            environment: { RUNTIME_KEY: "runtime-env-secret" },
-            disabled: true,
-          },
-        }),
+        body: JSON.stringify({ config: { ...personalRuntime, disabled: true } }),
       }),
     )
     expect(putLocal.status).toBe(204)
 
     const afterLocal = yield* listMcp()
     expect(afterLocal.status).toBe(200)
-    expect(afterLocal.text).not.toContain("cli-super-secret")
-    expect(afterLocal.text).not.toContain("runtime-env-secret")
-    const updatedLocal = afterLocal.data.find((item) => item.name === "local")
-    expect(updatedLocal?.launch).toMatchObject({
+    for (const forbidden of ["personal", "--api-key", "cli-super-secret", "runtime-env-secret"])
+      expect(afterLocal.text).not.toContain(forbidden)
+    expect(afterLocal.data.find((item) => item.name === "local")?.launch).toEqual({
       type: "local",
       command: "node",
+      argCount: 4,
       cwd: path.resolve(project, "./runtime-dir"),
       envKeys: ["RUNTIME_KEY"],
     })
-    expect(updatedLocal?.launch?.type === "local" && updatedLocal.launch.args.slice(0, 3)).toEqual([
-      "server.js",
-      "--profile",
-      "personal",
-    ])
-    expect(updatedLocal?.launch?.type === "local" && updatedLocal.launch.args[3]).toMatch(
-      /^--api-key=\[redacted:[0-9a-f]{16}\]$/,
-    )
+    expect(yield* matchesMcp("local", workCandidate)).toEqual({ status: 200, matches: false })
+    expect(yield* matchesMcp("local", personalRuntime)).toEqual({ status: 200, matches: true })
 
-    // /api/config still shows the original configured entry while /api/mcp shows the runtime override.
+    // /api/config still shows the original configured entry while /api/mcp and matches reflect the runtime override.
     const configUrl = new URL("/api/config", "http://opencode.local")
     configUrl.searchParams.set("location[directory]", project)
     const configRes = yield* Effect.promise(() => server.fetch(configUrl))
@@ -195,19 +245,17 @@ it.live("returns effective runtime launch identity on GET /api/mcp without leaki
     })
 
     // Replace local with remote at runtime.
+    const remoteRuntime = {
+      type: "remote",
+      url: "https://runtime.example.com/mcp?profile=personal&token=runtime-query-secret",
+      headers: { "X-Runtime": "runtime-header-secret" },
+      identity: "personal-sso",
+    }
     const putRemote = yield* Effect.promise(() =>
       server.fetch(mcpUrl("local"), {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          config: {
-            type: "remote",
-            url: "https://runtime.example.com/mcp?profile=personal&token=runtime-query-secret",
-            headers: { "X-Runtime": "runtime-header-secret" },
-            identity: "personal-sso",
-            disabled: true,
-          },
-        }),
+        body: JSON.stringify({ config: { ...remoteRuntime, disabled: true } }),
       }),
     )
     expect(putRemote.status).toBe(204)
@@ -222,11 +270,14 @@ it.live("returns effective runtime launch identity on GET /api/mcp without leaki
       headerKeys: ["X-Runtime"],
       identity: "personal-sso",
     })
+    expect(yield* matchesMcp("local", personalRuntime)).toEqual({ status: 200, matches: false })
+    expect(yield* matchesMcp("local", remoteRuntime)).toEqual({ status: 200, matches: true })
 
-    // Remove the server and verify it disappears from GET /api/mcp.
+    // Remove the server and verify it disappears from GET /api/mcp and matches returns false.
     const del = yield* Effect.promise(() => server.fetch(mcpUrl("local"), { method: "DELETE" }))
     expect(del.status).toBe(204)
     const afterRemove = yield* listMcp()
     expect(afterRemove.data.map((item) => item.name)).toEqual(["invalid", "remote"])
+    expect(yield* matchesMcp("local", remoteRuntime)).toEqual({ status: 200, matches: false })
   }),
 )

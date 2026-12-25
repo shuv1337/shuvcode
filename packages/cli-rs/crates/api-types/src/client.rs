@@ -1146,6 +1146,18 @@ pub fn mcp_resource_catalog(input: &McpResourceCatalogInput) -> Call<McpResource
     call
 }
 
+/// `POST /api/experimental/mcp/:server/matches` (`matches`)
+pub fn experimental_mcp_matches(input: &ExperimentalMcpMatchesInput) -> Call<ExperimentalMcpMatchesOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Json, 200, &[400, 401, 404]);
+    call.path = format!("/api/experimental/mcp/{}/matches", call.param(&input.server));
+    call.object();
+    if let Some(value) = &input.location {
+        call.query("location", value);
+    }
+    call.field("config", &input.config);
+    call
+}
+
 /// `PUT /api/experimental/mcp/:server` (`add`)
 pub fn experimental_mcp_add(input: &ExperimentalMcpAddInput) -> Call<()> {
     let mut call = Call::new("PUT", String::new(), Reply::Empty, 204, &[400, 401, 404]);
@@ -3181,6 +3193,14 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 ),
             )
         }
+        "experimental.mcp.matches" => Some((|| {
+            Ok(experimental_mcp_matches(&ExperimentalMcpMatchesInput {
+                server: field(input, "server")?,
+                location: field(input, "location")?,
+                config: field(input, "config")?,
+            })
+            .cast())
+        })()),
         "experimental.mcp.add" => Some((|| {
             Ok(experimental_mcp_add(&ExperimentalMcpAddInput {
                 server: field(input, "server")?,

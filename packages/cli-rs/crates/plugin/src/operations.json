@@ -85,6 +85,7 @@
 "experimental.integration.wellknown.add":{"method":"POST","path":"/api/experimental/integration/wellknown","fields":[["location","query",true,"{ directory: string? }?"],["url","payload",false,null]],"body":"object","reply":"empty"},
 "mcp.list":{"method":"GET","path":"/api/mcp","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
 "mcp.resource.catalog":{"method":"GET","path":"/api/mcp/resource","fields":[["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"json"},
+"experimental.mcp.matches":{"method":"POST","path":"/api/experimental/mcp/:server/matches","fields":[["server","params",false,"string"],["location","query",true,"{ directory: string? }?"],["config","payload",false,null]],"body":"object","reply":"json"},
 "experimental.mcp.add":{"method":"PUT","path":"/api/experimental/mcp/:server","fields":[["server","params",false,"string"],["location","query",true,"{ directory: string? }?"],["config","payload",false,null]],"body":"object","reply":"empty"},
 "experimental.mcp.remove":{"method":"DELETE","path":"/api/experimental/mcp/:server","fields":[["server","params",false,"string"],["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"empty"},
 "experimental.mcp.connect":{"method":"POST","path":"/api/experimental/mcp/:server/connect","fields":[["server","params",false,"string"],["location","query",true,"{ directory: string? }?"]],"body":null,"reply":"empty"},

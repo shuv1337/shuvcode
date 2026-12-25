@@ -172,6 +172,8 @@ import type {
   McpListOutput,
   McpResourceCatalogInput,
   McpResourceCatalogOutput,
+  ExperimentalMcpMatchesInput,
+  ExperimentalMcpMatchesOutput,
   ExperimentalMcpAddInput,
   ExperimentalMcpAddOutput,
   ExperimentalMcpRemoveInput,
@@ -1354,6 +1356,15 @@ const adaptGroupMcp = (raw: RawClient["server.mcp"]) => ({
   resource: { catalog: EndpointMcpResourceCatalog(raw) },
 })
 
+const EndpointExperimentalMcpMatches = (raw: RawClient["server.mcp"]) => (input: ExperimentalMcpMatchesInput) =>
+  preserveEffect<ExperimentalMcpMatchesOutput>()(
+    raw["mcp.matches"]({
+      params: { server: input["server"] },
+      query: { location: input["location"] },
+      payload: { config: input["config"] },
+    }).pipe(Effect.mapError(mapClientError)),
+  )
+
 const EndpointExperimentalMcpAdd = (raw: RawClient["server.mcp"]) => (input: ExperimentalMcpAddInput) =>
   preserveEffect<ExperimentalMcpAddOutput>()(
     raw["mcp.add"]({
@@ -1411,6 +1422,7 @@ const EndpointExperimentalMcpClientToken = (raw: RawClient["server.mcp"]) => (in
   )
 
 const adaptGroupExperimentalMcp = (raw: RawClient["server.mcp"]) => ({
+  matches: EndpointExperimentalMcpMatches(raw),
   add: EndpointExperimentalMcpAdd(raw),
   remove: EndpointExperimentalMcpRemove(raw),
   connect: EndpointExperimentalMcpConnect(raw),

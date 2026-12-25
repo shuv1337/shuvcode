@@ -1,10 +1,10 @@
 import path from "node:path"
-import { describe, expect, test } from "bun:test"
+import { describe, expect } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { Mcp } from "@opencode/schema/mcp"
-import { McpLaunch } from "@opencode/core/mcp/launch"
 import { McpStdio } from "@opencode/core/mcp/stdio"
 import { Global } from "@opencode/util/global"
+import { REDACTED } from "@opencode/util/redact"
 import { Effect, Layer, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { remote, world } from "./harness"
@@ -19,141 +19,21 @@ const local = (fields: Partial<ConfigMCP.Local> = {}) =>
     ...fields,
   })
 
-describe("McpLaunch.sanitizeArgs", () => {
-  test("keeps non-secret arguments readable verbatim", () => {
-    const args = [
-      "server.js",
-      "--profile",
-      "work",
-      "--profile=personal",
-      "--port",
-      "8080",
-      "-h",
-      "--no-token",
-      "--profile",
-      "kept",
-      "--max-tokens",
-      "4096",
-      "--max-token=4096",
-      "--timeout",
-      "5000",
-      "--url",
-      "https://mcp.example.com/v1?profile=work",
-      "/workspace/project",
-    ]
-    expect(McpLaunch.sanitizeArgs(args)).toEqual(args)
-  })
-
-  test("redacts secret flag values deterministically without colliding distinct secrets", () => {
-    const first = McpLaunch.sanitizeArgs([
-      "server.js",
-      "--token",
-      "secret-token-a",
-      "--api-key=secret-key-a",
-      "--profile",
-      "work",
-    ])
-    const second = McpLaunch.sanitizeArgs([
-      "server.js",
-      "--token",
-      "secret-token-b",
-      "--api-key=secret-key-b",
-      "--profile",
-      "work",
-    ])
-    const repeat = McpLaunch.sanitizeArgs([
-      "server.js",
-      "--token",
-      "secret-token-a",
-      "--api-key=secret-key-a",
-      "--profile",
-      "work",
-    ])
-
-    expect(first).toEqual(repeat)
-    expect(first[0]).toBe("server.js")
-    expect(first[1]).toBe("--token")
-    expect(first[2]).toMatch(/^\[redacted:[0-9a-f]{16}\]$/)
-    expect(first[3]).toMatch(/^--api-key=\[redacted:[0-9a-f]{16}\]$/)
-    expect(first[4]).toBe("--profile")
-    expect(first[5]).toBe("work")
-    expect(first[2]).not.toBe(second[2])
-    expect(first[3]).not.toBe(second[3])
-    expect(JSON.stringify(first)).not.toContain("secret-token-a")
-    expect(JSON.stringify(first)).not.toContain("secret-key-a")
-    expect(JSON.stringify(second)).not.toContain("secret-token-b")
-    expect(JSON.stringify(second)).not.toContain("secret-key-b")
-  })
-
-  test("redacts headers, bearer tokens, credential URLs, assignments, known tokens, and PEM keys", () => {
-    // Built from parts so secret scanners do not flag synthetic credential fixtures.
-    const ghpToken = ["ghp", "1234567890abcdefghij1234567890"].join("_")
-    const jwtToken = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJ1c2VyIn0", "signatureSecretValue12345"].join(".")
-    const pemBlock = [
-      "-----BEGIN",
-      "PRIVATE",
-      "KEY-----\nMIIEowIBAAKCAQEAsecretkeymaterial\n-----END",
-      "PRIVATE",
-      "KEY-----",
-    ].join(" ")
-    const secrets = [
-      "header-bearer-secret",
-      "custom-header-secret",
-      "inline-header-secret",
-      "standalone-bearer-secret",
-      "basic-auth-secret",
-      "url-user-secret",
-      "url-pass-secret",
-      "url-query-secret",
-      "url-hash-secret",
-      "dsn-pass-secret",
-      ghpToken,
-      jwtToken,
-      "MIIEowIBAAKCAQEAsecretkeymaterial",
-    ]
-    const args = [
-      "--header",
-      "Authorization: Bearer header-bearer-secret",
-      "-H",
-      "X-Api-Key: custom-header-secret",
-      "--header=X-Custom: inline-header-secret",
-      "Authorization: Bearer standalone-bearer-secret",
-      "Basic basic-auth-secret",
-      "--endpoint=https://url-user-secret:url-pass-secret@mcp.example.com/sse?api_key=url-query-secret&profile=work#access_token=url-hash-secret",
-      "--dsn",
-      "host=db password=dsn-pass-secret dbname=app",
-      ghpToken,
-      jwtToken,
-      pemBlock,
-    ]
-
-    const sanitized = McpLaunch.sanitizeArgs(args)
-    const serialized = JSON.stringify(sanitized)
-
-    for (const secret of secrets) expect(serialized).not.toContain(secret)
-    expect(sanitized[1]).toMatch(/^Authorization: \[redacted:[0-9a-f]{16}\]$/)
-    expect(sanitized[3]).toMatch(/^X-Api-Key: \[redacted:[0-9a-f]{16}\]$/)
-    expect(sanitized[4]).toMatch(/^--header=X-Custom: \[redacted:[0-9a-f]{16}\]$/)
-    expect(sanitized[5]).toMatch(/^Authorization: \[redacted:[0-9a-f]{16}\]$/)
-    expect(sanitized[6]).toMatch(/^Basic \[redacted:[0-9a-f]{16}\]$/)
-    expect(sanitized[7]).toContain("profile=work")
-    expect(sanitized[9]).toMatch(/^host=db password=\[redacted:[0-9a-f]{16}\] dbname=app$/)
-    expect(sanitized[10]).toMatch(/^\[redacted:[0-9a-f]{16}\]$/)
-    expect(sanitized[11]).toMatch(/^\[redacted:[0-9a-f]{16}\]$/)
-    expect(sanitized[12]).toMatch(/^\[redacted:[0-9a-f]{16}\]$/)
-    // Idempotent when applied twice.
-    expect(McpLaunch.sanitizeArgs(sanitized)).toEqual(sanitized)
-  })
-})
-
-describe("MCP effective launch identity", () => {
-  it.live("exposes local launch identity with resolved cwd, sorted envKeys, and zero env value leakage", () =>
+describe("MCP effective launch summary and matching", () => {
+  it.live("exposes strictly non-secret local launch summary without argument or env values", () =>
     Effect.gen(function* () {
       const absolute = path.resolve(path.sep, "opt", "mcp-server")
+      const pemExecutable = [
+        "-----BEGIN",
+        "PRIVATE",
+        "KEY-----\nMIIEowIBAAKCAQEAsecretkeymaterial\n-----END",
+        "PRIVATE",
+        "KEY-----",
+      ].join(" ")
       const place = yield* (yield* world).open({
         servers: {
           unset: local({
-            command: ["node", "server.js", "--profile", "work"],
+            command: ["node", "server.js", "--profile", "canary-profile-value", "--token", "cli-arg-secret"],
             environment: { Z_TOKEN: "z-env-secret", A_KEY: "a-env-secret" },
           }),
           relative: local({
@@ -168,47 +48,75 @@ describe("MCP effective launch identity", () => {
             command: ["mcp-bin"],
             cwd: absolute,
           }),
+          credcmd: local({
+            command: ["https://user:cmd-pass-secret@example.com/bin", "--secret=arg-secret"],
+          }),
+          pemcmd: local({
+            command: [pemExecutable, "--flag"],
+          }),
         },
       })
 
       const servers = yield* place.mcp.servers()
       const encoded = JSON.stringify(Schema.encodeSync(Schema.Array(Mcp.Server))(servers))
-      expect(encoded).not.toContain("z-env-secret")
-      expect(encoded).not.toContain("a-env-secret")
+      for (const forbidden of [
+        "server.js",
+        "--profile",
+        "canary-profile-value",
+        "--token",
+        "cli-arg-secret",
+        "z-env-secret",
+        "a-env-secret",
+        "cmd-pass-secret",
+        "arg-secret",
+        "MIIEowIBAAKCAQEAsecretkeymaterial",
+        "mcp.ts",
+      ])
+        expect(encoded).not.toContain(forbidden)
 
       const byName = new Map(servers.map((server) => [server.name, server]))
       expect(byName.get("unset")?.launch).toEqual({
         type: "local",
         command: "node",
-        args: ["server.js", "--profile", "work"],
+        argCount: 5,
         cwd: McpStdio.resolveCwd(place.directory, undefined),
         envKeys: ["A_KEY", "Z_TOKEN"],
       })
       expect(byName.get("relative")?.launch).toEqual({
         type: "local",
         command: "bun",
-        args: ["run", "mcp.ts"],
+        argCount: 2,
         cwd: McpStdio.resolveCwd(place.directory, "./packages/mcp"),
         envKeys: [],
       })
       expect(byName.get("tilde")?.launch).toEqual({
         type: "local",
         command: "python",
-        args: ["-m", "mcp_srv"],
+        argCount: 2,
         cwd: path.join(Global.Path.home, "mcp-tools"),
         envKeys: [],
       })
       expect(byName.get("abs")?.launch).toEqual({
         type: "local",
         command: "mcp-bin",
-        args: [],
+        argCount: 0,
         cwd: McpStdio.resolveCwd(place.directory, absolute),
         envKeys: [],
+      })
+      expect(byName.get("credcmd")?.launch).toMatchObject({
+        type: "local",
+        command: REDACTED,
+        argCount: 1,
+      })
+      expect(byName.get("pemcmd")?.launch).toMatchObject({
+        type: "local",
+        command: REDACTED,
+        argCount: 1,
       })
     }),
   )
 
-  it.live("exposes remote launch identity with normalized url, sorted keys, identity, and zero secret leakage", () =>
+  it.live("exposes strictly non-secret remote launch summary without credentials, query, header, or OAuth secrets", () =>
     Effect.gen(function* () {
       const place = yield* (yield* world).open({
         servers: {
@@ -258,51 +166,285 @@ describe("MCP effective launch identity", () => {
     }),
   )
 
-  it.live("reflects runtime mcp.add overrides and mcp.remove immediately", () =>
+  it.live("compares local server launch configurations exactly without leaking secrets", () =>
     Effect.gen(function* () {
       const place = yield* (yield* world).open({
         servers: {
-          tool: local({
+          work: local({
             command: ["node", "cli.js", "--profile", "work"],
-            cwd: "./work",
-            environment: { WORK_KEY: "work-secret" },
+            cwd: "./sub",
+            environment: { B: "two", A: "one" },
+            codemode: false,
+            pool: true,
+            protocol: "legacy",
+            timeout: { startup: 5000, catalog: 4000, execution: 3000 },
+          }),
+          plain: local({
+            command: ["node", "cli.js"],
           }),
         },
       })
+
+      // Identical launch with resolved cwd, reordered env keys, and omitted non-launch metadata matches.
+      expect(
+        yield* place.mcp.matches(
+          "work",
+          new ConfigMCP.Local({
+            type: "local",
+            command: ["node", "cli.js", "--profile", "work"],
+            cwd: path.resolve(place.directory, "sub"),
+            environment: { A: "one", B: "two" },
+          }),
+        ),
+      ).toBe(true)
+
+      // Unset cwd matches explicit location.directory and "." ; undefined environment matches {}.
+      expect(
+        yield* place.mcp.matches(
+          "plain",
+          new ConfigMCP.Local({
+            type: "local",
+            command: ["node", "cli.js"],
+            cwd: ".",
+            environment: {},
+          }),
+        ),
+      ).toBe(true)
+
+      // Different arg value, arg order, command, env value, or cwd must not match.
+      expect(
+        yield* place.mcp.matches(
+          "work",
+          local({
+            command: ["node", "cli.js", "--profile", "personal"],
+            cwd: "./sub",
+            environment: { A: "one", B: "two" },
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "work",
+          local({
+            command: ["node", "--profile", "work", "cli.js"],
+            cwd: "./sub",
+            environment: { A: "one", B: "two" },
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "work",
+          local({
+            command: ["bun", "cli.js", "--profile", "work"],
+            cwd: "./sub",
+            environment: { A: "one", B: "two" },
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "work",
+          local({
+            command: ["node", "cli.js", "--profile", "work"],
+            cwd: "./sub",
+            environment: { A: "one", B: "different" },
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "work",
+          local({
+            command: ["node", "cli.js", "--profile", "work"],
+            cwd: "./other",
+            environment: { A: "one", B: "two" },
+          }),
+        ),
+      ).toBe(false)
+      // Cross-type must not match.
+      expect(yield* place.mcp.matches("work", remote("https://mcp.example.com/mcp"))).toBe(false)
+    }),
+  )
+
+  it.live("compares remote server launch configurations exactly across query, headers, userinfo, oauth, and identity", () =>
+    Effect.gen(function* () {
+      const place = yield* (yield* world).open({
+        servers: {
+          api: remote("https://alice:pw1@mcp.example.com:443/mcp?profile=work&token=tok1", {
+            disabled: true,
+            headers: { "X-B": "b", "X-A": "a" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+            codemode: false,
+            pool: false,
+            protocol: "legacy",
+            timeout: { startup: 2000 },
+          }),
+          open: new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://open.example.com/mcp",
+            disabled: true,
+          }),
+        },
+      })
+
+      // Same effective launch with normalized port, reordered headers, and omitted non-launch metadata matches.
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp?profile=work&token=tok1",
+            headers: { "X-A": "a", "X-B": "b" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(true)
+
+      // Undefined headers/oauth match empty {} objects, while oauth: false is distinct.
+      expect(
+        yield* place.mcp.matches(
+          "open",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://open.example.com/mcp",
+            headers: {},
+            oauth: {},
+          }),
+        ),
+      ).toBe(true)
+      expect(
+        yield* place.mcp.matches(
+          "open",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://open.example.com/mcp",
+            oauth: false,
+          }),
+        ),
+      ).toBe(false)
+
+      // Different query value, header value, userinfo, oauth client_id/client_secret, or identity must not match.
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp?profile=personal&token=tok1",
+            headers: { "X-A": "a", "X-B": "b" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp?profile=work&token=tok1",
+            headers: { "X-A": "a", "X-B": "changed" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw2@mcp.example.com/mcp?profile=work&token=tok1",
+            headers: { "X-A": "a", "X-B": "b" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp?profile=work&token=tok1",
+            headers: { "X-A": "a", "X-B": "b" },
+            oauth: { client_id: "cid-2", client_secret: "sec-1", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp?profile=work&token=tok1",
+            headers: { "X-A": "a", "X-B": "b" },
+            oauth: { client_id: "cid-1", client_secret: "sec-2", scope: "read" },
+            identity: "acme",
+          }),
+        ),
+      ).toBe(false)
+      expect(
+        yield* place.mcp.matches(
+          "api",
+          new ConfigMCP.Remote({
+            type: "remote",
+            url: "https://alice:pw1@mcp.example.com/mcp?profile=work&token=tok1",
+            headers: { "X-A": "a", "X-B": "b" },
+            oauth: { client_id: "cid-1", client_secret: "sec-1", scope: "read" },
+            identity: "other",
+          }),
+        ),
+      ).toBe(false)
+    }),
+  )
+
+  it.live("reflects runtime mcp.add overrides and mcp.remove immediately in both servers() and matches()", () =>
+    Effect.gen(function* () {
+      const workConfig = local({
+        command: ["node", "cli.js", "--profile", "work"],
+        cwd: "./work",
+        environment: { WORK_KEY: "work-secret" },
+      })
+      const personalConfig = local({
+        command: ["node", "cli.js", "--profile", "personal"],
+        cwd: "./personal",
+        environment: { PERSONAL_KEY: "personal-secret" },
+      })
+      const remoteConfig = remote("https://runtime.example.com/mcp?env=prod", {
+        disabled: true,
+        headers: { "X-Api-Key": "runtime-header-secret" },
+      })
+
+      const place = yield* (yield* world).open({ servers: { tool: workConfig } })
 
       const initial = (yield* place.mcp.servers()).find((item) => item.name === "tool")
       expect(initial?.launch).toEqual({
         type: "local",
         command: "node",
-        args: ["cli.js", "--profile", "work"],
+        argCount: 3,
         cwd: McpStdio.resolveCwd(place.directory, "./work"),
         envKeys: ["WORK_KEY"],
       })
+      expect(yield* place.mcp.matches("tool", workConfig)).toBe(true)
+      expect(yield* place.mcp.matches("tool", personalConfig)).toBe(false)
 
-      yield* place.mcp.add(
-        "tool",
-        local({
-          command: ["node", "cli.js", "--profile", "personal"],
-          cwd: "./personal",
-          environment: { PERSONAL_KEY: "personal-secret" },
-        }),
-      )
+      yield* place.mcp.add("tool", personalConfig)
       const replacedLocal = (yield* place.mcp.servers()).find((item) => item.name === "tool")
       expect(replacedLocal?.launch).toEqual({
         type: "local",
         command: "node",
-        args: ["cli.js", "--profile", "personal"],
+        argCount: 3,
         cwd: McpStdio.resolveCwd(place.directory, "./personal"),
         envKeys: ["PERSONAL_KEY"],
       })
+      expect(yield* place.mcp.matches("tool", workConfig)).toBe(false)
+      expect(yield* place.mcp.matches("tool", personalConfig)).toBe(true)
 
-      yield* place.mcp.add(
-        "tool",
-        remote("https://runtime.example.com/mcp?env=prod", {
-          disabled: true,
-          headers: { "X-Api-Key": "runtime-header-secret" },
-        }),
-      )
+      yield* place.mcp.add("tool", remoteConfig)
       const replacedRemote = (yield* place.mcp.servers()).find((item) => item.name === "tool")
       expect(replacedRemote?.launch).toEqual({
         type: "remote",
@@ -310,18 +452,22 @@ describe("MCP effective launch identity", () => {
         queryKeys: ["env"],
         headerKeys: ["X-Api-Key"],
       })
+      expect(yield* place.mcp.matches("tool", personalConfig)).toBe(false)
+      expect(yield* place.mcp.matches("tool", remoteConfig)).toBe(true)
 
       yield* place.mcp.remove("tool")
       expect(yield* place.mcp.servers()).toEqual([])
+      expect(yield* place.mcp.matches("tool", remoteConfig)).toBe(false)
     }),
   )
 
-  it.live("omits launch for invalid server configurations", () =>
+  it.live("omits launch and returns false from matches for invalid or unknown server configurations", () =>
     Effect.gen(function* () {
       const place = yield* (yield* world).open({
         servers: {
           empty: local({ command: [], disabled: false }),
           badurl: remote("not a valid url", { disabled: false }),
+          valid: local({ command: ["node", "ok.js"] }),
         },
       })
       yield* place.settled("empty")
@@ -329,10 +475,16 @@ describe("MCP effective launch identity", () => {
 
       const servers = yield* place.mcp.servers()
       const encoded = Schema.encodeSync(Schema.Array(Mcp.Server))(servers)
-      for (const item of encoded) {
-        expect(item.status.status).toBe("failed")
-        expect("launch" in item).toBe(false)
+      for (const name of ["empty", "badurl"]) {
+        const item = encoded.find((entry) => entry.name === name)
+        expect(item?.status.status).toBe("failed")
+        expect(item && "launch" in item).toBe(false)
       }
+
+      expect(yield* place.mcp.matches("empty", local({ command: [] }))).toBe(false)
+      expect(yield* place.mcp.matches("badurl", remote("not a valid url"))).toBe(false)
+      expect(yield* place.mcp.matches("valid", local({ command: [] }))).toBe(false)
+      expect(yield* place.mcp.matches("unknown", local({ command: ["node", "ok.js"] }))).toBe(false)
     }),
   )
 })

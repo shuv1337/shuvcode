@@ -159,21 +159,24 @@ describe("MCP attached clients", () => {
       expect(yield* place.mcp.callTool({ server: "client", name: "missing" }).pipe(Effect.flip)).toBeInstanceOf(
         Mcp.ToolCallError,
       )
-      yield* place.mcp.add("client", new ConfigMCP.Local({ type: "local", command: ["unused"], disabled: true }))
+      const configured = new ConfigMCP.Local({ type: "local", command: ["unused"], disabled: true })
+      yield* place.mcp.add("client", configured)
       yield* place.mcp.reload()
       const shadowed = yield* place.mcp.servers()
       expect(shadowed.map((server) => [server.name, server.status.status])).toEqual([["client", "disabled"]])
-      // Never misreport the shadowed configured server's launch identity while an attached client serves tools.
+      // Never misreport the shadowed configured server's launch summary or match while an attached client serves tools.
       expect(shadowed[0]?.launch).toBeUndefined()
+      expect(yield* place.mcp.matches("client", configured)).toBe(false)
       expect((yield* place.mcp.callTool({ server: "client", name: "mine" })).content).toEqual([
         { type: "text", text: "mine" },
       ])
       yield* attached.disconnect
       yield* until(
-        "launch identity restored after detach",
+        "launch summary restored after detach",
         place.mcp.servers(),
         (servers) => servers[0]?.launch?.type === "local" && servers[0].launch.command === "unused",
       )
+      expect(yield* place.mcp.matches("client", configured)).toBe(true)
       yield* place.mcp.remove("client")
       expect(yield* names(place)).toEqual([])
     }),

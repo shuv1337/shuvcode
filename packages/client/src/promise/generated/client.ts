@@ -166,6 +166,8 @@ import type {
   McpListOutput,
   McpResourceCatalogInput,
   McpResourceCatalogOutput,
+  ExperimentalMcpMatchesInput,
+  ExperimentalMcpMatchesOutput,
   ExperimentalMcpAddInput,
   ExperimentalMcpAddOutput,
   ExperimentalMcpRemoveInput,
@@ -1488,6 +1490,19 @@ export function make(options: ClientOptions) {
         },
       },
       mcp: {
+        matches: (input: ExperimentalMcpMatchesInput, requestOptions?: RequestOptions) =>
+          request<ExperimentalMcpMatchesOutput>(
+            {
+              method: "POST",
+              path: `/api/experimental/mcp/${encodeURIComponent(input.server)}/matches`,
+              query: { location: input["location"] },
+              body: { config: input["config"] },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 404],
+              empty: false,
+            },
+            requestOptions,
+          ),
         add: (input: ExperimentalMcpAddInput, requestOptions?: RequestOptions) =>
           request<ExperimentalMcpAddOutput>(
             {
