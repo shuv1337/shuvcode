@@ -1,5 +1,7 @@
 import { Agent } from "@opencode/core/agent"
+import { Command } from "@opencode/core/command"
 import { Instance } from "@opencode/core/instance/service"
+import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
 import { SessionStats } from "@opencode/core/session/stats"
 import { SessionTitle } from "@opencode/core/session/title"
@@ -80,6 +82,43 @@ function sameEffectiveSessionAccess(caller: Session.Info, target: Session.Info) 
   )
 }
 
+export const requireCodeModeTargetFor = (session: Session.Interface, instances: Instance.Interface) =>
+  Effect.fnUntraced(function* (callerID: Session.ID, targetID: Session.ID) {
+    const caller = yield* session.get(callerID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+    const target = yield* session.get(targetID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+    if (sameEffectiveSessionAccess(caller, target)) return target
+    const denied = () =>
+      new InvalidRequestError({
+        message: "opencode:// cannot target a session with wider permissions than the calling session.",
+      })
+    if (!sameLocation(caller.location, target.location)) return yield* denied()
+    const agent = (info: Session.Info) =>
+      Effect.gen(function* () {
+        const agents = yield* Agent.Service
+        return yield* agents.resolve(info.agent)
+      }).pipe(
+        instances.provide(info),
+        Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(undefined)),
+      )
+    const callerAgent = yield* agent(caller)
+    if (!callerAgent)
+      return yield* new InvalidRequestError({ message: "opencode:// cannot verify the calling agent's permissions." })
+    const targetAgent = yield* agent(target)
+    const rules = [
+      ...(targetAgent?.permissions ?? [{ action: "*", resource: "*", effect: "deny" as const }]),
+      ...(target.permissions ?? []),
+    ]
+    const denies = [...(caller.permissions ?? []), ...callerAgent.permissions].filter((r) => r.effect === "deny")
+    if (denies.some((rule) => Permission.evaluate(rule.action, rule.resource, rules).effect !== "deny"))
+      return yield* denied()
+    for (let parent = target.parentID; parent !== undefined; ) {
+      if (parent === caller.id) return target
+      parent = (yield* session.get(parent).pipe(Effect.catchTag("Session.NotFoundError", () => Effect.succeed(undefined))))
+        ?.parentID
+    }
+    return yield* denied()
+  })
+
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
@@ -139,24 +178,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         ),
         Effect.as(HttpApiSchema.NoContent.make()),
       )
-    const requireCodeModeTarget = Effect.fnUntraced(function* (callerID: Session.ID, targetID: Session.ID) {
-      const caller = yield* requireSession(callerID)
-      const target = yield* requireSession(targetID)
-      if (sameEffectiveSessionAccess(caller, target)) return target
-      const seen = new Set<Session.ID>([target.id])
-      let parentID = target.parentID
-      while (parentID !== undefined && !seen.has(parentID)) {
-        if (parentID === caller.id) return target
-        seen.add(parentID)
-        const parent = yield* session
-          .get(parentID)
-          .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.succeed(undefined)))
-        parentID = parent?.parentID
-      }
-      return yield* new InvalidRequestError({
-        message: "opencode:// cannot target a session with wider permissions than the calling session.",
-      })
-    })
+    const requireCodeModeTarget = requireCodeModeTargetFor(session, instances)
     // Switching to another agent through opencode:// must not drop deny rules from the agent being left.
     // Read the currently loaded agent state and fail closed if it cannot be resolved.
     const preserveAgentRestrictions = Effect.fnUntraced(function* (info: Session.Info, nextAgent?: Agent.ID) {
@@ -562,7 +584,11 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           const caller = yield* CodeModeCaller
           if (caller !== undefined) {
             const info = yield* requireCodeModeTarget(caller, ctx.params.sessionID)
-            yield* preserveAgentRestrictions(info)
+            const next = yield* Effect.gen(function* () {
+              const commands = yield* Command.Service
+              return yield* commands.agent(ctx.payload.name)
+            }).pipe(instances.provide(info), Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(undefined)))
+            if (next !== undefined) yield* preserveAgentRestrictions(info, next)
           }
           yield* session
             .command({

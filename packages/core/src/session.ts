@@ -747,7 +747,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
 
 const missingParentAgent: Permission.Ruleset = [{ action: "*", resource: "*", effect: "deny" }]
 
-function withAgentDenies(session: Permission.Ruleset | undefined, agent: Permission.Ruleset | undefined) {
+export function withAgentDenies(session: Permission.Ruleset | undefined, agent: Permission.Ruleset | undefined) {
   const inherited = session ?? []
   // Only deny rules move. Session permissions are evaluated after the child agent's rules, and
   // these denies are appended after the inherited session rules, so a copied allow or ask would

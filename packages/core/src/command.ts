@@ -1,5 +1,6 @@
 export * as Command from "./command.js"
 
+import type { Agent } from "@opencode/schema/agent"
 import { Command } from "@opencode/schema/command"
 import type { PromptInput } from "@opencode/schema/prompt-input"
 import type { Session } from "@opencode/schema/session"
@@ -22,6 +23,7 @@ export interface Invocation {
 export interface Definition {
   readonly name: string
   readonly description?: string
+  readonly agent?: Agent.ID
   readonly execute: (input: Invocation) => Effect.Effect<void, unknown>
 }
 
@@ -41,6 +43,7 @@ export class ExecutionError extends Schema.TaggedError<ExecutionError>()("Comman
 
 export interface Interface extends State.Transformable<Editor> {
   readonly get: (name: string) => Effect.Effect<Info | undefined>
+  readonly agent: (name: string) => Effect.Effect<Agent.ID | undefined>
   readonly list: () => Effect.Effect<Info[]>
   readonly execute: (input: {
     readonly name: string
@@ -74,6 +77,7 @@ export const layer = Layer.effect(
     return Service.of({
       reload: state.reload,
       transform: state.transform,
+      agent: Effect.fn("Command.agent")((name) => Effect.sync(() => state.get().get(name)?.agent)),
       get: Effect.fn("Command.get")((name) =>
         Effect.sync(() => {
           const definition = state.get().get(name)

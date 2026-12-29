@@ -52,12 +52,13 @@ export const Plugin = define({
       for (const document of loaded.documents) {
         for (const [name, command] of Object.entries(document.commands ?? {})) {
           const subagent = command.subagent ?? command.subtask
+          const agent = command.agent === undefined ? undefined : Agent.ID.make(command.agent)
           editor.add({
             name,
             description: command.description,
+            ...(agent === undefined ? {} : { agent }),
             execute: (input) =>
               Effect.gen(function* () {
-                const agent = command.agent === undefined ? undefined : Agent.ID.make(command.agent)
                 const commandAgent = agent === undefined ? undefined : (yield* ctx.agent.get({ agentID: agent })).data
                 const model =
                   command.model === undefined
@@ -212,7 +213,8 @@ function evaluateTemplate(
                       (result.output ?? Buffer.concat([result.stdout, result.stderr])).toString("utf8"),
                     ),
                     Effect.mapError(
-                      (error) => new Error(`Shell interpolation failed for ${JSON.stringify(source)}: ${error.message}`),
+                      (error) =>
+                        new Error(`Shell interpolation failed for ${JSON.stringify(source)}: ${error.message}`),
                     ),
                   ),
               { concurrency: 2 },

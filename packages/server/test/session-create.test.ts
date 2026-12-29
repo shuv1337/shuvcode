@@ -12,6 +12,7 @@ it.live("creates a child at its parent's location and lists it under the parent"
     const handler = yield* ServerFetch.make({
       app: { version: "test" },
       database: { path: ":memory:" },
+      models: { fetch: false },
       fs: { filewatcher: false },
     })
     const create = (body: unknown) =>
@@ -44,6 +45,7 @@ it.live("returns not found when creating a child of a missing session", () =>
     const handler = yield* ServerFetch.make({
       app: { version: "test" },
       database: { path: ":memory:" },
+      models: { fetch: false },
       fs: { filewatcher: false },
     })
     const parentID = Session.ID.create()

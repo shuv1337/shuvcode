@@ -594,6 +594,11 @@ describe("Permission", () => {
       expect(
         yield* service.assert(assertion({ action: "subagent", resources: ["general"] })).pipe(Effect.flip),
       ).toBeInstanceOf(Permission.BlockedError)
+      expect(
+        yield* service
+          .assert(assertion({ action: "opencode_api", resources: ["POST /api/session"] }))
+          .pipe(Effect.flip),
+      ).toBeInstanceOf(Permission.BlockedError)
       yield* service.assert(assertion({ action: "subagent", resources: ["explore"] }))
       yield* service.assert(assertion({ action: "shell", resources: ["git status"] }))
       yield* service.assert(assertion())

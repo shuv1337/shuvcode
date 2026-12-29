@@ -51,7 +51,9 @@ export const ownStart = (messages: ReadonlyArray<SessionMessage.Info>) =>
 
 /** The actions a side thread is refused when it runs a tool, though it still sees the tools that ask for them. */
 export const refused = (action: string, resources: ReadonlyArray<string>) =>
-  action === "edit" || (action === "subagent" && resources.some((agent) => agent !== "explore"))
+  action === "edit" ||
+  action === "opencode_api" ||
+  (action === "subagent" && resources.some((agent) => agent !== "explore"))
 
 export const refusal =
   "This is a /btw side thread, which blocks edit tools and agents other than explore. Describe the change instead, or call handoff to ask the main agent to make it."

@@ -116,13 +116,13 @@ export const PersistentPtyHandler = HttpApiBuilder.group(Api, "server.experiment
       .handle("artifacts.update", (ctx) => artifact.update(ctx.params.artifactID, ctx.query, ctx.payload, ctx.request))
       .handle("artifacts.delete", (ctx) => artifact.remove(ctx.params.artifactID, ctx.query, ctx.request))
       .handleRaw("artifacts.view", (ctx) => artifact.view(ctx.params.artifactID, ctx.query, ctx.request))
-      .handle("automation.create", (ctx) => automation.create(ctx.payload))
-      .handle("automation.update", (ctx) => automation.update(ctx.params.automationID, ctx.payload))
+      .handle("automation.create", (ctx) => automation.guardCreate(ctx.payload).pipe(Effect.andThen(automation.create(ctx.payload))))
+      .handle("automation.update", (ctx) => automation.guardExisting(ctx.params.automationID, ctx.payload.action).pipe(Effect.andThen(automation.update(ctx.params.automationID, ctx.payload))))
       .handle("automation.list", (ctx) => automation.list(ctx.query))
       .handle("automation.get", (ctx) => automation.get(ctx.params.automationID))
       .handle("automation.pause", (ctx) => automation.pause(ctx.params.automationID))
-      .handle("automation.resume", (ctx) => automation.resume(ctx.params.automationID))
-      .handle("automation.run", (ctx) => automation.run(ctx.params.automationID))
+      .handle("automation.resume", (ctx) => automation.guardExisting(ctx.params.automationID).pipe(Effect.andThen(automation.resume(ctx.params.automationID))))
+      .handle("automation.run", (ctx) => automation.guardExisting(ctx.params.automationID).pipe(Effect.andThen(automation.run(ctx.params.automationID))))
       .handle("automation.delete", (ctx) => automation.remove(ctx.params.automationID))
       .handle(
         "persistentPty.read",

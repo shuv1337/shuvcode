@@ -434,7 +434,7 @@ const layer = Layer.effect(
               ),
             )
         }
-        return { agent, model: resolved }
+        return { agent, model: resolved, creator }
       }).pipe(instances.provide(owner))
 
     /** Runs `effect` in the Location of `directory`; fails with DirectoryNotFoundError when the folder is gone. */
@@ -678,7 +678,7 @@ const layer = Layer.effect(
         })
       if (!isDeepStrictEqual(child.location, owner.location))
         return yield* new InvalidError({ reason: `Run child ${child.id} is no longer in the creator's location` })
-      if (!isDeepStrictEqual(child.permissions, owner.permissions))
+      if (!isDeepStrictEqual(child.permissions, Session.withAgentDenies(owner.permissions, target.creator.permissions)))
         return yield* new InvalidError({ reason: `Run child ${child.id} no longer matches the creator's permissions` })
       return yield* requireOpen(child)
     })
