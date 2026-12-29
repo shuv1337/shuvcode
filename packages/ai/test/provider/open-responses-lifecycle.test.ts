@@ -541,7 +541,9 @@ describe("Open Responses basic-item lifecycles", () => {
           response: { id: "resp_1", incomplete_details: { reason: "max_output_tokens" } },
         },
       )
-      expect(events.filter((event) => event.type === "tool-input-delta")).toMatchObject([{ input: { query: "weather" } }])
+      expect(events.filter((event) => event.type === "tool-input-delta")).toEqual([
+        { type: "tool-input-delta", id: item.call_id, name: item.name, text: input },
+      ])
       expect(events.filter((event) => event.type === "tool-call")).toEqual([])
     }),
   )
