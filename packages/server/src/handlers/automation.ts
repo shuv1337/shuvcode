@@ -96,7 +96,18 @@ export const makeAutomation = Effect.gen(function* () {
         }),
       ),
     get: (id: Automation.ID) => managed(automations.get(id).pipe(Effect.map((data) => ({ data })))),
-    pause: (id: Automation.ID) => managed(automations.pause(id).pipe(Effect.map((data) => ({ data })))),
+    pause: (id: Automation.ID) =>
+      guardExisting(id).pipe(
+        Effect.andThen(
+          automations.pause(id).pipe(
+            Effect.map((data) => ({ data })),
+            Effect.catchTags({
+              "Automation.NotFoundError": (error) => Effect.fail(missingAutomation(error)),
+              "Automation.DisabledError": () => Effect.fail(disabled()),
+            }),
+          ),
+        ),
+      ),
     resume: (id: Automation.ID) =>
       guardExisting(id).pipe(
         Effect.andThen(
@@ -123,7 +134,18 @@ export const makeAutomation = Effect.gen(function* () {
           ),
         ),
       ),
-    remove: (id: Automation.ID) => managed(automations.remove(id).pipe(Effect.as(HttpApiSchema.NoContent.make()))),
+    remove: (id: Automation.ID) =>
+      guardExisting(id).pipe(
+        Effect.andThen(
+          automations.remove(id).pipe(
+            Effect.as(HttpApiSchema.NoContent.make()),
+            Effect.catchTags({
+              "Automation.NotFoundError": (error) => Effect.fail(missingAutomation(error)),
+              "Automation.DisabledError": () => Effect.fail(disabled()),
+            }),
+          ),
+        ),
+      ),
   }
 })
 

@@ -53,11 +53,13 @@ export const Plugin = define({
         for (const [name, command] of Object.entries(document.commands ?? {})) {
           const subagent = command.subagent ?? command.subtask
           const agentID = command.agent === undefined ? undefined : Agent.ID.make(command.agent)
+          const hasShell = hasShellBlock(command.template)
           const definition = {
             name,
             description: command.description,
             ...(agentID === undefined ? {} : { agent: agentID }),
             ...(subagent === undefined ? {} : { subagent }),
+            ...(hasShell ? { hasShell: true } : {}),
             execute: (input: Command.Invocation) =>
               Effect.gen(function* () {
                 const agent = agentID
@@ -236,3 +238,4 @@ function evaluateTemplate(
 const placeholderRegex = /\$([1-9]\d*)/g
 const argumentRegex = /\$(?:ARGUMENTS|([1-9]\d*))/g
 const shellRegex = /!`([^`]+)`/g
+const hasShellBlock = (template: string) => Array.from(template.matchAll(shellRegex)).length > 0

@@ -27,6 +27,8 @@ export interface Definition {
   readonly agent?: Agent.ID
   /** Explicit subagent/subtask configuration; undefined means the command agent's mode decides. */
   readonly subagent?: boolean
+  /** Whether the command template contains shell blocks evaluated during execution. */
+  readonly hasShell?: boolean
   readonly execute: (input: Invocation) => Effect.Effect<void, unknown>
 }
 

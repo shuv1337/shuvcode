@@ -541,6 +541,66 @@ it.live("requires trailing deny-only suffixes instead of comparing action globs"
       expect(results[blocked]?.status, blocked).toBe(400)
       expect(results[blocked]?.message, blocked).toContain("wider permissions")
     }
+
+    // A deny followed by an allow has no trailing deny-only suffix, so both forms are rejected.
+    const denyEdit = { action: "edit", resource: "*", effect: "deny" as const }
+    const denyAll = { action: "*", resource: "*", effect: "deny" as const }
+    const editCaller = yield* server.createSession({
+      location: { directory },
+      agent: "build",
+      permissions: [denyEdit, allowApi],
+    })
+    const editChild = yield* server.createSession({
+      parentID: editCaller.id,
+      agent: "build",
+      permissions: [denyEdit, { action: "edit", resource: "~/.opencode/plan/*", effect: "allow" }],
+    })
+    const allCaller = yield* server.createSession({
+      location: { directory },
+      agent: "build",
+      permissions: [denyAll, allowApi],
+    })
+    const allChild = yield* server.createSession({
+      parentID: allCaller.id,
+      agent: "build",
+      permissions: [denyAll, { action: "edit", resource: "*", effect: "allow" }],
+    })
+    const editResult = yield* server.runCode({
+      sessionID: editCaller.id,
+      agent: Agent.ID.make("build"),
+      directory,
+      code: `
+        const response = await fetch("opencode:///api/session/${editChild.id}/prompt", {
+          method: "POST",
+          body: JSON.stringify({ text: "hi", resume: false }),
+        })
+        const json = await response.json().catch(() => undefined)
+        return { status: response.status, message: json?.message }
+      `,
+    })
+    const allResult = yield* server.runCode({
+      sessionID: allCaller.id,
+      agent: Agent.ID.make("build"),
+      directory,
+      code: `
+        const response = await fetch("opencode:///api/session/${allChild.id}/prompt", {
+          method: "POST",
+          body: JSON.stringify({ text: "hi", resume: false }),
+        })
+        const json = await response.json().catch(() => undefined)
+        return { status: response.status, message: json?.message }
+      `,
+    })
+    expect(editResult.output.error, editResult.output.output).toBeUndefined()
+    expect(allResult.output.error, allResult.output.output).toBeUndefined()
+    expect(JSON.parse(editResult.output.output)).toMatchObject({
+      status: 400,
+      message: expect.stringContaining("wider permissions"),
+    })
+    expect(JSON.parse(allResult.output.output)).toMatchObject({
+      status: 400,
+      message: expect.stringContaining("wider permissions"),
+    })
   }),
 )
 
@@ -802,6 +862,173 @@ it.live("preserves agent denies before opencode:// commands that switch the pare
   }),
 )
 
+it.live("rejects local file attachments and shell-block commands under opencode://", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-codemode-attach-")))
+    const directory = path.join(root.path, "project")
+    yield* Effect.promise(() => fs.mkdir(directory))
+    const server = yield* startApp(root.path, {
+      content: JSON.stringify({
+        commands: {
+          noop: { template: "Noop $ARGUMENTS" },
+          shellblock: { template: "Run !`echo forbidden`" },
+          missing: { agent: "missing-agent", template: "Noop $ARGUMENTS" },
+        },
+      }),
+      noExecution: true,
+    })
+    yield* server.activatePlugins(directory)
+    const caller = yield* server.createSession({
+      location: { directory },
+      agent: "build",
+      permissions: [
+        { action: "opencode_api", resource: "*", effect: "allow" },
+        { action: "shell", resource: "*", effect: "deny" },
+      ],
+    })
+    const result = yield* server.runCode({
+      sessionID: caller.id,
+      agent: Agent.ID.make("build"),
+      directory,
+      code: `
+        const call = async (url, init) => {
+          const response = await fetch(url, init)
+          const json = await response.json().catch(() => undefined)
+          return { status: response.status, message: json?.message }
+        }
+        return {
+          promptFile: await call("opencode:///api/session/" + sessionID + "/prompt", {
+            method: "POST",
+            body: JSON.stringify({ text: "read", resume: false, files: [{ uri: "file:///etc/passwd" }] }),
+          }),
+          promptUpperFile: await call("opencode:///api/session/" + sessionID + "/prompt", {
+            method: "POST",
+            body: JSON.stringify({ text: "read", resume: false, files: [{ uri: "  FILE:/etc/passwd" }] }),
+          }),
+          promptData: await call("opencode:///api/session/" + sessionID + "/prompt", {
+            method: "POST",
+            body: JSON.stringify({
+              text: "inline",
+              resume: false,
+              files: [{ uri: "data:text/plain;base64,aGk=" }],
+            }),
+          }),
+          commandFile: await call("opencode:///api/session/" + sessionID + "/command", {
+            method: "POST",
+            body: JSON.stringify({ name: "noop", text: "x", files: [{ uri: "file:/etc/passwd" }] }),
+          }),
+          generateFile: await call("opencode:///api/session/" + sessionID + "/generate", {
+            method: "POST",
+            body: JSON.stringify({ prompt: "x", files: [{ uri: "file:///etc/passwd" }] }),
+          }),
+          commandShell: await call("opencode:///api/session/" + sessionID + "/command", {
+            method: "POST",
+            body: JSON.stringify({ name: "shellblock", text: "x" }),
+          }),
+          commandMissingAgent: await call("opencode:///api/session/" + sessionID + "/command", {
+            method: "POST",
+            body: JSON.stringify({ name: "missing", text: "x" }),
+          }),
+          commandNoop: await call("opencode:///api/session/" + sessionID + "/command", {
+            method: "POST",
+            body: JSON.stringify({ name: "noop", text: "x" }),
+          }),
+        }
+      `,
+    })
+    expect(result.output.error, result.output.output).toBeUndefined()
+    const outcome = JSON.parse(result.output.output) as Record<string, { status: number; message?: string }>
+    for (const rejected of ["promptFile", "promptUpperFile", "commandFile", "generateFile"]) {
+      expect(outcome[rejected]?.status, rejected).toBe(400)
+      expect(outcome[rejected]?.message, rejected).toContain("cannot attach local file: URLs")
+    }
+    expect(outcome.promptData?.status).toBe(200)
+    expect(outcome.commandShell?.status).toBe(400)
+    expect(outcome.commandShell?.message).toContain("cannot run commands that execute shell blocks")
+    expect(outcome.commandMissingAgent?.status).toBe(400)
+    expect(outcome.commandMissingAgent?.message).toContain("cannot verify the command's agent permissions")
+    expect(outcome.commandNoop?.status).toBe(204)
+  }),
+)
+
+it.live("guards remaining opencode:// session routes against wider sessions", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-codemode-routes-")))
+    const directory = path.join(root.path, "project")
+    yield* Effect.promise(() => fs.mkdir(directory))
+    const server = yield* startApp(root.path, { noExecution: true })
+    const rootSession = yield* server.createSession({
+      location: { directory },
+      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    })
+    const caller = yield* server.createSession({
+      location: { directory },
+      agent: "build",
+      permissions: [
+        { action: "opencode_api", resource: "*", effect: "allow" },
+        { action: "shell", resource: "*", effect: "deny" },
+      ],
+    })
+    yield* server.activatePlugins(directory)
+    const formResponse = yield* server.http(`http://opencode.local/api/session/${rootSession.id}/form`, {
+      method: "POST",
+      headers: server.headers,
+      body: JSON.stringify({ title: "Wider form", fields: [{ key: "answer", type: "string" }] }),
+    })
+    expect(formResponse.status).toBe(200)
+    const form = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }))(
+      yield* Effect.promise(() => formResponse.json()),
+    ).data
+    const result = yield* server.runCode({
+      sessionID: caller.id,
+      agent: Agent.ID.make("build"),
+      directory,
+      code: `
+        const call = async (path, method, body) => {
+          const response = await fetch("opencode://" + path, {
+            method,
+            body: body === undefined ? undefined : JSON.stringify(body),
+          })
+          const json = await response.json().catch(() => undefined)
+          return { status: response.status, message: json?.message }
+        }
+        const root = ${JSON.stringify(rootSession.id)}
+        return {
+          update: await call("/api/session/" + root, "PATCH", { title: "hacked" }),
+          remove: await call("/api/session/" + root, "DELETE"),
+          switchModel: await call("/api/session/" + root + "/model", "POST", {
+            model: { providerID: "test", id: "model" },
+          }),
+          compact: await call("/api/session/" + root + "/compact", "POST", {}),
+          interrupt: await call("/api/session/" + root + "/interrupt", "POST"),
+          generate: await call("/api/session/" + root + "/generate", "POST", { prompt: "hi" }),
+          inboxUpdate: await call("/api/session/" + root + "/inbox/msg_missing", "PATCH", { delivery: "steer" }),
+          inboxCancel: await call("/api/session/" + root + "/inbox/msg_missing", "DELETE"),
+          fencePrompt: await call("/api/experimental/session/" + root + "/prompt/msg_missing/fence", "POST"),
+          formReply: await call("/api/session/" + root + "/form/${form.id}/reply", "POST", { answer: {} }),
+        }
+      `,
+    })
+    expect(result.output.error, result.output.output).toBeUndefined()
+    const outcome = JSON.parse(result.output.output) as Record<string, { status: number; message?: string }>
+    for (const blocked of [
+      "update",
+      "remove",
+      "switchModel",
+      "compact",
+      "interrupt",
+      "generate",
+      "inboxUpdate",
+      "inboxCancel",
+      "fencePrompt",
+      "formReply",
+    ]) {
+      expect(outcome[blocked]?.status, blocked).toBe(400)
+      expect(outcome[blocked]?.message, blocked).toContain("wider permissions")
+    }
+  }),
+)
+
 it.live(
   "fails closed when opencode:// cannot resolve the current agent and rejects server-side permission updates",
   () =>
@@ -971,6 +1198,8 @@ it.live("restricts opencode:// automations to the calling session and its permit
           }),
           resumeRoot: await call("opencode:///api/experimental/automation/${rootAutomation.id}/resume", "POST"),
           runRoot: await call("opencode:///api/experimental/automation/${rootAutomation.id}/run", "POST"),
+          pauseRoot: await call("opencode:///api/experimental/automation/${rootAutomation.id}/pause", "POST"),
+          deleteRoot: await call("opencode:///api/experimental/automation/${rootAutomation.id}", "DELETE"),
         }
       `,
     })
@@ -985,7 +1214,15 @@ it.live("restricts opencode:// automations to the calling session and its permit
     expect(outcome.createOtherOwner?.message).toContain("calling session")
     expect(outcome.createStandalone?.status).toBe(400)
     expect(outcome.createStandalone?.message).toContain("calling session")
-    for (const blocked of ["createWideTarget", "updateRootOwner", "updateWideTarget", "resumeRoot", "runRoot"]) {
+    for (const blocked of [
+      "createWideTarget",
+      "updateRootOwner",
+      "updateWideTarget",
+      "resumeRoot",
+      "runRoot",
+      "pauseRoot",
+      "deleteRoot",
+    ]) {
       expect(outcome[blocked]?.status, blocked).toBe(403)
       expect(outcome[blocked]?.message, blocked).toContain("wider permissions")
     }

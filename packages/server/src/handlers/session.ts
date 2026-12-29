@@ -55,6 +55,11 @@ function missingForm(id: Form.ID) {
   return new FormNotFoundError({ id, message: `Form not found: ${id}` })
 }
 
+const rejectCodeModeFileAttachments = (files: ReadonlyArray<{ readonly uri: string }> | undefined) =>
+  files?.some((file) => /^\s*file:/i.test(file.uri))
+    ? Effect.fail(new InvalidRequestError({ message: "opencode:// cannot attach local file: URLs." }))
+    : Effect.void
+
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
   Effect.gen(function* () {
     const session = yield* Session.Service
@@ -278,6 +283,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.remove",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
           yield* session.remove(ctx.params.sessionID).pipe(Effect.catchTag("Session.NotFoundError", missingSession))
           return HttpApiSchema.NoContent.make()
         }),
@@ -361,6 +368,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.switchModel",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
           yield* session
             .switchModel({ sessionID: ctx.params.sessionID, model: ctx.payload.model })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
@@ -370,8 +379,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.update",
         Effect.fnUntraced(function* (ctx) {
-          if ((yield* CodeModeCaller) !== undefined && ctx.payload.permissions !== undefined)
-            return yield* new InvalidRequestError({ message: "opencode:// cannot set session permissions." })
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) {
+            if (ctx.payload.permissions !== undefined)
+              return yield* new InvalidRequestError({ message: "opencode:// cannot set session permissions." })
+            yield* requireCodeModeTarget(caller, ctx.params.sessionID)
+          }
           const info = yield* requireSession(ctx.params.sessionID)
           if (ctx.payload.title !== undefined) {
             if (ctx.payload.title) {
@@ -428,7 +441,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.prompt",
         Effect.fnUntraced(function* (ctx) {
           const caller = yield* CodeModeCaller
-          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
+          if (caller !== undefined) {
+            yield* rejectCodeModeFileAttachments(ctx.payload.files)
+            yield* requireCodeModeTarget(caller, ctx.params.sessionID)
+          }
           // The payload schema preserves unknown keys so they fail here before admission.
           const unknown = Object.entries(ctx.payload)
             .filter(
@@ -486,6 +502,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         Effect.fnUntraced(function* (ctx) {
           const caller = yield* CodeModeCaller
           if (caller !== undefined) {
+            yield* rejectCodeModeFileAttachments(ctx.payload.files)
             const info = yield* requireCodeModeTarget(caller, ctx.params.sessionID)
             const definition = yield* Effect.gen(function* () {
               const commands = yield* Command.Service
@@ -498,14 +515,19 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
               return yield* new InvalidRequestError({
                 message: "opencode:// cannot verify the command's agent permissions.",
               })
-            if (definition.agent !== undefined && definition.subagent !== true) {
-              if (definition.subagent === false) {
+            if (definition.hasShell === true)
+              return yield* new InvalidRequestError({
+                message: "opencode:// cannot run commands that execute shell blocks.",
+              })
+            if (definition.agent !== undefined) {
+              const next = yield* resolveCodeModeAgent(instances, info, definition.agent)
+              if (!next)
+                return yield* new InvalidRequestError({
+                  message: "opencode:// cannot verify the command's agent permissions.",
+                })
+              // Implicit subagent commands spawn a child and never switch the parent session's agent.
+              if (definition.subagent === false || (definition.subagent !== true && next.mode !== "subagent"))
                 yield* preserveAgentDenies(info, definition.agent)
-              } else {
-                const next = yield* resolveCodeModeAgent(instances, info, definition.agent)
-                // Implicit subagent commands spawn a child and never switch the parent session's agent.
-                if (next !== undefined && next.mode !== "subagent") yield* preserveAgentDenies(info, definition.agent)
-              }
             }
           }
           yield* session
@@ -609,6 +631,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.compact",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
           return {
             data: yield* session
               .compact({ sessionID: ctx.params.sessionID, id: ctx.payload.id, delivery: ctx.payload.delivery })
@@ -772,6 +796,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.fencePrompt",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
           const data = yield* session.fencePrompt(ctx.params).pipe(
             Effect.catchTag("Session.NotFoundError", missingSession),
             Effect.catchTag(
@@ -792,6 +818,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.inbox.cancel",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
           yield* session.cancelInbox({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID }).pipe(
             Effect.catchTag("Session.NotFoundError", missingSession),
             Effect.catchTag("Session.InboxConflictError", () => Effect.void),
@@ -802,6 +830,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.inbox.update",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
           return yield* pendingMutation(
             ctx.payload.delivery === "steer"
               ? session.steerInbox({ sessionID: ctx.params.sessionID, inboxID: ctx.params.inboxID })
@@ -836,6 +866,11 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.generate",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) {
+            yield* rejectCodeModeFileAttachments(ctx.payload.files)
+            yield* requireCodeModeTarget(caller, ctx.params.sessionID)
+          }
           const result = yield* Effect.catchTags(
             session.generate({ sessionID: ctx.params.sessionID, ...ctx.payload }),
             { "Session.NotFoundError": missingSession, ...promptErrors },
@@ -856,6 +891,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.interrupt",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, ctx.params.sessionID)
           yield* requireSession(ctx.params.sessionID)
           return { interrupted: yield* session.interrupt(ctx.params.sessionID, { resume: ctx.query.resume }) }
         }),
@@ -930,6 +967,8 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.form.reply",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) yield* requireCodeModeTarget(caller, Session.ID.make(ctx.params.sessionID))
           const owned = yield* requireOwnedForm(ctx.params.sessionID, ctx.params.formID)
           yield* owned.form.reply({ id: ctx.params.formID, answer: ctx.payload.answer }).pipe(
             Effect.catchTags({
