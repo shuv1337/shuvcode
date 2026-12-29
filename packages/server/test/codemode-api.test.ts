@@ -896,7 +896,7 @@ it.live("rejects local file attachments and shell-block commands under opencode:
           const json = await response.json().catch(() => undefined)
           return { status: response.status, message: json?.message }
         }
-        return {
+        const out = {
           promptFile: await call("opencode:///api/session/" + sessionID + "/prompt", {
             method: "POST",
             body: JSON.stringify({ text: "read", resume: false, files: [{ uri: "file:///etc/passwd" }] }),
@@ -910,6 +910,14 @@ it.live("rejects local file attachments and shell-block commands under opencode:
             body: JSON.stringify({
               text: "inline",
               resume: false,
+              files: [{ uri: "data:text/plain;base64,aGk=" }],
+            }),
+          }),
+          commandData: await call("opencode:///api/session/" + sessionID + "/command", {
+            method: "POST",
+            body: JSON.stringify({
+              name: "noop",
+              text: "x",
               files: [{ uri: "data:text/plain;base64,aGk=" }],
             }),
           }),
@@ -934,6 +942,27 @@ it.live("rejects local file attachments and shell-block commands under opencode:
             body: JSON.stringify({ name: "noop", text: "x" }),
           }),
         }
+        const obfuscated = [
+          "fi\\tle:///etc/passwd",
+          "f\\nile:///etc/passwd",
+          "f\\rile:///etc/passwd",
+          "\\x00file:///etc/passwd",
+        ]
+        for (const [index, uri] of obfuscated.entries()) {
+          out[\`obf\${index}Prompt\`] = await call("opencode:///api/session/" + sessionID + "/prompt", {
+            method: "POST",
+            body: JSON.stringify({ text: "read", resume: false, files: [{ uri }] }),
+          })
+          out[\`obf\${index}Command\`] = await call("opencode:///api/session/" + sessionID + "/command", {
+            method: "POST",
+            body: JSON.stringify({ name: "noop", text: "x", files: [{ uri }] }),
+          })
+          out[\`obf\${index}Generate\`] = await call("opencode:///api/session/" + sessionID + "/generate", {
+            method: "POST",
+            body: JSON.stringify({ prompt: "x", files: [{ uri }] }),
+          })
+        }
+        return out
       `,
     })
     expect(result.output.error, result.output.output).toBeUndefined()
@@ -943,6 +972,14 @@ it.live("rejects local file attachments and shell-block commands under opencode:
       expect(outcome[rejected]?.message, rejected).toContain("cannot attach local file: URLs")
     }
     expect(outcome.promptData?.status).toBe(200)
+    expect(outcome.commandData?.status).toBe(204)
+    for (let index = 0; index < 4; index++) {
+      for (const route of ["Prompt", "Command", "Generate"]) {
+        const key = `obf${index}${route}`
+        expect(outcome[key]?.status, key).toBe(400)
+        expect(outcome[key]?.message, key).toContain("cannot attach local file: URLs")
+      }
+    }
     expect(outcome.commandShell?.status).toBe(400)
     expect(outcome.commandShell?.message).toContain("cannot run commands that execute shell blocks")
     expect(outcome.commandMissingAgent?.status).toBe(400)
@@ -1006,6 +1043,7 @@ it.live("guards remaining opencode:// session routes against wider sessions", ()
           inboxCancel: await call("/api/session/" + root + "/inbox/msg_missing", "DELETE"),
           fencePrompt: await call("/api/experimental/session/" + root + "/prompt/msg_missing/fence", "POST"),
           formReply: await call("/api/session/" + root + "/form/${form.id}/reply", "POST", { answer: {} }),
+          formGlobal: await call("/api/session/global/form/${form.id}/reply", "POST", { answer: {} }),
         }
       `,
     })
@@ -1026,6 +1064,8 @@ it.live("guards remaining opencode:// session routes against wider sessions", ()
       expect(outcome[blocked]?.status, blocked).toBe(400)
       expect(outcome[blocked]?.message, blocked).toContain("wider permissions")
     }
+    expect(outcome.formGlobal?.status).toBe(400)
+    expect(outcome.formGlobal?.message).toContain("Invalid session ID")
   }),
 )
 

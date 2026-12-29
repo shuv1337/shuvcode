@@ -6,7 +6,7 @@ import { SessionTitle } from "@opencode/core/session/title"
 import { SessionTransfer } from "@opencode/core/session/transfer"
 import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Form } from "@opencode/core/form"
-import { DateTime, Effect, Stream } from "effect"
+import { DateTime, Effect, Option, Schema, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { SessionMediaMessageResponse } from "@opencode/protocol/groups/message"
@@ -36,6 +36,7 @@ import { FileSystem } from "@opencode/core/filesystem"
 import { SessionContextUsage } from "@opencode/core/session/context-usage"
 
 import { SessionAsset } from "@opencode/core/session/asset"
+import { SessionStored } from "@opencode/core/session/stored"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
@@ -55,9 +56,16 @@ function missingForm(id: Form.ID) {
   return new FormNotFoundError({ id, message: `Form not found: ${id}` })
 }
 
+const allowCodeModeAttachment = (uri: string) =>
+  uri.startsWith("data:") || Option.isSome(Schema.decodeUnknownOption(SessionStored.Ref)(uri))
+
 const rejectCodeModeFileAttachments = (files: ReadonlyArray<{ readonly uri: string }> | undefined) =>
-  files?.some((file) => /^\s*file:/i.test(file.uri))
-    ? Effect.fail(new InvalidRequestError({ message: "opencode:// cannot attach local file: URLs." }))
+  files?.some((file) => !allowCodeModeAttachment(file.uri))
+    ? Effect.fail(
+        new InvalidRequestError({
+          message: "opencode:// cannot attach local file: URLs or unsupported attachment URIs.",
+        }),
+      )
     : Effect.void
 
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
@@ -968,7 +976,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         "session.form.reply",
         Effect.fnUntraced(function* (ctx) {
           const caller = yield* CodeModeCaller
-          if (caller !== undefined) yield* requireCodeModeTarget(caller, Session.ID.make(ctx.params.sessionID))
+          if (caller !== undefined) {
+            const sessionID = Schema.decodeUnknownOption(Session.ID)(ctx.params.sessionID)
+            if (Option.isNone(sessionID))
+              return yield* new InvalidRequestError({ message: "Invalid session ID", field: "sessionID" })
+            yield* requireCodeModeTarget(caller, sessionID.value)
+          }
           const owned = yield* requireOwnedForm(ctx.params.sessionID, ctx.params.formID)
           yield* owned.form.reply({ id: ctx.params.formID, answer: ctx.payload.answer }).pipe(
             Effect.catchTags({
