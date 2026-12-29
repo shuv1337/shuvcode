@@ -356,16 +356,19 @@ const layer = Layer.effect(
     // Agent denies live on the agent, not the session. Read them from the parent location after
     // plugins activate: recovery can create a child while a cold location is still starting, and
     // the caller's context may be a different registry than the parent's.
-    const inheritedPermissions = Effect.fnUntraced(function* (parent: SessionSchema.Info) {
-      const agent = parent.agent
-      if (agent === undefined) return parent.permissions
+    const inheritedPermissions = Effect.fnUntraced(function* (
+      parent: SessionSchema.Info,
+      childAgent: SessionSchema.Info["agent"],
+    ) {
+      if (parent.agent === undefined && childAgent === undefined) return parent.permissions
       const rules = yield* Effect.gen(function* () {
         yield* Plugin.awaitActivation
         const agents = yield* Effect.serviceOption(Agent.Service)
         if (Option.isNone(agents)) return undefined
-        return (yield* agents.value.get(agent))?.permissions
+        // Resolve the location default when the parent stores no agent ID, matching Permission.Service.
+        return (yield* agents.value.resolve(parent.agent))?.permissions
       }).pipe(instances.provide(parent), Effect.orDie)
-      // A named parent agent that cannot be resolved is the same state permission checks treat as
+      // A parent agent that cannot be resolved is the same state permission checks treat as
       // missing: deny every action. An undefined ruleset is that miss; an empty ruleset is a real record.
       return withAgentDenies(parent.permissions, rules ?? missingParentAgent)
     })
@@ -449,7 +452,7 @@ const layer = Layer.effect(
           workspaceID: location.workspaceID,
         })
         // An explicit ruleset replaces inheritance, including parent-agent denies.
-        const permissions = input.permissions ?? (parent ? yield* inheritedPermissions(parent) : undefined)
+        const permissions = input.permissions ?? (parent ? yield* inheritedPermissions(parent, input.agent) : undefined)
         const projected = yield* bus
           .publish(
             SessionEvent.Created,
@@ -748,19 +751,26 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
 
 const missingParentAgent: Permission.Ruleset = [{ action: "*", resource: "*", effect: "deny" }]
 
-function withAgentDenies(session: Permission.Ruleset | undefined, agent: Permission.Ruleset | undefined) {
+/**
+ * Inherits the parent session's non-deny rules and puts every parent deny rule (session and resolved agent) at the
+ * tail, deduplicated. Rules in that trailing deny-only suffix come last after the child agent's rules and every
+ * earlier session rule, so nothing can override them. Parent agent allows and asks are never copied.
+ */
+export function withAgentDenies(
+  session: Permission.Ruleset | undefined,
+  agent: Permission.Ruleset | undefined,
+): Permission.Ruleset | undefined {
   const inherited = session ?? []
-  // Only deny rules move. Session permissions are evaluated after the child agent's rules, and
-  // these denies are appended after the inherited session rules, so a copied allow or ask would
-  // be last and could grant something the child or the session had already refused. A later allow
-  // on the parent, such as Plan's plan-directory edit, stays on the parent for the same reason.
-  const extra = (agent ?? []).filter(
-    (deny) =>
-      deny.effect === "deny" &&
-      !inherited.some(
-        (rule) => rule.action === deny.action && rule.resource === deny.resource && rule.effect === deny.effect,
-      ),
-  )
-  if (extra.length === 0) return session
-  return [...inherited, ...extra]
+  const nonDenies = inherited.filter((rule) => rule.effect !== "deny")
+  const denies: Permission.Ruleset[number][] = []
+  const seen = new Set<string>()
+  for (const rule of [...inherited, ...(agent ?? [])]) {
+    if (rule.effect !== "deny") continue
+    const key = JSON.stringify([rule.action, rule.resource])
+    if (seen.has(key)) continue
+    seen.add(key)
+    denies.push(rule)
+  }
+  if (denies.length === 0) return session
+  return [...nonDenies, ...denies]
 }

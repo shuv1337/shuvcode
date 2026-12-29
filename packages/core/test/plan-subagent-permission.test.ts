@@ -316,12 +316,14 @@ describe("child sessions inherit parent agent denies", () => {
       expect(names).toContain("read")
       expect(names).toContain(CodeModeAgents.OUTPUT_TOOL)
       for (const tool of editing) expect(names).not.toContain(tool)
-      const output = yield* snapshot.execute({
-        sessionID: child.id,
-        agent: general,
-        messageID: SessionMessage.ID.create(),
-        call: { type: "tool-call", id: "call-output", name: CodeModeAgents.OUTPUT_TOOL, input: {} },
-      }).pipe(Effect.flip)
+      const output = yield* snapshot
+        .execute({
+          sessionID: child.id,
+          agent: general,
+          messageID: SessionMessage.ID.create(),
+          call: { type: "tool-call", id: "call-output", name: CodeModeAgents.OUTPUT_TOOL, input: {} },
+        })
+        .pipe(Effect.flip)
       expect(CodeModeAgents.isClosedWorker(child.id, child.metadata)).toBe(true)
       expect(output.message).toContain("structured_output only works in an agent started by a Code Mode script")
     }),
@@ -468,7 +470,7 @@ describe("child sessions inherit parent agent denies", () => {
 
       expect(Permission.evaluate("edit", outside, allowAll, child.permissions ?? []).effect).toBe("deny")
       expect(Permission.evaluate("read", "README.md", allowAll, child.permissions ?? []).effect).toBe("deny")
-      expect(Permission.evaluate("edit", outside, allowAll, plainChild.permissions ?? []).effect).toBe("allow")
+      expect(Permission.evaluate("edit", outside, allowAll, plainChild.permissions ?? []).effect).toBe("deny")
     }),
   )
 })
