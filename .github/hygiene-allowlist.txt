@@ -44,6 +44,7 @@ pii:packages/desktop/apps/desktop/assets/northwind-tables.json
 pii:packages/desktop/apps/desktop/assets/queued-interleave.json
 pii:packages/desktop/apps/desktop/src/shell/view/sidebar/auto_sections.rs
 pii:packages/desktop/apps/desktop/src/stories/demo_script.rs
+pii:packages/desktop/apps/desktop/src/stories/scenes.rs
 pii:packages/desktop/apps/desktop/src/stories/shell/project.rs
 pii:packages/desktop/apps/desktop/src/stories/shell/quick_open.rs
 pii:packages/desktop/apps/desktop/src/surfaces/files/link_tip_stories.rs

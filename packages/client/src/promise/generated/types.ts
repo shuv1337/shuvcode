@@ -250,6 +250,8 @@ export type ModelMaxTokensField = "max_completion_tokens" | "max_tokens"
 
 export type ModelCacheFormat = "anthropic" | "alibaba"
 
+export type ModelToolUpdate = "add" | "remove" | "replace"
+
 export type ModelMediaInput = "assets" | "state" | "root"
 
 export type ModelRealtimeAuth = "ephemeral" | "none" | "direct"
@@ -971,6 +973,7 @@ export type ModelCompatibility = {
   supportsThinkingBlockBinding?: boolean
   supportsEffortUpdates?: boolean
   supportsSystemUpdates?: boolean
+  supportsToolUpdates?: Array<ModelToolUpdate>
   mediaInput?: ModelMediaInput
 }
 
@@ -3246,27 +3249,23 @@ export type ConfigEntry =
           console_watches?: boolean
           model_promotions?: boolean
           model_speeds?: boolean
+          tool_updates?: boolean
           full_codemode?: boolean
-          subagent_join?: boolean
           codemode_repl?: boolean
-          codemode_shell_timeout?: boolean
           codemode_agents?: boolean
           machines?: boolean
           home_memory?: boolean
           project_overlay?: boolean
-          opencode_api?: boolean
           mcp_skills?: boolean
-          compaction_jobs?: boolean
           sqlite_fts?: boolean
-          litellm_gateways?: boolean
           portkey?: boolean
           bifrost?: boolean
           browser_stream_tunnel?: boolean
           rich_media?: boolean
           mcp_apps?: boolean
           desktop_update?: boolean
-          no_project?: boolean
           sidebar_multi_select?: boolean
+          side_threads?: boolean
           video_generate?:
             | boolean
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string }; duration?: number }
@@ -4724,6 +4723,20 @@ export type ExperimentalSessionExportInput = { readonly sessionID: string; reado
 
 export type ExperimentalSessionExportOutput = { data: SessionTransferData }["data"]
 
+export type ExperimentalSessionSideCreateInput = { readonly sessionID: string; readonly question: string }
+
+export type ExperimentalSessionSideCreateOutput = { data: SessionInfo }["data"]
+
+export type ExperimentalSessionSideListInput = { readonly sessionID: string }
+
+export type ExperimentalSessionSideListOutput = { data: Array<SessionInfo> }["data"]
+
+export type ExperimentalSessionSideMetadataInput = { readonly sessionID: string }
+
+export type ExperimentalSessionSideMetadataOutput = {
+  data: { mainSessionID: SessionID; agent?: AgentID | null; model?: ModelRef | null } | null
+}["data"]
+
 export type ExperimentalSessionSkillInput = {
   readonly sessionID: string
   readonly id: string
@@ -5896,8 +5909,6 @@ export type ExperimentalSpaceUnsubscribeInput = { readonly stream: string; reado
 export type ExperimentalSpaceUnsubscribeOutput = void
 
 export type ExperimentalSpaceResetOutput = void
-
-export type ExperimentalLocationScratchOutput = LocationPublicRef
 
 export type ShellListInput = { readonly location?: { readonly directory?: string | undefined } | undefined }
 

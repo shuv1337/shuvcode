@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { existsSync } from "node:fs"
-import { EOL } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
@@ -68,8 +67,7 @@ test("api writes a response much larger than a pipe in full", async () => {
 
   expect(large.stderr).toBe("")
   expect(large.code).toBe(0)
-  expect(large.stdout.length).toBe(body.length + EOL.length)
-  expect(JSON.parse(large.stdout).data).toHaveLength(size)
+  expect(large.stdout).toBe(body)
 
   expect(broken.stderr).toStartWith("The output of GET /api/broken is incomplete: ")
   expect(broken.stderr.trim().split("\n")).toHaveLength(1)

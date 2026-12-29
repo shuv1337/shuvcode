@@ -151,7 +151,7 @@ export const Plugin = define({
             add({ type: "url", url: item, kind: "remote", redacted })
             continue
           }
-          const expanded = item.startsWith("~/") ? path.join(global.home, item.slice(2)) : item
+          const expanded = FSUtil.expandHome(item, global.home)
           add({
             type: "directory",
             path: AbsolutePath.make(path.isAbsolute(expanded) ? expanded : path.join(location.directory, expanded)),

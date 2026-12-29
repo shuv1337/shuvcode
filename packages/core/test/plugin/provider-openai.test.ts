@@ -9,7 +9,7 @@ import { Instructions } from "@opencode/core/instructions/index"
 import { Database } from "@opencode/core/database/database"
 import { SessionMessage } from "@opencode/core/session/message"
 import { ai, Message } from "@opencode/ai/effect"
-import { compileRequest } from "@opencode/ai/testing"
+import { compileRequest } from "../../../ai/test/lib/testing"
 import { openai } from "@opencode/ai/providers/openai"
 import { describe, expect } from "bun:test"
 import { Context, DateTime, Effect, Option } from "effect"
@@ -114,12 +114,12 @@ describe("OpenAIPlugin", () => {
         {
           id: Integration.MethodID.make("chatgpt-browser"),
           type: "oauth",
-          label: "Codex browser (legacy)",
+          label: "Codex browser",
         },
         {
           id: Integration.MethodID.make("chatgpt-headless"),
           type: "oauth",
-          label: "Codex device code (legacy)",
+          label: "Codex device code",
         },
       ])
     }),
@@ -483,7 +483,9 @@ describe("OpenAIPlugin", () => {
         })
         const lists = {
           current: {
-            "openai-codex": ["gpt-6.2-astra", "gpt-6.2-astra-fast", "gpt-6.2-sol", "gpt-6.2-sol-fast"].map((id) => ({ id })),
+            "openai-codex": ["gpt-6.2-astra", "gpt-6.2-astra-fast", "gpt-6.2-sol", "gpt-6.2-sol-fast"].map((id) => ({
+              id,
+            })),
           },
         }
         const plugin = yield* Plugin.Service

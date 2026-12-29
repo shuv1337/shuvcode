@@ -3,6 +3,7 @@ import { Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Stream } from "eff
 import { TestClock } from "effect/testing"
 import type { PermissionEvaluation } from "@opencode/plugin/effect/permission"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import type { SkillEditor } from "@opencode/plugin/effect/skill"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Agent } from "@opencode/schema/agent"
 import type { Permission } from "@opencode/schema/permission"
@@ -151,8 +152,8 @@ const openWith = (options?: {
         },
       },
       skill: {
-        transform: (apply: (editor: { add(info: unknown): void }) => void) => {
-          apply({ add: () => undefined })
+        transform: (apply: (editor: Pick<SkillEditor, "get" | "add">) => void) => {
+          apply({ get: () => undefined, add: () => undefined })
           return Effect.succeed({ dispose: Effect.void })
         },
       },

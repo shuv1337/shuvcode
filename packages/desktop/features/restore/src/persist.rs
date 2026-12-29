@@ -605,7 +605,7 @@ pub fn poll_persist_tick(
         else { versions = poll_restore_debounced_with(host, now, tx, versions); }
     }
     crate::preview::poll_preview_with(host, false, versions);
-    crate::copies::poll_copies(host, tx)
+    crate::copies_ops::poll_copies(host, tx)
 }
 
 /// Returns `true` when any draft attachment blob read has arrived or a deferred queue-edit
@@ -661,7 +661,7 @@ pub fn poll_persist_tick_side(
         wake::sync_persist(host.restore(), tx);
     }
     crate::preview::poll_preview_with_side(host, false, versions);
-    crate::copies::poll_copies(host.as_restore_host_mut(), tx)
+    crate::copies_ops::poll_copies(host.as_restore_host_mut(), tx)
 }
 
 /// Supersede queued panel writes with the remaining sessions only. The

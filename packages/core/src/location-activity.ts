@@ -39,9 +39,8 @@ export function layer(
       const timeToLive = Duration.fromInputUnsafe(options.timeToLive ?? "60 minutes")
       const entries = new Map<string, { readonly ref: Location.Ref; touchedAt: number }>()
       const wake = yield* Queue.sliding<void>(1)
-      const key = (ref: Location.Ref) => `${LocationServiceMap.canonical(ref).directory}\0${ref.workspaceID ?? ""}`
       const touchSync = (ref: Location.Ref) => {
-        entries.set(key(ref), { ref, touchedAt: clock.currentTimeMillisUnsafe() })
+        entries.set(LocationServiceMap.key(ref), { ref, touchedAt: clock.currentTimeMillisUnsafe() })
         Queue.offerUnsafe(wake, undefined)
       }
       const touch = (ref: Location.Ref) => Effect.sync(() => touchSync(ref))
@@ -102,11 +101,11 @@ export function layer(
         return Effect.gen(function* () {
           const session = yield* sessions.get(event.sessionID)
           if (!session) return
-          const id = key(session.location)
+          const id = LocationServiceMap.key(session.location)
           if (!(yield* locations.has(session.location))) return
           const holding = yield* activity.holding
           const placed = yield* Effect.forEach(holding, (sessionID) => sessions.get(sessionID))
-          if (placed.some((other) => other && key(other.location) === id)) return
+          if (placed.some((other) => other && LocationServiceMap.key(other.location) === id)) return
           // Idle time starts when the last in-flight tool at this Location releases,
           // not when the next sweep happens to notice.
           yield* touch(session.location)
@@ -119,8 +118,10 @@ export function layer(
       }
       const sweep = Effect.gen(function* () {
         const refs = yield* locations.keys
-        const cached = new Set(refs.map(key))
-        yield* Effect.forEach(refs, (ref) => (entries.has(key(ref)) ? Effect.void : touch(ref)), { discard: true })
+        const cached = new Set(refs.map(LocationServiceMap.key))
+        yield* Effect.forEach(refs, (ref) => (entries.has(LocationServiceMap.key(ref)) ? Effect.void : touch(ref)), {
+          discard: true,
+        })
         for (const id of entries.keys()) {
           if (!cached.has(id)) entries.delete(id)
         }
@@ -139,7 +140,7 @@ export function layer(
               if (yield* retained(entry.ref)) return yield* touch(entry.ref)
               const decision = yield* activity.exclusive(
                 Effect.gen(function* () {
-                  const id = key(entry.ref)
+                  const id = LocationServiceMap.key(entry.ref)
                   const active = yield* Effect.forEach(yield* execution.active, (sessionID) => sessions.get(sessionID))
                   const holding = yield* activity.holding
                   const background = (yield* jobs.runningBackground).flatMap((recovery) =>
@@ -149,8 +150,11 @@ export function layer(
                   )
                   const backgroundSessions = yield* Effect.forEach(background, (sessionID) => sessions.get(sessionID))
                   if (
-                    active.some((session) => session && holding.has(session.id) && key(session.location) === id) ||
-                    backgroundSessions.some((session) => session && key(session.location) === id)
+                    active.some(
+                      (session) =>
+                        session && holding.has(session.id) && LocationServiceMap.key(session.location) === id,
+                    ) ||
+                    backgroundSessions.some((session) => session && LocationServiceMap.key(session.location) === id)
                   ) {
                     yield* touch(entry.ref)
                     return { action: "keep" as const }
@@ -163,7 +167,9 @@ export function layer(
                     current.touchedAt + Duration.toMillis(timeout) > clock.currentTimeMillisUnsafe()
                   )
                     return { action: "keep" as const }
-                  const owners = active.flatMap((session) => (session && key(session.location) === id ? [session] : []))
+                  const owners = active.flatMap((session) =>
+                    session && LocationServiceMap.key(session.location) === id ? [session] : [],
+                  )
                   yield* Effect.forEach(
                     owners,
                     (session) => execution.interrupt(session.id, { reason: "inactivity" }),
@@ -181,11 +187,16 @@ export function layer(
               )
               const remaining = yield* Effect.forEach(yield* execution.active, (sessionID) => sessions.get(sessionID))
               // New work admitted during cleanup may now own the cached graph.
-              if (remaining.some((session) => session && key(session.location) === key(entry.ref))) {
+              if (
+                remaining.some(
+                  (session) =>
+                    session && LocationServiceMap.key(session.location) === LocationServiceMap.key(entry.ref),
+                )
+              ) {
                 yield* touch(entry.ref)
                 return
               }
-              entries.delete(key(entry.ref))
+              entries.delete(LocationServiceMap.key(entry.ref))
               yield* Effect.logInfo("location services evicted", {
                 directory: entry.ref.directory,
                 workspaceID: entry.ref.workspaceID,

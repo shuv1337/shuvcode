@@ -54,8 +54,11 @@ export const settled = Effect.fn("SubagentRecovery.settled")(function* (
   if (outcome.type !== "idle") return
   return {
     status: outcome.outcome,
-    output: SubagentCompletion.text(
-      tail.slice(0, idle).findLast((message) => message.type === "assistant" && message.time.completed !== undefined),
+    output: SubagentCompletion.texts(
+      tail
+        .slice(0, idle)
+        .filter((message) => message.type === "assistant" && message.time.completed !== undefined)
+        .slice(-1),
     ),
   }
 })

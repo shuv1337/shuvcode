@@ -14,6 +14,8 @@ paths = [
   '''^packages/core/test/plugin/provider/claude\-agent/fixtures/recordings/.*\.jsonl$''',
 ]
 regexes = [
+  # v2.7.0 cli-rs transport.rs tests that the CA loader skips a three-byte dummy key.
+  '''^-----BEGIN PRIVATE KEY-----\\nAQID\\n-----END PRIVATE KEY-----$''',
   # Upstream services/update verifies this public Cloudflare Access JWT audience.
   # It is an application identifier, not a token, signing key or credential.
   '''^d369a93ad5ce8cf96eebe30620488dd2537427c92fed439c310288832a282987$''',

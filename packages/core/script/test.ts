@@ -29,6 +29,7 @@ async function createIsolatedEnv(prefix: string) {
   const environment = prependNodeBin(
     {
       ...cleanProcessEnv(),
+      OPENCODE_FLAGS: undefined,
       HOME: home,
       OPENCODE_TEST_HOME: home,
       XDG_CONFIG_HOME: path.join(home, ".config"),

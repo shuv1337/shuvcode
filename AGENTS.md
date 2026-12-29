@@ -1,4 +1,5 @@
 - After changing the public Protocol or Server `HttpApi`, run `bun run generate` from `packages/client` to regenerate the Protocol OpenAPI document and API skill before the TypeScript and Rust clients (Rust generation requires `rustfmt`). Do not edit generated files directly.
+- When adding or changing public `HttpApi` routes, check whether they belong in `CodeModeApi.allowed` (`packages/core/src/codemode/api.ts`) and run `bun run generate:api-skill` from `packages/core` (`bun run generate` in `packages/protocol` runs it too).
 - Keep `@opencode/ai` (`packages/ai`) and `opencode-ai` (`packages/ai-rs`) in sync at all times; see `packages/ai/AGENTS.md` and `packages/ai-rs/AGENTS.md`.
 - Keep runtime dependencies directed from Schema to Core and Protocol, then from Core and Protocol to Server. Client runtime code may depend on Schema and Protocol but never Core or Server; `sdk` composes Client, Core, and Server.
 - Current implementation changes belong in `packages/core`, `packages/cli`, `packages/server`, `packages/protocol`, `packages/schema`, and related generated client surfaces when required.
@@ -124,6 +125,7 @@ For user-facing `feat`, `fix` and `perf` PRs, add a small looping animated SVG o
 - Before opening or updating a PR, load the `pull-request` skill in `.opencode/skills/pull-request`.
 - For upstream PRs, use upstream's PR template and issue-link rules. For fork PRs, follow the fork targets and CI rules above.
 - Keep each PR focused on one logical change.
+- Keep PR descriptions brief: explain the change and how you verified it.
 - For UI changes, include before/after screenshots or a short recording when practical.
 
 ## Style Guide
@@ -270,8 +272,11 @@ const table = sqliteTable("session", {
 
 ## Testing
 
-- Avoid mocks as much as possible, you shouldn't be using globalThis.\* at all unless it's the only option.
-- Test actual implementation, do not duplicate logic into tests
+- In `packages/core` and `packages/server`, unit tests are opt-in—the user decides when to add them. Skip permanent unit tests by default; only add one when asked or clearly warranted (security/auth boundary, durable state, or public contract).
+- Verify changes by running the code or throwaway scripts, not by committing tests. Prefer `bun -e` (no file written); if you write a script, delete it when done and never commit it.
+- When a change breaks an existing test, don't blindly rewrite it to pass: fix clear regressions, raise seemingly unintentional behavioral changes to the user, update the test only when the contract intentionally changed, or ask to delete it if obsolete.
+- Prefer `@anomaly/tear` over large unit tests for stateful concurrency, restart, or lifecycle models.
+- When writing or editing tests: confirm a new test fails before the fix, avoid mocks (`globalThis.*` only as a last resort), and test the actual implementation without duplicating logic.
 - Tests cannot run from repo root (guard: `do-not-run-tests-from-root`); run from package directories such as `packages/core`.
 - Before writing or changing tests, read the matching skill in `.opencode/skills`: `unit-tests` (bun test) or `tui-tests` (OpenTUI renderer tests). They cover what has made tests slow or flaky in CI.
 - Two host conditions make local runs differ from CI on Linux. The GitLab OAuth tests (`packages/core/test/plugin/provider-gitlab-oauth.test.ts`) bind `127.0.0.1:8080`, the callback port registered with the bundled GitLab application, and fail with `EADDRINUSE` when another service owns it. A checkout under a directory with its own `node_modules` (such as `~/node_modules`) resolves undeclared dependencies from it, which hides a missing dependency that CI would catch. Run the tests in an unprivileged user, mount and network namespace with loopback up and the ancestor `node_modules` hidden. This needs no root, container or bind mount:

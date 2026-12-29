@@ -6,6 +6,7 @@ import type { SessionHooks } from "@opencode/plugin/effect/session"
 import { Effect, Predicate, Schema } from "effect"
 import { Agent } from "../../agent.js"
 import { Bus } from "../../bus.js"
+import { CodeModeAgents } from "../../codemode/agents.js"
 import { Config } from "../../config.js"
 import { Job } from "../../job.js"
 import { Model } from "../../model.js"
@@ -18,17 +19,14 @@ import { SubagentRecovery } from "../../session/subagent-recovery.js"
 import { SubagentCompletion } from "../../session/subagent-completion.js"
 import { SubagentDepth } from "../../session/subagent-depth.js"
 import { SubagentJob } from "../../session/subagent-job.js"
-import { Flag } from "../../flag.js"
 
 export const name = "subagent"
 
-export const backgroundResult = (sessionID: SessionSchema.ID, join = false) => ({
+export const backgroundResult = (sessionID: SessionSchema.ID) => ({
   sessionID,
   status: "running" as const,
   output: [
-    join
-      ? `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle.`
-      : `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.`,
+    `The subagent is working in the background (sessionID: ${sessionID}). You will receive a <background-result kind="subagent"> message when it goes idle.`,
     "DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.",
     "Work on non-overlapping tasks, or briefly tell the user what you launched and end your response.",
     "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID.",
@@ -56,16 +54,13 @@ export const Output = Schema.Struct({
   status: Schema.Literal("running"),
   output: Schema.String,
 })
-export const description = (join = false) =>
-  [
-    "Spawns an agent in a child session to work on the specified task.",
-    join
-      ? 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message when the child goes idle.'
-      : 'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message each time the child goes idle, including after later work.',
-    "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
-    "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
-    "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
-  ].join("\n")
+export const description = [
+  "Spawns an agent in a child session to work on the specified task.",
+  'Subagents always run in the background: the call returns immediately with a sessionID, and you receive a `<background-result kind="subagent">` message when the child goes idle.',
+  "Keep working on non-overlapping tasks, or briefly tell the user what you launched and end your response. Do not sleep, poll, or proactively check on the child's progress.",
+  "New child sessions start with fresh context, so include all relevant context and instructions when you don't pass a sessionID.",
+  "Pass the returned sessionID to continue that specific child conversation. A follow-up to a running child joins its current run.",
+].join("\n")
 
 export const Plugin = {
   id: "opencode.tool.subagent",
@@ -75,7 +70,6 @@ export const Plugin = {
     const jobs = yield* Job.Service
     const agents = yield* Agent.Service
     const config = yield* Config.Service
-    const flags = yield* Flag.Service
     const permission = yield* Permission.Service
     const models = yield* Model.Service
     const subagents = yield* SubagentJob.Service
@@ -87,13 +81,12 @@ export const Plugin = {
         editor.add({
           name,
           options: { codemode: false },
-          description: description(flags.current().subagent_join.enabled),
+          description,
           input: Input,
           output: Output,
           execute: (input, context) =>
             Effect.gen(function* () {
-              const result = (sessionID: SessionSchema.ID) =>
-                backgroundResult(sessionID, flags.current().subagent_join.enabled)
+              const result = (sessionID: SessionSchema.ID) => backgroundResult(sessionID)
               const parent = yield* sessions
                 .get(context.sessionID)
                 .pipe(
@@ -161,6 +154,16 @@ export const Plugin = {
               if (existing !== undefined && existing.parentID !== context.sessionID)
                 return yield* new ToolFailure({
                   message: `Session ${existing.id} is not a child of the current session`,
+                })
+              // A Code Mode agent() child is closed when its call returns and can't be prompted again; refuse it
+              // before switching its agent or model so a closed child is left as it was.
+              if (
+                existing !== undefined &&
+                (CodeModeAgents.isClosedWorker(existing.id, existing.metadata) ||
+                  CodeModeAgents.isStopping(existing.id))
+              )
+                return yield* new ToolFailure({
+                  message: `Session ${existing.id} is a closed Code Mode agent() child and can't be continued. Start a new subagent instead (omit sessionID).`,
                 })
               const override = input.model === undefined ? undefined : yield* resolveModel(input.model)
               // A subagent is an independent conversation; don't implicitly inherit persistent reasoning.
