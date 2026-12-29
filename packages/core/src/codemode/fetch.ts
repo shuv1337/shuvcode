@@ -152,36 +152,57 @@ const MAX_REDIRECTS = 20
 const redirectStatuses = new Set([301, 302, 303, 307, 308])
 const apiMethods = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"])
 
-const strippedApiHeaders = ["authorization", "cookie", "host", "origin"]
+const strippedApiHeaders = ["authorization", "cookie", "host", "origin", CodeModeApi.sessionHeader]
 const parseJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 
 const isSessionWrite = (method: string, pathname: string) =>
-  (method === "POST" && pathname === "/api/session") || (method === "PATCH" && /^\/api\/session\/[^/]+$/.test(pathname))
+  method !== "GET" &&
+  method !== "HEAD" &&
+  (pathname === "/api/session" ||
+    pathname.startsWith("/api/session/") ||
+    pathname.startsWith("/api/experimental/session/"))
+
+const bodyText = (body: NonNullable<Init["body"]>) =>
+  Effect.gen(function* () {
+    if (typeof body === "string") return body.startsWith("\uFEFF") ? body.slice(1) : body
+    if (body instanceof Blob)
+      return yield* Effect.tryPromise({
+        try: () => body.text(),
+        catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+      })
+    if (body instanceof Uint8Array || body instanceof ArrayBuffer) return new TextDecoder().decode(body)
+    return undefined
+  })
 
 const readJsonRecord = (body: NonNullable<Init["body"]>) =>
   Effect.gen(function* () {
-    if (
-      typeof body !== "string" &&
-      !(body instanceof Blob) &&
-      !(body instanceof Uint8Array) &&
-      !(body instanceof ArrayBuffer)
-    )
-      return undefined
-    // Request.json() and HttpApiBuilder strip a single leading UTF-8 BOM, while JSON.parse rejects it.
-    // Blob.text() and TextDecoder.decode() already strip a leading BOM by default.
-    const text =
-      typeof body === "string"
-        ? body.startsWith("\uFEFF")
-          ? body.slice(1)
-          : body
-        : body instanceof Blob
-          ? yield* Effect.tryPromise({
-              try: () => body.text(),
-              catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-            })
-          : new TextDecoder().decode(body)
+    const text = yield* bodyText(body)
+    if (text === undefined) return undefined
     const parsed = parseJson(text)
     return Option.isSome(parsed) && isRecord(parsed.value) ? parsed.value : undefined
+  })
+
+// Sessions created through opencode:// always carry the calling session as their parent, so they inherit its
+// permissions. Fail closed on bodies this gate cannot parse as a JSON object.
+const normalizeSessionCreateBody = (body: Init["body"] | null | undefined, sessionID: string) =>
+  Effect.gen(function* () {
+    const text = body === undefined || body === null ? "" : yield* bodyText(body)
+    if (text === undefined)
+      return yield* Effect.fail(new Error("opencode:// POST /api/session requires a JSON object body."))
+    const record =
+      text.trim() === ""
+        ? {}
+        : yield* Effect.gen(function* () {
+            const parsed = parseJson(text)
+            if (Option.isNone(parsed) || !isRecord(parsed.value))
+              return yield* Effect.fail(new Error("opencode:// POST /api/session requires a JSON object body."))
+            return parsed.value
+          })
+    if (Object.hasOwn(record, "permissions"))
+      return yield* Effect.fail(new Error("opencode:// cannot set session permissions."))
+    if (Object.hasOwn(record, "parentID") && record.parentID !== sessionID)
+      return yield* Effect.fail(new Error("opencode:// cannot create a session under another parent."))
+    return JSON.stringify({ ...record, parentID: sessionID })
   })
 
 const authorizeDirectories = (
@@ -274,8 +295,13 @@ const fetchOpencode = (url: string, init: Init) =>
       catch: (error) => (error instanceof TypeError ? error : new TypeError(String(error))),
     })
     strippedApiHeaders.forEach((name) => headers.delete(name))
-    const body = method === "GET" || method === "HEAD" ? undefined : yield* resolveBody(init.body)
+    headers.set(CodeModeApi.sessionHeader, execution.sessionID)
+    const rawBody = method === "GET" || method === "HEAD" ? undefined : yield* resolveBody(init.body)
     const sessionWrite = isSessionWrite(method, target.pathname)
+    const body =
+      method === "POST" && target.pathname === "/api/session"
+        ? yield* normalizeSessionCreateBody(rawBody, execution.sessionID)
+        : rawBody
     const worktreeWrite = (method === "POST" || method === "DELETE") && target.pathname === "/api/worktree"
     const projectUpdate = method === "PATCH" && /^\/api\/project\/[^/]+$/.test(target.pathname)
     const json =
@@ -328,7 +354,10 @@ const fetchOpencode = (url: string, init: Init) =>
       },
       ...Permission.invocation(execution),
     })
-    if (method !== "GET" && method !== "HEAD" && typeof body === "string" && !headers.has("content-type"))
+    if (method === "POST" && target.pathname === "/api/session") {
+      headers.set("content-type", "application/json")
+      headers.delete("content-length")
+    } else if (method !== "GET" && method !== "HEAD" && typeof body === "string" && !headers.has("content-type"))
       headers.set("content-type", "application/json")
     // Without a directory the server would answer for its own default Location, not the session's.
     if (

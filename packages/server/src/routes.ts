@@ -56,7 +56,7 @@ import { Watcher } from "@opencode/core/filesystem/watcher"
 import { FileWatch } from "@opencode/core/filesystem/file-watch"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
-import { Context, Effect, Layer, Option } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { Base64 } from "effect/encoding"
 import { Api } from "./api"
 import { ServerAuth } from "./auth"
@@ -74,6 +74,7 @@ import { formLocationLayer } from "./middleware/form-location"
 import { sessionLocationLayer } from "./middleware/session-location"
 import { ServerInfo } from "./server-info"
 import { REDACTED_URL_PARAMS } from "./request-tracing"
+import { CodeModeCaller, InternalRequest } from "./internal"
 import { resolveTemporaryRoot, type EmbeddedRoutesOptions, type ServerOptions } from "./options"
 
 const applicationServiceNodes = [
@@ -309,10 +310,6 @@ function makeRoutes(
   )
 }
 
-const InternalRequest = Context.Reference<boolean>("@opencode/server/InternalRequest", {
-  defaultValue: () => false,
-})
-
 // Authoritative gate for Code Mode `opencode://` requests, checked against the route HttpRouter actually resolved so
 // router normalization (case folding, trailing/duplicate slashes, `;`, percent-decoding, HEAD -> GET) cannot bypass it.
 // External HTTP callers never set InternalRequest and are unaffected.
@@ -324,8 +321,16 @@ const internalAllowlist = HttpRouter.middleware((effect) =>
     if (
       CodeModeApi.allowsRoute(request.method, route.route.path) &&
       canonicalStaticSegments(request.url, route.route.path)
-    )
-      return yield* effect
+    ) {
+      const caller = request.headers[CodeModeApi.sessionHeader]
+      const sessionID = caller ? Option.getOrUndefined(Schema.decodeUnknownOption(Session.ID)(caller)) : undefined
+      if (caller !== undefined && sessionID === undefined)
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Invalid Code Mode caller session." },
+          { status: 400 },
+        )
+      return yield* effect.pipe(Effect.provideService(CodeModeCaller, sessionID))
+    }
     return HttpServerResponse.jsonUnsafe(
       { _tag: "ForbiddenError", message: CodeModeApi.disallowed(request.method, route.route.path) },
       { status: 403 },

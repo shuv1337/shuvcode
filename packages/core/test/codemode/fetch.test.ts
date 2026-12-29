@@ -489,7 +489,7 @@ describe("fetch opencode:// URLs", () => {
     }
   })
 
-  test("rejects permissions on POST /api/session and PATCH /api/session/{sessionID}", async () => {
+  test("rejects permissions on every session write route", async () => {
     const sent: string[] = []
     const api: CodeModeApi.Interface = {
       fetch: (request) =>
@@ -505,17 +505,33 @@ describe("fetch opencode:// URLs", () => {
       `new TextEncoder().encode(${JSON.stringify(payload)})`,
       `new TextEncoder().encode(${JSON.stringify(payload)}).buffer`,
     ]
-    for (const [method, url] of [
+    const routes = [
       ["POST", "opencode:///api/session"],
       ["PATCH", "opencode:///api/session/ses_AbC"],
-    ] as const) {
+      ["DELETE", "opencode:///api/session/ses_AbC"],
+      ["POST", "opencode:///api/session/ses_AbC/fork"],
+      ["POST", "opencode:///api/session/ses_AbC/agent"],
+      ["POST", "opencode:///api/session/ses_AbC/model"],
+      ["POST", "opencode:///api/session/ses_AbC/prompt"],
+      ["POST", "opencode:///api/session/ses_AbC/command"],
+      ["POST", "opencode:///api/session/ses_AbC/synthetic"],
+      ["POST", "opencode:///api/session/ses_AbC/compact"],
+      ["POST", "opencode:///api/session/ses_AbC/interrupt"],
+      ["POST", "opencode:///api/session/ses_AbC/generate"],
+      ["POST", "opencode:///api/session/ses_AbC/form/form_1/reply"],
+      ["PATCH", "opencode:///api/session/ses_AbC/inbox/msg_1"],
+      ["POST", "opencode:///api/session/ses_AbC/inbox/msg_1"],
+      ["POST", "opencode:///api/experimental/session/ses_AbC/wait"],
+      ["POST", "opencode:///api/experimental/session/ses_AbC/prompt/msg_1/fence"],
+    ] as const
+    for (const [method, url] of routes) {
       for (const body of bodies) {
         const outcome = (await run(
           caught(`await fetch(${JSON.stringify(url)}, { method: ${JSON.stringify(method)}, body: ${body} })`),
           { api },
         )) as { ok: boolean; message?: string }
         expect(outcome.ok, `${method} ${url} ${body}`).toBe(false)
-        expect(outcome.message).toContain("cannot set session permissions")
+        expect(outcome.message, `${method} ${url} ${body}`).toContain("cannot set session permissions")
       }
     }
     // Also check Blob (the shape CodeModeBun.body returns for Bun.file()).
@@ -533,24 +549,88 @@ describe("fetch opencode:// URLs", () => {
     }
     expect(sent).toEqual([])
 
-    // Malformed JSON, non-string primitives, and bodies without permissions pass through without defecting.
-    expect(
-      await run(`return await (await fetch("opencode:///api/session", { method: "POST", body: "{bad" })).text()`, {
-        api,
-      }),
-    ).toBe("ok")
-    expect(
-      await run(`return await (await fetch("opencode:///api/session", { method: "POST", body: 123 })).text()`, {
-        api,
-      }),
-    ).toBe("ok")
+    // Bodies without permissions still pass through on non-create session writes.
     expect(
       await run(
         `return await (await fetch("opencode:///api/session/ses_AbC", { method: "PATCH", body: JSON.stringify({ title: "ok" }) })).text()`,
         { api },
       ),
     ).toBe("ok")
-    expect(sent).toEqual(["{bad", "123", '{"title":"ok"}'])
+    expect(
+      await run(
+        `return await (await fetch("opencode:///api/session/ses_AbC/prompt", { method: "POST", body: JSON.stringify({ text: "hi" }) })).text()`,
+        { api },
+      ),
+    ).toBe("ok")
+    expect(sent).toEqual(['{"title":"ok"}', '{"text":"hi"}'])
+  })
+
+  test("pins opencode:// POST /api/session to the calling session and fails closed on invalid bodies", async () => {
+    const seen: Array<{
+      url: string
+      method: string
+      contentType: string | null
+      caller: string | null
+      body: string
+    }> = []
+    const api: CodeModeApi.Interface = {
+      fetch: (request) =>
+        Effect.promise(async () => {
+          seen.push({
+            url: request.url,
+            method: request.method,
+            contentType: request.headers.get("content-type"),
+            caller: request.headers.get(CodeModeApi.sessionHeader),
+            body: await request.text(),
+          })
+          return new Response("ok")
+        }),
+    }
+    const sessionID = makeExecution().sessionID
+    const accepted = async (body: string) =>
+      await run(`return await (await fetch("opencode:///api/session", { method: "POST"${body} })).text()`, { api })
+    expect(await accepted("")).toBe("ok")
+    expect(await accepted(", body: null")).toBe("ok")
+    expect(await accepted(', body: ""')).toBe("ok")
+    expect(await accepted(', body: "  "')).toBe("ok")
+    expect(await accepted(', body: JSON.stringify({ title: "child" })')).toBe("ok")
+    expect(await accepted(', body: JSON.stringify({ title: "child", parentID: "ses_fetch" })')).toBe("ok")
+    expect(
+      await accepted(
+        ', headers: { "content-type": "text/plain", "x-opencode-codemode-session": "ses_spoofed" }, body: JSON.stringify({ title: "child" })',
+      ),
+    ).toBe("ok")
+    expect(seen).toHaveLength(7)
+    for (const [index, request] of seen.entries()) {
+      expect(request.url).toBe("http://opencode.local/api/session")
+      expect(request.method).toBe("POST")
+      expect(request.contentType).toBe("application/json")
+      expect(request.caller).toBe(sessionID)
+      const body = JSON.parse(request.body)
+      expect(body.parentID, `request ${index}`).toBe(sessionID)
+    }
+    expect(JSON.parse(seen[4]!.body)).toEqual({ title: "child", parentID: sessionID })
+    expect(JSON.parse(seen[6]!.body)).toEqual({ title: "child", parentID: sessionID })
+
+    const rejected = [
+      ["body: JSON.stringify({ parentID: null })", "another parent"],
+      ['body: JSON.stringify({ parentID: "" })', "another parent"],
+      ['body: JSON.stringify({ parentID: "ses_other" })', "another parent"],
+      ["body: JSON.stringify({ parentID: 123 })", "another parent"],
+      ['body: "{bad"', "JSON object body"],
+      ["body: JSON.stringify(null)", "JSON object body"],
+      ["body: JSON.stringify([])", "JSON object body"],
+      ["body: 123", "JSON object body"],
+      ['body: new URLSearchParams({ title: "x" })', "JSON object body"],
+    ] as const
+    for (const [snippet, message] of rejected) {
+      const outcome = (await run(caught(`await fetch("opencode:///api/session", { method: "POST", ${snippet} })`), {
+        api,
+      })) as { ok: boolean; message?: string }
+      expect(outcome.ok, snippet).toBe(false)
+      expect(outcome.message, snippet).toContain(message)
+    }
+    expect(seen).toHaveLength(7)
   })
 
   test("defaults content-type, strips spoofable headers, rejects invalid headers, checks encoded location[directory], and honors redirect: error", async () => {
@@ -575,7 +655,7 @@ describe("fetch opencode:// URLs", () => {
         },
         body: JSON.stringify({ title: "a" }),
       })
-      await fetch("opencode:///api/session", {
+      await fetch("opencode:///api/worktree", {
         method: "POST",
         headers: { "content-type": "text/plain" },
         body: "plain",
@@ -593,6 +673,7 @@ describe("fetch opencode:// URLs", () => {
     expect(seen[0]!.headers.get("host")).toBeNull()
     expect(seen[0]!.headers.get("origin")).toBeNull()
     expect(seen[0]!.headers.get("x-keep")).toBe("yes")
+    expect(seen[0]!.headers.get(CodeModeApi.sessionHeader)).toBe("ses_fetch")
     expect(seen[1]!.headers.get("content-type")).toBe("text/plain")
     expect(seen[2]!.headers.get("x-opencode-directory")).toBeNull()
     expect(seen[3]!.headers.get("x-opencode-directory")).toBe(encodeURIComponent("/workspace/demo"))

@@ -1,4 +1,6 @@
+import { Agent } from "@opencode/core/agent"
 import { Instance } from "@opencode/core/instance/service"
+import { Plugin } from "@opencode/core/plugin/service"
 import { Session } from "@opencode/core/session"
 import { SessionStats } from "@opencode/core/session/stats"
 import { SessionTitle } from "@opencode/core/session/title"
@@ -39,6 +41,7 @@ import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Global } from "@opencode/util/global"
+import { CodeModeCaller } from "../internal"
 
 const promptErrors = {
   "Session.AttachmentError": (error: Session.AttachmentError) =>
@@ -50,6 +53,32 @@ const promptErrors = {
 
 function missingForm(id: Form.ID) {
   return new FormNotFoundError({ id, message: `Form not found: ${id}` })
+}
+
+type PermissionRule = NonNullable<Session.Info["permissions"]>[number]
+
+function sameRule(left: PermissionRule, right: PermissionRule) {
+  return left.action === right.action && left.resource === right.resource && left.effect === right.effect
+}
+
+function sameRules(left: Session.Info["permissions"], right: Session.Info["permissions"]) {
+  const a = left ?? []
+  const b = right ?? []
+  return a.length === b.length && a.every((rule, index) => sameRule(rule, b[index]!))
+}
+
+function sameLocation(left: Session.Info["location"], right: Session.Info["location"]) {
+  return left.directory === right.directory && left.workspaceID === right.workspaceID
+}
+
+/** A Code Mode caller may only fork its own session or one with the same effective permissions, agent, and location. */
+function canForkAsCodeModeCaller(caller: Session.Info, target: Session.Info) {
+  return (
+    target.id === caller.id ||
+    (target.agent === caller.agent &&
+      sameLocation(caller.location, target.location) &&
+      sameRules(caller.permissions, target.permissions))
+  )
 }
 
 export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handlers) =>
@@ -111,6 +140,26 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
         ),
         Effect.as(HttpApiSchema.NoContent.make()),
       )
+    // Switching to another agent through opencode:// must not drop restrictions from the agent being left.
+    const preserveAgentRestrictions = Effect.fnUntraced(function* (info: Session.Info) {
+      const current = yield* Effect.gen(function* () {
+        yield* Plugin.awaitActivation
+        const agents = yield* Agent.Service
+        return yield* agents.resolve(info.agent)
+      }).pipe(
+        instances.provide(info),
+        Effect.catchTag("FileSystem.DirectoryNotFoundError", () => Effect.succeed(undefined)),
+      )
+      if (!current) return
+      const rules = current.permissions.filter((rule) => rule.effect !== "allow")
+      if (rules.length === 0) return
+      const existing = info.permissions ?? []
+      const additions = rules.filter((rule) => !existing.some((current) => sameRule(current, rule)))
+      if (additions.length === 0) return
+      yield* session
+        .setPermissions({ sessionID: info.id, permissions: [...existing, ...additions] })
+        .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
+    })
 
     return handlers
       .handle(
@@ -150,6 +199,29 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.create",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) {
+            if (ctx.payload.permissions !== undefined)
+              return yield* new InvalidRequestError({ message: "opencode:// cannot set session permissions." })
+            if (ctx.payload.parentID !== undefined && ctx.payload.parentID !== caller)
+              return yield* new InvalidRequestError({
+                message: "opencode:// can only create sessions under the calling session.",
+                kind: "Payload",
+                field: "parentID",
+              })
+            if (ctx.payload.id !== undefined) {
+              const existing = yield* session
+                .get(ctx.payload.id)
+                .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.succeed(undefined)))
+              if (existing && existing.parentID !== caller)
+                return yield* new InvalidRequestError({
+                  message: "opencode:// cannot reuse an existing session with another parent.",
+                  kind: "Payload",
+                  field: "id",
+                })
+            }
+          }
+          const parentID = caller ?? ctx.payload.parentID
           return {
             data: yield* session
               .create({
@@ -159,9 +231,9 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
                 model: ctx.payload.model,
                 metadata: ctx.payload.metadata,
                 permissions: ctx.payload.permissions,
-                ...(ctx.payload.parentID === undefined
+                ...(parentID === undefined
                   ? { location: ctx.payload.location ?? { directory: AbsolutePath.make(process.cwd()) } }
-                  : { parentID: ctx.payload.parentID }),
+                  : { parentID }),
               })
               .pipe(
                 Effect.catchTag("Session.NotFoundError", missingSession),
@@ -265,6 +337,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.fork",
         Effect.fnUntraced(function* (ctx) {
+          const caller = yield* CodeModeCaller
+          if (caller !== undefined) {
+            const callerSession = yield* requireSession(caller)
+            const target = yield* requireSession(ctx.params.sessionID)
+            if (!canForkAsCodeModeCaller(callerSession, target))
+              return yield* new InvalidRequestError({
+                message: "opencode:// cannot fork a session with wider permissions than the calling session.",
+              })
+          }
           return {
             data: yield* session.fork({ sessionID: ctx.params.sessionID, before: ctx.payload.before }).pipe(
               Effect.catchTag("Session.NotFoundError", missingSession),
@@ -316,6 +397,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.switchAgent",
         Effect.fnUntraced(function* (ctx) {
+          if ((yield* CodeModeCaller) !== undefined) {
+            const info = yield* requireSession(ctx.params.sessionID)
+            yield* preserveAgentRestrictions(info)
+          }
           yield* session
             .switchAgent({ sessionID: ctx.params.sessionID, agent: ctx.payload.agent })
             .pipe(Effect.catchTag("Session.NotFoundError", missingSession))
