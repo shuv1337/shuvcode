@@ -357,16 +357,15 @@ const layer = Layer.effect(
     // plugins activate: recovery can create a child while a cold location is still starting, and
     // the caller's context may be a different registry than the parent's.
     const inheritedPermissions = Effect.fnUntraced(function* (parent: SessionSchema.Info) {
-      const agent = parent.agent
-      if (agent === undefined) return parent.permissions
       const rules = yield* Effect.gen(function* () {
         yield* Plugin.awaitActivation
         const agents = yield* Effect.serviceOption(Agent.Service)
         if (Option.isNone(agents)) return undefined
-        return (yield* agents.value.get(agent))?.permissions
+        // Resolve the location default when the parent stores no agent ID, matching Permission.Service.
+        return (yield* agents.value.resolve(parent.agent))?.permissions
       }).pipe(instances.provide(parent), Effect.orDie)
-      // A named parent agent that cannot be resolved is the same state permission checks treat as
-      // missing: deny every action. An undefined ruleset is that miss; an empty ruleset is a real record.
+      // An unresolved parent agent is the same state permission checks treat as missing: deny every
+      // action. An undefined ruleset is that miss; an empty ruleset is a real record.
       return withAgentDenies(parent.permissions, rules ?? missingParentAgent)
     })
 

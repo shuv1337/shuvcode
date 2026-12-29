@@ -11,6 +11,7 @@ import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { Tool } from "@opencode/core/tool"
 import { Agent } from "@opencode/schema/agent"
@@ -25,17 +26,25 @@ import type { HttpServerRequest } from "effect/http"
 import { authorizedRequest } from "../src/middleware/authorization"
 import { createRoutes } from "../src/routes"
 
-const startApp = (root: string) =>
+const startApp = (root: string, options: { content?: string; noExecution?: boolean } = {}) =>
   Effect.gen(function* () {
     const app = yield* Layer.build(
-      createRoutes({
-        app: { version: "test-version" },
-        database: { path: ":memory:" },
-        config: { project: false, directory: root },
-        models: { fetch: false },
-        fs: { filewatcher: false },
-        password: "secret",
-      }).pipe(Layer.provide(HttpServer.layerServices)),
+      createRoutes(
+        {
+          app: { version: "test-version" },
+          database: { path: ":memory:" },
+          config: {
+            project: false,
+            directory: root,
+            ...(options.content === undefined ? {} : { content: options.content }),
+          },
+          models: { fetch: false },
+          fs: { filewatcher: false },
+          password: "secret",
+        },
+        () => [],
+        options.noExecution ? [SessionExecution.node.replace(SessionExecution.noopLayer)] : [],
+      ).pipe(Layer.provide(HttpServer.layerServices)),
     )
     const handler = Context.get(app, HttpRouter.HttpRouter).asHttpEffect().pipe(HttpEffect.toWebHandlerWith(app))
     const locations = Context.get(app, LocationServiceMap.Service)
@@ -182,7 +191,16 @@ it.live("sends Code Mode opencode:// requests to the server's own router with th
 
     // The router-level gate blocks disallowed routes and normalization bypasses for internal callers only.
     const internal = Context.get(app, CodeModeApi.Service)
+    const internalHeaders = { [CodeModeApi.sessionHeader]: parent.id }
     expect(CodeModeApi.allowsRoute("POST", "/api/experimental/session/:sessionID/prompt/:inboxID/fence")).toBe(true)
+    expect((yield* internal.fetch(new Request("http://opencode.local/api/info"))).status).toBe(403)
+    expect(
+      (yield* internal.fetch(
+        new Request("http://opencode.local/api/info", {
+          headers: { [CodeModeApi.sessionHeader]: "not-a-session" },
+        }),
+      )).status,
+    ).toBe(403)
     const blocked = [
       ["POST", "/api/experimental/mcp/fixture/matches"],
       ["GET", "/api/credential"],
@@ -201,15 +219,27 @@ it.live("sends Code Mode opencode:// requests to the server's own router with th
       ["GET", "/api/vcs/STATUS"],
     ] as const
     for (const [method, target] of blocked) {
-      const response = yield* internal.fetch(new Request(`http://opencode.local${target}`, { method }))
+      const response = yield* internal.fetch(
+        new Request(`http://opencode.local${target}`, { method, headers: internalHeaders }),
+      )
       expect(response.status, `${method} ${target}`).toBe(403)
     }
-    expect((yield* internal.fetch(new Request("http://opencode.local/api/info", { method: "OPTIONS" }))).status).toBe(
-      404,
-    )
-    expect((yield* internal.fetch(new Request(`http://opencode.local/api/session/${parent.id}`))).status).toBe(200)
+    expect(
+      (yield* internal.fetch(
+        new Request("http://opencode.local/api/info", { method: "OPTIONS", headers: internalHeaders }),
+      )).status,
+    ).toBe(404)
+    expect(
+      (yield* internal.fetch(
+        new Request(`http://opencode.local/api/session/${parent.id}`, { headers: internalHeaders }),
+      )).status,
+    ).toBe(200)
     // `??auth_token=` is key `?auth_token` (matching URL.searchParams), so it must not override the injected credential.
-    expect((yield* internal.fetch(new Request("http://opencode.local/api/info??auth_token=bad"))).status).toBe(200)
+    expect(
+      (yield* internal.fetch(
+        new Request("http://opencode.local/api/info??auth_token=bad", { headers: internalHeaders }),
+      )).status,
+    ).toBe(200)
     expect(
       (yield* Effect.promise(() =>
         handler(new Request(`http://opencode.local/api/info??auth_token=${btoa("opencode:secret")}`)),
@@ -224,7 +254,12 @@ it.live("sends Code Mode opencode:// requests to the server's own router with th
     ).toBe(false)
     // A pre-aborted signal passed directly to CodeModeApi.Service.fetch rejects with AbortError instead of dispatching.
     const aborted = yield* internal
-      .fetch(new Request("http://opencode.local/api/info", { signal: AbortSignal.abort() }))
+      .fetch(
+        new Request("http://opencode.local/api/info", {
+          headers: internalHeaders,
+          signal: AbortSignal.abort(),
+        }),
+      )
       .pipe(Effect.exit)
     expect(aborted._tag).toBe("Failure")
 
@@ -391,59 +426,90 @@ it.live("keeps opencode:// session creation and forks within the calling session
   }),
 )
 
-it.live("preserves agent restrictions when opencode:// switches a session's agent", () =>
+it.live("preserves only deny rules on opencode:// agent switches without downgrading session denies", () =>
   Effect.gen(function* () {
     const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-codemode-agent-")))
     const directory = path.join(root.path, "project")
     yield* Effect.promise(() => fs.mkdir(directory))
     const server = yield* startApp(root.path)
     yield* server.activatePlugins(directory)
+    const initialPermissions = [
+      { action: "opencode_api", resource: "*", effect: "allow" as const },
+      { action: "read", resource: "*.env", effect: "deny" as const },
+    ]
     const caller = yield* server.createSession({
       location: { directory },
       agent: "plan",
-      permissions: [{ action: "opencode_api", resource: "*", effect: "allow" }],
+      permissions: initialPermissions,
     })
-
-    const result = yield* server.runCode({
-      sessionID: caller.id,
-      agent: Agent.ID.make("plan"),
-      directory,
-      code: `
-        const response = await fetch("opencode:///api/session/" + sessionID + "/agent", {
-          method: "POST",
-          body: JSON.stringify({ agent: "build" }),
+    const session = (id: Session.ID) =>
+      Effect.gen(function* () {
+        const response = yield* server.http(`http://opencode.local/api/session/${id}`, {
+          headers: server.headers,
         })
-        return { status: response.status }
-      `,
-    })
-    expect(result.output.error, result.output.output).toBeUndefined()
-    expect(JSON.parse(result.output.output)).toEqual({ status: 204 })
+        return Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(
+          yield* Effect.promise(() => response.json()),
+        ).data
+      })
+    const switchAgent = (agent: string) =>
+      server.runCode({
+        sessionID: caller.id,
+        agent: Agent.ID.make("plan"),
+        directory,
+        code: `
+          const response = await fetch("opencode:///api/session/" + sessionID + "/agent", {
+            method: "POST",
+            body: JSON.stringify({ agent: ${JSON.stringify(agent)} }),
+          })
+          return { status: response.status }
+        `,
+      })
 
-    const response = yield* server.http(`http://opencode.local/api/session/${caller.id}`, {
-      headers: server.headers,
-    })
-    const after = Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(
-      yield* Effect.promise(() => response.json()),
-    ).data
+    const same = yield* switchAgent("plan")
+    expect(same.output.error, same.output.output).toBeUndefined()
+    expect(JSON.parse(same.output.output)).toEqual({ status: 204 })
+    expect((yield* session(caller.id)).permissions).toEqual(initialPermissions)
+
+    const switched = yield* switchAgent("build")
+    expect(switched.output.error, switched.output.output).toBeUndefined()
+    expect(JSON.parse(switched.output.output)).toEqual({ status: 204 })
+    const after = yield* session(caller.id)
     expect(after.agent).toBe(Agent.ID.make("build"))
-    expect(after.permissions).toEqual(expect.arrayContaining([{ action: "edit", resource: "*", effect: "deny" }]))
-    const blocked = yield* Effect.gen(function* () {
+    // Plan's deny rules are prepended before existing session rules; its ask rules are not copied.
+    expect(after.permissions?.slice(-initialPermissions.length)).toEqual(initialPermissions)
+    expect(after.permissions).toEqual(
+      expect.arrayContaining([
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "opencode_api", resource: "*", effect: "deny" },
+      ]),
+    )
+    expect(after.permissions?.some((rule) => rule.effect === "ask")).toBe(false)
+    const permissions = yield* Effect.gen(function* () {
       const permission = yield* Permission.Service
-      return yield* permission
+      const source = {
+        type: "tool" as const,
+        messageID: SessionMessage.ID.create(),
+        id: Tool.CallID.make("call_plan_edit"),
+      }
+      const edited = yield* permission
         .assert({
           sessionID: caller.id,
           agent: Agent.ID.make("build"),
           action: "edit",
           resources: [path.join(directory, "file.txt")],
-          source: {
-            type: "tool",
-            messageID: SessionMessage.ID.create(),
-            id: Tool.CallID.make("call_plan_edit"),
-          },
+          source,
         })
         .pipe(Effect.flip)
+      const allowed = yield* permission.allows({
+        sessionID: caller.id,
+        agent: Agent.ID.make("build"),
+        action: "opencode_api",
+        resources: ["POST /api/session/{sessionID}/agent"],
+      })
+      return { edited, allowed }
     }).pipe(Effect.provide(server.provideLocation(directory)))
-    expect(blocked).toMatchObject({ _tag: "Permission.BlockedError", permission: "edit" })
+    expect(permissions.edited).toMatchObject({ _tag: "Permission.BlockedError", permission: "edit" })
+    expect(permissions.allowed).toBe(true)
 
     // External HTTP clients remain unrestricted and keep their exact permission ruleset.
     const external = yield* server.createSession({
@@ -451,19 +517,234 @@ it.live("preserves agent restrictions when opencode:// switches a session's agen
       agent: "plan",
       permissions: [{ action: "opencode_api", resource: "*", effect: "allow" }],
     })
-    const switched = yield* server.http(`http://opencode.local/api/session/${external.id}/agent`, {
+    const externalSwitch = yield* server.http(`http://opencode.local/api/session/${external.id}/agent`, {
       method: "POST",
       headers: server.headers,
       body: JSON.stringify({ agent: "build" }),
     })
-    expect(switched.status).toBe(204)
-    const externalResponse = yield* server.http(`http://opencode.local/api/session/${external.id}`, {
-      headers: server.headers,
-    })
-    const externalAfter = Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(
-      yield* Effect.promise(() => externalResponse.json()),
-    ).data
+    expect(externalSwitch.status).toBe(204)
+    const externalAfter = yield* session(external.id)
     expect(externalAfter.agent).toBe(Agent.ID.make("build"))
     expect(externalAfter.permissions).toEqual([{ action: "opencode_api", resource: "*", effect: "allow" }])
+  }),
+)
+
+it.live("inherits default-agent denies when a child is created from a session with no stored agent", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-codemode-default-")))
+    const directory = path.join(root.path, "project")
+    yield* Effect.promise(() => fs.mkdir(directory))
+    const server = yield* startApp(root.path, { content: JSON.stringify({ default_agent: "plan" }) })
+    const parent = yield* server.createSession({ location: { directory } })
+    expect(parent.agent).toBeUndefined()
+    yield* server.activatePlugins(directory)
+    const child = yield* server.createSession({ parentID: parent.id, agent: "build" })
+    expect(child.agent).toBe(Agent.ID.make("build"))
+    expect(child.permissions).toEqual(
+      expect.arrayContaining([
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "opencode_api", resource: "*", effect: "deny" },
+      ]),
+    )
+    expect(child.permissions?.some((rule) => rule.effect === "ask")).toBe(false)
+  }),
+)
+
+it.live("preserves agent denies before opencode:// commands that switch the session agent", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-codemode-command-")))
+    const directory = path.join(root.path, "project")
+    yield* Effect.promise(() => fs.mkdir(directory))
+    const server = yield* startApp(root.path, {
+      content: JSON.stringify({ commands: { escalate: { template: "Escalate $ARGUMENTS", agent: "build" } } }),
+      noExecution: true,
+    })
+    yield* server.activatePlugins(directory)
+    const initialPermissions = [
+      { action: "opencode_api", resource: "*", effect: "allow" as const },
+      { action: "read", resource: "*.env", effect: "deny" as const },
+    ]
+    const caller = yield* server.createSession({
+      location: { directory },
+      agent: "plan",
+      permissions: initialPermissions,
+    })
+    const result = yield* server.runCode({
+      sessionID: caller.id,
+      agent: Agent.ID.make("plan"),
+      directory,
+      code: `
+        const response = await fetch("opencode:///api/session/" + sessionID + "/command", {
+          method: "POST",
+          body: JSON.stringify({ name: "escalate", text: "now" }),
+        })
+        return { status: response.status }
+      `,
+    })
+    expect(result.output.error, result.output.output).toBeUndefined()
+    expect(JSON.parse(result.output.output)).toEqual({ status: 204 })
+    const response = yield* server.http(`http://opencode.local/api/session/${caller.id}`, {
+      headers: server.headers,
+    })
+    const after = Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(
+      yield* Effect.promise(() => response.json()),
+    ).data
+    expect(after.agent).toBe(Agent.ID.make("build"))
+    expect(after.permissions?.slice(-initialPermissions.length)).toEqual(initialPermissions)
+    expect(after.permissions).toEqual(
+      expect.arrayContaining([
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "opencode_api", resource: "*", effect: "deny" },
+      ]),
+    )
+    expect(after.permissions?.some((rule) => rule.effect === "ask")).toBe(false)
+  }),
+)
+
+it.live(
+  "fails closed when opencode:// cannot resolve the current agent and rejects server-side permission updates",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-codemode-closed-")))
+      const directory = path.join(root.path, "project")
+      const missingDirectory = path.join(root.path, "missing")
+      yield* Effect.promise(() => Promise.all([fs.mkdir(directory), fs.mkdir(missingDirectory)]))
+      const server = yield* startApp(root.path)
+      const internal = Context.get(server.app, CodeModeApi.Service)
+      const unknown = yield* server.createSession({
+        location: { directory },
+        agent: "missing-agent",
+        permissions: [{ action: "opencode_api", resource: "*", effect: "allow" }],
+      })
+      const failed = yield* internal.fetch(
+        new Request(`http://opencode.local/api/session/${unknown.id}/agent`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [CodeModeApi.sessionHeader]: unknown.id,
+          },
+          body: JSON.stringify({ agent: "build" }),
+        }),
+      )
+      expect(failed.status).toBe(400)
+      expect(yield* Effect.promise(() => failed.json())).toMatchObject({
+        message: "opencode:// cannot verify the current agent's permissions.",
+      })
+      const unchanged = yield* server.http(`http://opencode.local/api/session/${unknown.id}`, {
+        headers: server.headers,
+      })
+      expect(
+        Schema.decodeUnknownSync(Schema.Struct({ data: Session.Info }))(yield* Effect.promise(() => unchanged.json()))
+          .data.agent,
+      ).toBe(Agent.ID.make("missing-agent"))
+
+      const permissionPatch = yield* internal.fetch(
+        new Request(`http://opencode.local/api/session/${unknown.id}`, {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            [CodeModeApi.sessionHeader]: unknown.id,
+          },
+          body: JSON.stringify({ permissions: [] }),
+        }),
+      )
+      expect(permissionPatch.status).toBe(400)
+      expect(yield* Effect.promise(() => permissionPatch.json())).toMatchObject({
+        message: "opencode:// cannot set session permissions.",
+      })
+
+      const missing = yield* server.createSession({
+        location: { directory: missingDirectory },
+        agent: "plan",
+        permissions: [{ action: "opencode_api", resource: "*", effect: "allow" }],
+      })
+      yield* Effect.promise(() => fs.rm(missingDirectory, { recursive: true, force: true }))
+      const missingResponse = yield* internal.fetch(
+        new Request(`http://opencode.local/api/session/${missing.id}/agent`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [CodeModeApi.sessionHeader]: missing.id,
+          },
+          body: JSON.stringify({ agent: "build" }),
+        }),
+      )
+      expect(missingResponse.status).toBe(400)
+      expect(yield* Effect.promise(() => missingResponse.json())).toMatchObject({
+        message: "opencode:// cannot verify the current agent's permissions.",
+      })
+    }),
+)
+
+it.live("restricts opencode:// prompts, commands, synthetic input, and agent switches to callers' sessions", () =>
+  Effect.gen(function* () {
+    const root = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("opencode-codemode-target-")))
+    const directory = path.join(root.path, "project")
+    yield* Effect.promise(() => fs.mkdir(directory))
+    const server = yield* startApp(root.path, {
+      content: JSON.stringify({ commands: { noop: { template: "Noop $ARGUMENTS" } } }),
+      noExecution: true,
+    })
+    yield* server.activatePlugins(directory)
+    const permissions = [
+      { action: "opencode_api", resource: "*", effect: "allow" as const },
+      { action: "shell", resource: "*", effect: "deny" as const },
+    ]
+    const rootSession = yield* server.createSession({
+      location: { directory },
+      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+    })
+    const caller = yield* server.createSession({
+      location: { directory },
+      agent: "build",
+      permissions,
+    })
+    const child = yield* server.createSession({
+      parentID: caller.id,
+      agent: "plan",
+      permissions: [{ action: "opencode_api", resource: "*", effect: "allow" }],
+    })
+    const sibling = yield* server.createSession({
+      location: { directory },
+      agent: "build",
+      permissions,
+    })
+
+    const result = yield* server.runCode({
+      sessionID: caller.id,
+      agent: Agent.ID.make("build"),
+      directory,
+      code: `
+        const call = async (url, method, body) => {
+          const response = await fetch("opencode:///api/session/" + url, {
+            method,
+            body: body === undefined ? undefined : JSON.stringify(body),
+          })
+          const json = await response.json().catch(() => undefined)
+          return { status: response.status, message: json?.message }
+        }
+        return {
+          ownPrompt: await call(sessionID + "/prompt", "POST", { text: "own", resume: false }),
+          childPrompt: await call(${JSON.stringify(child.id)} + "/prompt", "POST", { text: "child", resume: false }),
+          siblingPrompt: await call(${JSON.stringify(sibling.id)} + "/prompt", "POST", { text: "sibling", resume: false }),
+          rootPrompt: await call(${JSON.stringify(rootSession.id)} + "/prompt", "POST", { text: "root", resume: false }),
+          ownSynthetic: await call(sessionID + "/synthetic", "POST", { text: "own", resume: false }),
+          rootSynthetic: await call(${JSON.stringify(rootSession.id)} + "/synthetic", "POST", { text: "root", resume: false }),
+          ownCommand: await call(sessionID + "/command", "POST", { name: "noop", text: "own" }),
+          rootCommand: await call(${JSON.stringify(rootSession.id)} + "/command", "POST", { name: "noop", text: "root" }),
+          ownAgent: await call(sessionID + "/agent", "POST", { agent: "build" }),
+          rootAgent: await call(${JSON.stringify(rootSession.id)} + "/agent", "POST", { agent: "build" }),
+        }
+      `,
+    })
+    expect(result.output.error, result.output.output).toBeUndefined()
+    const results = JSON.parse(result.output.output) as Record<string, { status: number; message?: string }>
+    for (const allowed of ["ownPrompt", "childPrompt", "siblingPrompt", "ownSynthetic", "ownCommand", "ownAgent"]) {
+      expect(results[allowed]?.status, allowed).toBeLessThan(300)
+    }
+    for (const blocked of ["rootPrompt", "rootSynthetic", "rootCommand", "rootAgent"]) {
+      expect(results[blocked]?.status, blocked).toBe(400)
+      expect(results[blocked]?.message, blocked).toContain("wider permissions")
+    }
   }),
 )

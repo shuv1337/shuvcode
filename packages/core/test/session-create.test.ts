@@ -538,7 +538,11 @@ describe("Session.create", () => {
 
       const created = yield* session.create({ location, permissions })
       expect(created.permissions).toEqual(permissions)
-      expect((yield* session.create({ parentID: created.id })).permissions).toEqual(permissions)
+      // This fixture has no loaded agents for the default when the parent stores none, so inheritance fails closed.
+      expect((yield* session.create({ parentID: created.id })).permissions).toEqual([
+        ...permissions,
+        { action: "*", resource: "*", effect: "deny" },
+      ])
       expect((yield* session.create({ parentID: created.id, permissions: [] })).permissions).toEqual([])
 
       yield* session.prompt({ sessionID: created.id, text: "Fork context", resume: false })

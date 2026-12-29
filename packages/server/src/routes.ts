@@ -319,22 +319,21 @@ const internalAllowlist = HttpRouter.middleware((effect) =>
     const request = yield* HttpServerRequest.HttpServerRequest
     const route = yield* HttpRouter.RouteContext
     if (
-      CodeModeApi.allowsRoute(request.method, route.route.path) &&
-      canonicalStaticSegments(request.url, route.route.path)
-    ) {
-      const caller = request.headers[CodeModeApi.sessionHeader]
-      const sessionID = caller ? Option.getOrUndefined(Schema.decodeUnknownOption(Session.ID)(caller)) : undefined
-      if (caller !== undefined && sessionID === undefined)
-        return HttpServerResponse.jsonUnsafe(
-          { _tag: "InvalidRequestError", message: "Invalid Code Mode caller session." },
-          { status: 400 },
-        )
-      return yield* effect.pipe(Effect.provideService(CodeModeCaller, sessionID))
-    }
-    return HttpServerResponse.jsonUnsafe(
-      { _tag: "ForbiddenError", message: CodeModeApi.disallowed(request.method, route.route.path) },
-      { status: 403 },
+      !CodeModeApi.allowsRoute(request.method, route.route.path) ||
+      !canonicalStaticSegments(request.url, route.route.path)
     )
+      return HttpServerResponse.jsonUnsafe(
+        { _tag: "ForbiddenError", message: CodeModeApi.disallowed(request.method, route.route.path) },
+        { status: 403 },
+      )
+    const caller = request.headers[CodeModeApi.sessionHeader]
+    const sessionID = caller ? Option.getOrUndefined(Schema.decodeUnknownOption(Session.ID)(caller)) : undefined
+    if (sessionID === undefined)
+      return HttpServerResponse.jsonUnsafe(
+        { _tag: "ForbiddenError", message: "opencode:// requests require a valid calling session." },
+        { status: 403 },
+      )
+    return yield* effect.pipe(Effect.provideService(CodeModeCaller, sessionID))
   }),
 )
 
