@@ -356,7 +356,11 @@ const layer = Layer.effect(
     // Agent denies live on the agent, not the session. Read them from the parent location after
     // plugins activate: recovery can create a child while a cold location is still starting, and
     // the caller's context may be a different registry than the parent's.
-    const inheritedPermissions = Effect.fnUntraced(function* (parent: SessionSchema.Info) {
+    const inheritedPermissions = Effect.fnUntraced(function* (
+      parent: SessionSchema.Info,
+      childAgent: SessionSchema.Info["agent"],
+    ) {
+      if (parent.agent === undefined && childAgent === undefined) return parent.permissions
       const rules = yield* Effect.gen(function* () {
         yield* Plugin.awaitActivation
         const agents = yield* Effect.serviceOption(Agent.Service)
@@ -448,7 +452,7 @@ const layer = Layer.effect(
           workspaceID: location.workspaceID,
         })
         // An explicit ruleset replaces inheritance, including parent-agent denies.
-        const permissions = input.permissions ?? (parent ? yield* inheritedPermissions(parent) : undefined)
+        const permissions = input.permissions ?? (parent ? yield* inheritedPermissions(parent, input.agent) : undefined)
         const projected = yield* bus
           .publish(
             SessionEvent.Created,

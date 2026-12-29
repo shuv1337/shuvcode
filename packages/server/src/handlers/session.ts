@@ -1,7 +1,6 @@
 import { Agent } from "@opencode/core/agent"
 import { Command } from "@opencode/core/command"
 import { Instance } from "@opencode/core/instance/service"
-import { Permission } from "@opencode/core/permission"
 import { Session } from "@opencode/core/session"
 import { SessionStats } from "@opencode/core/session/stats"
 import { SessionTitle } from "@opencode/core/session/title"
@@ -109,10 +108,28 @@ export const requireCodeModeTargetFor = (session: Session.Interface, instances: 
       ...(target.permissions ?? []),
     ]
     const denies = [...(caller.permissions ?? []), ...callerAgent.permissions].filter((r) => r.effect === "deny")
-    if (denies.some((rule) => Permission.evaluate(rule.action, rule.resource, rules).effect !== "deny"))
-      return yield* denied()
-    for (let parent = target.parentID; parent !== undefined; ) {
+    const covers = (d: PermissionRule) => {
+      let idx = -1
+      for (let i = rules.length - 1; i >= 0; i--) {
+        const r = rules[i]!
+        if (
+          r.effect === "deny" &&
+          (r.action === "*" || r.action === d.action) &&
+          (r.resource === "*" || r.resource === d.resource)
+        ) {
+          idx = i
+          break
+        }
+      }
+      if (idx === -1) return false
+      return rules.slice(idx + 1).every((n) => n.effect === "deny" || (n.action !== "*" && d.action !== "*" && n.action !== d.action))
+    }
+    if (!denies.every(covers)) return yield* denied()
+    const seen = new Set<Session.ID>([target.id])
+    let parent = target.parentID
+    while (parent !== undefined && !seen.has(parent)) {
       if (parent === caller.id) return target
+      seen.add(parent)
       parent = (yield* session.get(parent).pipe(Effect.catchTag("Session.NotFoundError", () => Effect.succeed(undefined))))
         ?.parentID
     }

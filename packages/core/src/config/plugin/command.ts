@@ -56,7 +56,7 @@ export const Plugin = define({
           editor.add({
             name,
             description: command.description,
-            ...(agent === undefined ? {} : { agent }),
+            ...(agent === undefined || subagent === true ? {} : { agent }),
             execute: (input) =>
               Effect.gen(function* () {
                 const commandAgent = agent === undefined ? undefined : (yield* ctx.agent.get({ agentID: agent })).data

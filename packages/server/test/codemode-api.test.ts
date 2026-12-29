@@ -709,6 +709,11 @@ it.live("restricts opencode:// prompts, commands, synthetic input, and agent swi
       agent: "plan",
       permissions: [{ action: "opencode_api", resource: "*", effect: "allow" }],
     })
+    const allowChild = yield* server.createSession({
+      parentID: caller.id,
+      agent: "build",
+      permissions: [...permissions, { action: "shell", resource: "echo *", effect: "allow" }],
+    })
     const sibling = yield* server.createSession({
       location: { directory },
       agent: "build",
@@ -732,6 +737,7 @@ it.live("restricts opencode:// prompts, commands, synthetic input, and agent swi
           ownPrompt: await call(sessionID + "/prompt", "POST", { text: "own", resume: false }),
           childPrompt: await call(${JSON.stringify(child.id)} + "/prompt", "POST", { text: "child", resume: false }),
           wideChildPrompt: await call(${JSON.stringify(wideChild.id)} + "/prompt", "POST", { text: "wide", resume: false }),
+          allowChildPrompt: await call(${JSON.stringify(allowChild.id)} + "/prompt", "POST", { text: "allow", resume: false }),
           siblingPrompt: await call(${JSON.stringify(sibling.id)} + "/prompt", "POST", { text: "sibling", resume: false }),
           rootPrompt: await call(${JSON.stringify(rootSession.id)} + "/prompt", "POST", { text: "root", resume: false }),
           ownSynthetic: await call(sessionID + "/synthetic", "POST", { text: "own", resume: false }),
@@ -748,7 +754,7 @@ it.live("restricts opencode:// prompts, commands, synthetic input, and agent swi
     for (const allowed of ["ownPrompt", "childPrompt", "siblingPrompt", "ownSynthetic", "ownCommand", "ownAgent"]) {
       expect(results[allowed]?.status, allowed).toBeLessThan(300)
     }
-    for (const blocked of ["wideChildPrompt", "rootPrompt", "rootSynthetic", "rootCommand", "rootAgent"]) {
+    for (const blocked of ["wideChildPrompt", "allowChildPrompt", "rootPrompt", "rootSynthetic", "rootCommand", "rootAgent"]) {
       expect(results[blocked]?.status, blocked).toBe(400)
       expect(results[blocked]?.message, blocked).toContain("wider permissions")
     }
