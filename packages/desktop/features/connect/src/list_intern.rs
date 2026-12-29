@@ -238,7 +238,7 @@ impl<'a> ObjWriter<'a> {
 
     fn str(&mut self, key: &str, val: &str) -> serde_json::Result<()> {
         self.key(key);
-        serde_json::to_writer(&mut *self.out, val)
+        opencode_kit::json::to_writer_dyn(&mut *self.out, val)
     }
 
     fn bool(&mut self, key: &str, val: bool) {
@@ -248,17 +248,17 @@ impl<'a> ObjWriter<'a> {
 
     fn u64(&mut self, key: &str, val: u64) -> serde_json::Result<()> {
         self.key(key);
-        serde_json::to_writer(&mut *self.out, &val)
+        opencode_kit::json::to_writer_dyn(&mut *self.out, &val)
     }
 
     fn number(&mut self, key: &str, val: &Number) -> serde_json::Result<()> {
         self.key(key);
-        serde_json::to_writer(&mut *self.out, val)
+        opencode_kit::json::to_writer_dyn(&mut *self.out, val)
     }
 
     fn value(&mut self, key: &str, val: &Value) -> serde_json::Result<()> {
         self.key(key);
-        serde_json::to_writer(&mut *self.out, val)
+        opencode_kit::json::to_writer_dyn(&mut *self.out, val)
     }
 
     fn opt_str(&mut self, key: &str, val: Option<&str>) -> JsonResult {
@@ -308,7 +308,7 @@ impl<'a> ArrWriter<'a> {
     }
 
     fn str(&mut self, val: &str) -> serde_json::Result<()> {
-        self.item(|out| serde_json::to_writer(out, val))
+        self.item(|out| opencode_kit::json::to_writer_dyn(out, val))
     }
 
     pub(crate) fn finish(self) {
@@ -397,7 +397,7 @@ pub(crate) fn write_slim_config_item(arr: &mut ArrWriter<'_>, is_doc: bool, kept
 /// preserving key insertion order inside plugin option values (`serde_json` `preserve_order`).
 fn write_slim_config(raw: &Value, out: &mut Vec<u8>) -> JsonResult {
     let Some(items) = raw.as_array() else {
-        return serde_json::to_writer(out, raw);
+        return opencode_kit::json::to_writer_dyn(out, raw);
     };
     let mut arr = ArrWriter::start(out);
     for entry in items {

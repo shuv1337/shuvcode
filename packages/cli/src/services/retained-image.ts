@@ -9,7 +9,7 @@ import path from "node:path"
 // so a process that must survive an installer keeps a second link to its own image while it
 // runs. Windows reuses process IDs quickly, so names carry a random suffix and only links of
 // processes that no longer exist are swept.
-const pattern = /^shuvcode-(?:service|upgrade)-(\d+)-[0-9a-f]+\.exe$/
+const pattern = /^shuvcode-(?:service|upgrade|client)-(\d+)-[0-9a-f]+\.exe$/
 
 /** Hold a second link to the running image in `directory` for the lifetime of the scope. */
 export const retain = Effect.fnUntraced(function* (directory: string, role: "service" | "upgrade") {

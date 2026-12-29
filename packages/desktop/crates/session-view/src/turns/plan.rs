@@ -1,10 +1,11 @@
 //! Immutable group metadata. Transcript borrows end at construction. Offsets are into
 //! the full plan even when the virtual list is showing just its rising suffix.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use opencode_kit::model::{NoticeKind, Outcome, ToolStatus};
+use opencode_kit::model::{NoticeKind, ToolStatus};
 
 use super::blocks::{has_open_thought, with_key};
 use super::view::{is_work, item_key, plan, step_foot, step_head};
@@ -17,7 +18,7 @@ use crate::timeline::group_hash::plan::Dependencies;
 use crate::tools::script::ScriptOutputMeta;
 
 pub(super) enum Heading {
-    Activity { activity: activity::Activity, script_failed: bool },
+    Activity(activity::Activity),
     Notice(NoticeHeading),
     Used(Label),
 }
@@ -25,11 +26,7 @@ pub(super) enum Heading {
 impl Heading {
     pub(super) fn new(steps: &[Step], named: Option<activity::Activity>) -> Self {
         if let Some(activity) = named {
-            let script_failed = steps.iter().any(|step| match step {
-                Step::Notice(n) => matches!(n.kind, NoticeKind::Job { script: Some(Outcome::Error), .. }),
-                _ => super::call(step).is_some_and(|c| c.script_failed()),
-            });
-            return Self::Activity { activity, script_failed };
+            return Self::Activity(activity);
         }
         // A live thought leaves the group and rejoins when it settles. Neither thoughts nor
         // commentary change which notice names the group. Calls and file changes do.
@@ -44,24 +41,24 @@ impl Heading {
 
     pub(super) fn text(&self) -> String {
         match self {
-            Self::Activity { activity, script_failed: true } => format!("{} · {}", activity.text(), crate::activity::script_notice::outcome_label(Outcome::Error)),
-            Self::Activity { activity, .. } => activity.text(),
+            Self::Activity(activity) => activity.text(),
             Self::Notice(n) => n.text(),
             Self::Used(l) => l.text(),
         }
     }
 
     fn bytes(&self) -> usize {
+        let cow = |s: &Cow<'_, str>| match s { Cow::Borrowed(_) => 0, Cow::Owned(o) => o.capacity() };
         let strings = |v: &Vec<String>| v.capacity() * size_of::<String>() + v.iter().map(String::capacity).sum::<usize>();
         let clauses = |v: &Vec<activity::Clause>| v.capacity() * size_of::<activity::Clause>()
-            + v.iter().map(|c| c.id.capacity() + c.text.capacity()).sum::<usize>();
+            + v.iter().map(|c| cow(&c.id) + c.text.capacity()).sum::<usize>();
         match self {
             Self::Notice(n) => n.title.len(),
             Self::Used(l) => l.title.len() + l.before.len() + l.between.len() + l.after.len() + l.text.len(),
-            Self::Activity { activity: a, .. } => a.verb.capacity() + a.main.capacity() + strings(&a.chips)
+            Self::Activity(a) => a.verb.capacity() + a.main.capacity() + strings(&a.chips)
                 + strings(&a.others) + strings(&a.other_chips) + a.other_chips_verb.as_ref().map_or(0, String::capacity)
                 + clauses(&a.main_clauses) + clauses(&a.other_clauses) + a.cars.capacity() * size_of::<activity::Car>()
-                + a.cars.iter().map(|c| c.id.capacity() + c.verb.capacity() + strings(&c.chips) + clauses(&c.clauses)).sum::<usize>(),
+                + a.cars.iter().map(|c| c.verb.capacity() + strings(&c.chips) + clauses(&c.clauses)).sum::<usize>(),
         }
     }
 }

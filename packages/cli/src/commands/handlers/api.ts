@@ -38,7 +38,7 @@ export default Runtime.handler(
     const headers = new Headers(Service.headers(endpoint))
     for (const header of input.header) {
       const index = header.indexOf(":")
-      if (index < 1) return yield* Effect.fail(new Error(`Invalid header, expected name:value: ${header}`))
+      if (index < 1) return yield* Effect.fail(new Error("Invalid header, expected name:value"))
       headers.set(header.slice(0, index).trim(), header.slice(index + 1).trim())
     }
     const body = Option.getOrUndefined(input.data)
@@ -64,7 +64,7 @@ export default Runtime.handler(
       }),
     )
     yield* Effect.tryPromise({
-      try: () => writeBody(response.body, process.stdout),
+      try: () => writeBody(response.body, process.stdout, process.stdout.isTTY === true),
       catch: (cause) =>
         new IncompleteOutputError({
           method: request.method,
@@ -93,9 +93,9 @@ export class IncompleteOutputError extends Schema.TaggedError<IncompleteOutputEr
 }
 
 // Write each chunk as it arrives so streaming responses such as `/api/event` show up before they end. A stream like that
-// never ends on its own, so stop reading once the reader goes away (`| head -1`); that is a clean end, while any other
-// output failure (a full disk) rejects. A slow reader pauses the response instead of buffering all of it here.
-export async function writeBody(body: ReadableStream<Uint8Array> | null, output: Writable) {
+// never ends on its own, so stop reading once the output closes (`| head -1`). A missing final newline is only added for a
+// terminal, so output redirected to a file or pipe (e.g. a `/api/fs/read` download) is written byte for byte.
+export async function writeBody(body: ReadableStream<Uint8Array> | null, output: Writable, newline = true) {
   if (!body) return
   const reader = body.getReader()
   const state = { failure: undefined as Error | undefined, pending: 0, closed: false, idle: () => {} }
@@ -128,7 +128,7 @@ export async function writeBody(body: ReadableStream<Uint8Array> | null, output:
       last = result.value[result.value.length - 1]
       if (!write(result.value) && !output.destroyed) await drained(output)
     }
-    if (!state.failure && last !== undefined && last !== 0x0a && output.writable) write(EOL)
+    if (newline && !state.failure && last !== undefined && last !== 0x0a && output.writable) write(EOL)
   } finally {
     // Also when the body failed: a queued write can still fail (EPIPE), and its `error` event, which follows the
     // write's callback, must reach the listener rather than go unhandled.

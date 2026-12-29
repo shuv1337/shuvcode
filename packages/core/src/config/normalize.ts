@@ -2,7 +2,7 @@ export * as ConfigNormalize from "./normalize.js"
 
 import { isDeepStrictEqual } from "node:util"
 import { isRecord } from "@opencode/util/record"
-import { Option, Schema, SchemaIssue, SchemaParser } from "effect"
+import { Option, Result, Schema, SchemaIssue } from "effect"
 import { Info } from "@opencode/schema/config"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { ConfigCommand } from "@opencode/schema/config/command"
@@ -54,6 +54,7 @@ const unsupportedExperimental = [
 const unsupportedProvider = ["id", "whitelist", "blacklist"] as const
 const unsupportedModel = ["release_date", "attachment", "reasoning", "temperature", "experimental"] as const
 const LegacyAutoupdate = Schema.Literals([true, false, "notify"])
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1()
 
 export function normalize(input: unknown): Result {
   if (!isRecord(input))
@@ -774,9 +775,9 @@ function decodeValue<S extends Schema.Codec<unknown, unknown, never, never>>(
   path: string[],
   diagnostics: Diagnostic[],
 ) {
-  const decoded = SchemaParser.decodeUnknownResult(schema, options)(value)
-  if (decoded._tag === "Success") return decoded.success
-  invalidSchema(path, diagnostics, decoded.failure)
+  const decoded = Schema.decodeUnknownResult(schema, options)(value)
+  if (Result.isSuccess(decoded)) return decoded.success
+  invalidSchema(path, diagnostics, decoded.failure.issue)
   return undefined
 }
 
@@ -786,9 +787,9 @@ function decodeEncoded<S extends Schema.Codec<unknown, unknown, never, never>>(
   path: string[],
   diagnostics: Diagnostic[],
 ) {
-  const decoded = SchemaParser.decodeUnknownResult(schema, options)(value)
-  if (decoded._tag === "Failure") {
-    invalidSchema(path, diagnostics, decoded.failure)
+  const decoded = Schema.decodeUnknownResult(schema, options)(value)
+  if (Result.isFailure(decoded)) {
+    invalidSchema(path, diagnostics, decoded.failure.issue)
     return undefined
   }
   const encoded = Schema.encodeUnknownOption(schema, options)(decoded.success)
@@ -868,7 +869,7 @@ function unsupportedIfPresent(value: Record<string, unknown>, key: string, path:
 
 function invalidSchema(path: string[], diagnostics: Diagnostic[], issue: SchemaIssue.Issue) {
   // Schema parsing does not retain input by default. Never opt into reportInput here: config contains credentials.
-  const errors = SchemaIssue.makeFormatterStandardSchemaV1()(issue).issues
+  const errors = formatIssue(issue).issues
   diagnostics.push({
     kind: "invalid",
     path,

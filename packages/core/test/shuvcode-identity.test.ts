@@ -310,7 +310,7 @@ describe("shuvcode fork identity", () => {
         }
         yield* hooks.trigger("session", "context", event)
         const rendered = event.system.map((part) => part.text).join("\n")
-        expect(rendered, `OptimizePlugin(${modelID})`).toContain(modelID === "trinity" ? "shuvcode" : "Shuvcode")
+        expect(rendered, `OptimizePlugin(${modelID})`).toContain("Shuvcode")
         assertCleanIdentityText(`OptimizePlugin(${modelID})`, rendered)
       }
 

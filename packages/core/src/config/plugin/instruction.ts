@@ -110,7 +110,7 @@ export const Plugin = define({
         source: string,
         paths: { start: string; root: string } | undefined,
       ) {
-        const expanded = source.startsWith("~/") ? path.join(global.home, source.slice(2)) : source
+        const expanded = FSUtil.expandHome(source, global.home)
         const options = { absolute: true, include: "file", dot: true } as const
         if (path.isAbsolute(expanded)) {
           // Keep literal directories working as before. When no literal parent exists, treat
@@ -255,7 +255,7 @@ export const Plugin = define({
               loaded.current.type === "available" ? loaded.current.files.map((item) => item.path) : "unavailable",
           })
         },
-        (effect, ..._args: [file?: string]) => lock.withPermit(effect),
+        (effect, _file?: string) => lock.withPermit(effect),
       )
 
       // Editor saves arrive as bursts of watcher events; settle before rescanning once. Subscribe

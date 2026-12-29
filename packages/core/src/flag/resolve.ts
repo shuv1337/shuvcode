@@ -44,18 +44,16 @@ export function resolve(input: {
       .map((item): [string, boolean] => (item.startsWith("-") ? [item.slice(1), false] : [item, true])),
   )
   const all = env.get(ConfigFlag.wildcard) === true
-  const experimental = input.entries.findLast(
-    (entry): entry is Document => entry.type === "document" && entry.info.experimental !== undefined,
-  )?.info.experimental
-  const allFlags =
+  const latest = (key: ConfigFlag.Key | "all_flags") =>
     input.entries.findLast(
-      (entry): entry is Document => entry.type === "document" && entry.info.experimental?.all_flags !== undefined,
-    )?.info.experimental?.all_flags === true
+      (entry): entry is Document => entry.type === "document" && entry.info.experimental?.[key] !== undefined,
+    )?.info.experimental?.[key]
+  const allFlags = latest("all_flags") === true
   return Record.map(ConfigFlag.registry, (_, key): State => {
     if (ConfigFlag.localOnly.has(key) && !onByDefault(input.channel)) return { enabled: false, source: "default" }
     const optInOnly = ConfigFlag.optInOnly.has(key)
     const override = env.get(key) ?? (all && !optInOnly ? true : undefined)
-    const configured = experimental?.[key] ?? (allFlags && !optInOnly ? true : undefined)
+    const configured = latest(key) ?? (allFlags && !optInOnly ? true : undefined)
     const [enabled, source]: [boolean, State["source"]] =
       override !== undefined
         ? [override, "env"]

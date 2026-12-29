@@ -61,6 +61,7 @@ const runnerNode = makeLocationNode({
     Effect.gen(function* () {
       const bus = yield* Bus.Service
       const store = yield* SessionStore.Service
+      const inbox = yield* SessionInbox.Service
       return SessionRunner.Service.of({
         drain: ({ sessionID: id }) =>
           (id === parentID
@@ -74,6 +75,8 @@ const runnerNode = makeLocationNode({
               })
             : Effect.gen(function* () {
                 if ((yield* store.context(id).pipe(Effect.orDie)).some((message) => message.type === "idle")) return
+                // Pending child prompts hold the completion report until the runner promotes them.
+                yield* inbox.promote(id, "input")
                 yield* Effect.promise(() => appendFile(path.join(root, "child-runs"), "run\n"))
                 if (phase === "prompted") yield* Deferred.await(releaseChild)
                 const messageID = SessionMessage.ID.create()
@@ -107,7 +110,7 @@ const runnerNode = makeLocationNode({
       })
     }),
   ),
-  deps: [Bus.node, SessionStore.node],
+  deps: [Bus.node, SessionStore.node, SessionInbox.node],
 })
 
 const subagentPluginSupervisor = makeLocationNode({

@@ -186,6 +186,7 @@ testEffect(
           instructions: "request instructions",
           previous_response_id: "resp_previous",
           access_programs: { cyber: "daybreak_red" },
+          accessPrograms: { cyber: "daybreak_red" },
           store: false,
           stream: true,
         },

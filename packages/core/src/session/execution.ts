@@ -1,13 +1,13 @@
 export * as SessionExecution from "./execution.js"
 
-import { Cause, Clock, Context, Effect, Exit, Layer, Option } from "effect"
+import { Cause, Clock, Context, Effect, Exit, Layer } from "effect"
 import { Bus } from "../bus.js"
 import { CodeModeJob } from "../codemode/job.js"
 import { Database } from "../database/database.js"
-import { Flag } from "../flag.js"
 import { Job } from "../job.js"
 import { Instance } from "../instance/service.js"
 import { SessionBackground } from "./background.js"
+import { SessionCompaction } from "./compaction.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionDoorbell } from "./doorbell.js"
 import { SessionEvent } from "./event.js"
@@ -190,15 +190,28 @@ export const layer = Layer.effect(
         Effect.suspend<void, never, never>(() =>
           holder.coordinator ? holder.coordinator.awaitIdle(sessionID) : Effect.void,
         ),
-      // SessionExecution is Global-scoped while Flag.Service is Location-scoped; resolve the predicate
-      // through the Session's Location. Tests without a Flag location default to the flag off.
-      subagentJoinEnabled: SubagentReport.subagentJoinEnabledFor(store, instances),
       pending: (sessionID) => SessionBackground.pendingInbox(db, store, sessionID),
     })
     yield* Effect.acquireRelease(
       jobs.onSettled(() => subagentReport.recheckAll()),
       (unsubscribe) => unsubscribe,
     )
+    // Stops the Session's background summary without booting an instance that holds none. Forked, so an interrupt
+    // never waits on an instance still booting, but only after reading the Session: a removal deletes it next.
+    const cancelCompaction = (sessionID: SessionSchema.ID) =>
+      Effect.gen(function* () {
+        const session = yield* store.get(sessionID)
+        if (!session) return
+        yield* Effect.gen(function* () {
+          if (instances.live && !(yield* instances.live(session))) return
+          yield* SessionCompaction.Service.use((compaction) => compaction.cancel(sessionID)).pipe(
+            instances.provide(session),
+          )
+        }).pipe(
+          Effect.ignoreCause({ log: "Warn", message: "Failed to stop background compaction" }),
+          Effect.forkIn(scope),
+        )
+      })
     // Why a Session's execution is being interrupted, read from the coordinator once it exists.
     let interruption: (sessionID: SessionSchema.ID) => InterruptReason | undefined = () => undefined
     const drain = Effect.fnUntraced(function* (
@@ -208,11 +221,6 @@ export const layer = Layer.effect(
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       const result = yield* Effect.gen(function* () {
-        const subagentJoin = Option.match(yield* Effect.serviceOption(Flag.Service), {
-          onNone: () => false,
-          onSome: (flags) => flags.current().subagent_join.enabled,
-        })
-        subagentReport.setJoin(sessionID, subagentJoin)
         return yield* SessionRunner.Service.use((runner) =>
           runner.drain({
             sessionID,
@@ -363,6 +371,7 @@ export const layer = Layer.effect(
           }),
         )
         .pipe(Effect.orDie)
+      yield* cancelCompaction(sessionID)
       if (stopped.resumable) yield* coordinator.poke(sessionID)
       yield* stopped.settled
       return stopped.interrupted

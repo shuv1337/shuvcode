@@ -27,6 +27,7 @@ process.env.NPM_CONFIG_AUDIT = "false"
 // Git Bash exports SHELL=/usr/bin/bash. Windows tests expect the platform default shell, PowerShell.
 if (process.platform === "win32") delete process.env.SHELL
 
+delete process.env.OPENCODE_FLAGS
 const temporary = path.join(home, "tmp")
 fs.mkdirSync(temporary)
 process.env.TMPDIR = temporary

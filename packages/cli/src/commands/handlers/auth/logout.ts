@@ -79,7 +79,7 @@ const logout = Effect.fn("cli.auth.logout.run")(function* (input: { target?: str
   // Credentials are global, so removal runs in the global config Location; its plugins must be loaded for a sign-in
   // method to revoke the credential remotely first.
   const global = yield* Global.Service
-  yield* waitForPlugins(client, global.config)
+  yield* waitForPlugins(client, global.config).pipe(Effect.ignore)
   yield* request((signal) => client.credential.remove({ credentialID: resolved.credentialID }, { signal })).pipe(
     Effect.tap(() => Effect.sync(() => progress.stop(`Removed account from ${resolved.integration.name}`))),
     Effect.tapCause(() => Effect.sync(() => progress.stop("Failed to remove credential", 1))),

@@ -161,7 +161,11 @@ describe("OAuth refresh safety", () => {
       yield* TestClock.adjust("30 seconds")
       expect(yield* Fiber.join(waiting)).toBeInstanceOf(Integration.AuthorizationError)
       expect((yield* credentials.get(credential.id))?.value).toEqual(credential.value)
-      expect(yield* integration.connection.resolve(connection(credential))).toMatchObject({ expires: now + 3_600_000 })
+      // The owner keeps the refresh alive for five minutes after callers time out.
+      yield* TestClock.adjust("5 minutes")
+      expect(
+        yield* integration.connection.resolve(connection(credential)).pipe(Effect.retry({ times: 1 })),
+      ).toMatchObject({ expires: now + 3_600_000 })
       expect(yield* Ref.get(calls)).toBe(2)
     }),
   )
@@ -292,6 +296,12 @@ located.effect("bounds a stuck integration refresh and allows a later attempt", 
           Effect.succeed(Credential.OAuth.make({ ...value, access: "new", expires: Number.MAX_SAFE_INTEGER })),
       }),
     )
-    expect(yield* services.a.connection.resolve(connection)).toMatchObject({ access: "new" })
+    // The stuck refresh stays locked for 5 minutes so a late rotated token is not lost; a later attempt runs once
+    // that lock is released. Releasing the file lock is real I/O, so a resolve made while it closes joins the
+    // stuck refresh and gets its timeout; the next one runs on its own.
+    yield* TestClock.adjust("5 minutes")
+    expect(yield* services.a.connection.resolve(connection).pipe(Effect.retry({ times: 1 }))).toMatchObject({
+      access: "new",
+    })
   }),
 )

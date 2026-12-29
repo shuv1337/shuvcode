@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { expect } from "bun:test"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Logger } from "effect"
 import { realpathSync, statSync } from "node:fs"
 import path from "node:path"
 import { RetainedImage } from "../src/services/retained-image"
@@ -15,8 +15,13 @@ windows("retain hard-links the running image for the scope and sweeps only links
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "shuvcode-retained-" })
     // pid 999999999 does not exist; pid 4 is System, alive but not openable (EPERM).
-    const kept = ["shuvcode-service-4-aa.exe", `shuvcode-service-${process.pid}-bb.exe`, "unrelated.exe"]
-    yield* Effect.forEach([...kept, "shuvcode-upgrade-999999999-cc.exe"], (name) =>
+    const kept = [
+      "shuvcode-service-4-aa.exe",
+      `shuvcode-service-${process.pid}-bb.exe`,
+      `shuvcode-client-${process.pid}-dd.exe`,
+      "unrelated.exe",
+    ]
+    yield* Effect.forEach([...kept, "shuvcode-upgrade-999999999-cc.exe", "shuvcode-client-999999999-ee.exe"], (name) =>
       fs.writeFileString(path.join(directory, name), name),
     )
     const image = statSync(realpathSync(process.execPath))
@@ -45,7 +50,20 @@ windows("retain tolerates a directory it cannot link into", () =>
   }),
 )
 
-windows("relocate moves only retained links out of a directory", () =>
+it.live("retain sweeps exited client links and keeps live ones", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "shuvcode-retained-" })
+    const kept = [`shuvcode-client-${process.pid}-aa.exe`, "unrelated.exe"]
+    yield* Effect.forEach([...kept, "shuvcode-client-999999999-bb.exe"], (name) =>
+      fs.writeFileString(path.join(directory, name), name),
+    )
+    yield* Effect.scoped(RetainedImage.retain(directory, "upgrade")).pipe(Effect.provide(Logger.layer([])))
+    expect((yield* fs.readDirectory(directory)).sort()).toEqual(kept.sort())
+  }),
+)
+
+it.live("relocate moves only retained links out of a directory", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "shuvcode-retained-" })
@@ -53,18 +71,18 @@ windows("relocate moves only retained links out of a directory", () =>
     const tmp = path.join(root, "tmp")
     yield* fs.makeDirectory(cache)
     yield* fs.writeFileString(path.join(cache, "shuvcode-upgrade-1-ab.exe"), "link")
+    yield* fs.writeFileString(path.join(cache, "shuvcode-client-2-cd.exe"), "link")
     yield* fs.writeFileString(path.join(cache, "models.json"), "{}")
     yield* RetainedImage.relocate(cache, tmp)
     expect(yield* fs.readDirectory(cache)).toEqual(["models.json"])
-    expect(yield* fs.readDirectory(tmp)).toEqual(["shuvcode-upgrade-1-ab.exe"])
+    expect((yield* fs.readDirectory(tmp)).sort()).toEqual(["shuvcode-client-2-cd.exe", "shuvcode-upgrade-1-ab.exe"])
   }),
 )
 
-it.live("installed accepts Shuvcode package-manager binaries only", () =>
+it.live("installed accepts package-manager and curl binaries only", () =>
   Effect.gen(function* () {
-    const home = path.join(path.sep, "home", "someone")
-    const original = process.execPath
-    yield* Effect.addFinalizer(() => Effect.sync(() => (process.execPath = original)))
+    const home =
+      process.platform === "win32" ? path.join("C:", "Users", "someone") : path.join(path.sep, "Users", "someone")
     const cases = [
       [
         path.join(home, ".bun", "install", "global", "node_modules", "shuvcode-windows-x64", "bin", "shuvcode.exe"),
@@ -75,10 +93,17 @@ it.live("installed accepts Shuvcode package-manager binaries only", () =>
       [path.join(home, "AppData", "Local", "Programs", "Shuvcode", "resources", "shuvcode.exe"), false],
       [path.join(home, "node_modules", "bun", "bin", "bun.exe"), false],
     ] as const
-    const results = cases.map(([executable]) => {
-      process.execPath = executable
-      return RetainedImage.installed()
-    })
+    const original = process.execPath
+    const results = (() => {
+      try {
+        return cases.map(([executable]) => {
+          process.execPath = executable
+          return RetainedImage.installed()
+        })
+      } finally {
+        process.execPath = original
+      }
+    })()
     expect(results).toEqual(cases.map(([, expected]) => expected))
   }),
 )

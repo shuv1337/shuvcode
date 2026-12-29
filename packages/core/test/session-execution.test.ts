@@ -68,12 +68,15 @@ import {
   Schema,
   Scope,
   Stream,
+  Duration,
 } from "effect"
 import { eq } from "drizzle-orm"
 import { testEffect } from "./lib/effect"
 import { noToolCalls } from "./lib/tool"
 
 import { SessionDoorbell } from "@opencode/core/session/doorbell"
+
+import { SessionCompaction } from "@opencode/core/session/compaction"
 
 const it = testEffect(
   AppNodeBuilder.build(
@@ -352,6 +355,37 @@ describe("SessionExecution lifecycle", () => {
       expect(yield* execution.interrupt(sessionID)).toBeFalse()
       expect(yield* execution.active).not.toContain(sessionID)
       expect(yield* execution.isActive(sessionID)).toBe(false)
+    }),
+  )
+
+  it.effect("stops the background summary of an idle Session when it is interrupted", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const sessionID = Session.ID.make("ses_idle_cancel_compaction")
+      yield* seedSessions(database, [sessionID])
+      const scope = yield* Scope.make()
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void))
+      const cancelled = yield* Deferred.make<Session.ID>()
+      // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion
+      const compaction = { cancel: (id: Session.ID) => Deferred.succeed(cancelled, id) } as unknown as
+        SessionCompaction.Interface
+      const context = yield* buildExecution(
+        scope,
+        () => Effect.void,
+        undefined,
+        undefined,
+        undefined,
+        Layer.succeed(SessionCompaction.Service, compaction),
+        // Kept built after the turn, as a Location still writing a background summary is.
+        { idleTimeToLive: "1 minute" },
+      )
+      const execution = Context.get(context, SessionExecution.Service)
+      yield* execution.resume(sessionID)
+      yield* execution.awaitIdle(sessionID)
+
+      // The summary outlives the turn that started it, so the Session is idle while it still runs.
+      expect(yield* execution.interrupt(sessionID)).toBeFalse()
+      expect(yield* Deferred.await(cancelled).pipe(Effect.timeout("1 second"))).toBe(sessionID)
     }),
   )
 
@@ -2187,13 +2221,13 @@ describe("SessionRestart background recovery", () => {
       yield* Context.get(context, SessionRestart.Service).resumeSuspendedSessions
       yield* Deferred.await(parentWoken)
 
-      // Replay uses the snapshot even though the shell is no longer running.
+      // Joined replay ignores the legacy outstanding snapshot even though the shell is no longer running.
       expect(drained).toEqual([parent])
       expect(yield* SessionInbox.list(database.db, parent)).toMatchObject([
         {
           type: "synthetic",
           payload: {
-            text: `<background-result kind="subagent" sessionID="${child}" state="running" description="Outbox inspection">\nStarted tests\n\nBackground work still running:\n- shell (sh_1): bun test\n</background-result>`,
+            text: `<background-result kind="subagent" sessionID="${child}" state="completed" description="Outbox inspection">\nStarted tests\n</background-result>`,
             metadata: { source: "subagent", childID: child, agent: "explore", state: "completed" },
           },
         },
@@ -3018,6 +3052,8 @@ function buildExecution(
   restart?: {
     // Defaults to full_codemode on, as the locations that save durable data run.
     readonly flagOverrides?: string
+    // How long a Location stays built after its last use. Defaults to none: it closes at once.
+    readonly idleTimeToLive?: Duration.Input
   },
 ) {
   return Effect.gen(function* () {
@@ -3062,6 +3098,7 @@ function buildExecution(
             shell ? Layer.succeed(Shell.Service, shell) : Layer.empty,
             extra ?? Layer.empty,
           ) as unknown as Layer.Layer<LocationServices, FileSystem.DirectoryNotFoundError>,
+        { idleTimeToLive: restart?.idleTimeToLive },
       ),
     )
     return yield* Layer.buildWithScope(

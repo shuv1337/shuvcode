@@ -61,6 +61,8 @@ const INTEGRATION_PRIORITY: Record<string, number> = {
   google: 7,
 }
 
+const SEARCH_TERMS: Record<string, string[]> = { "google-ai-plan": ["antigravity", "agy", "gemini"] }
+
 type ConnectMethod = Exclude<IntegrationInfo["methods"][number], { type: "env" }>
 type IntegrationAttempt = IntegrationOauthConnectOutput["data"]
 type CommandAttempt = IntegrationCommandConnectOutput["data"]
@@ -146,7 +148,7 @@ export function DialogIntegration(
         title: integration.name,
         value: integration.id,
         // Matches the ID too, so "google" finds the Google integration that shows as "Gemini API key".
-        searchText: integration.id,
+        searchText: [integration.id, ...(SEARCH_TERMS[integration.id] ?? [])].join(" "),
         description: methods.length === 0 ? "Environment only" : undefined,
         footer: status ? "Sign in required →" : connectionSummary(integration) || undefined,
         footerColor: status ? theme.text.feedback.warning.base : undefined,
@@ -1389,7 +1391,18 @@ async function externalAnswer(
   }
 }
 
-async function connected(
+function syncCatalog(location: LocationRef, data: ReturnType<typeof useData>) {
+  data.location.integration.invalidate(location)
+  data.location.model.invalidate(location)
+  data.location.provider.invalidate(location)
+  return Promise.all([
+    data.location.integration.sync(location),
+    data.location.model.sync(location),
+    data.location.provider.sync(location),
+  ])
+}
+
+function notifyConnected(
   integration: IntegrationInfo,
   location: LocationRef,
   data: ReturnType<typeof useData>,
@@ -1397,14 +1410,6 @@ async function connected(
   toast: ReturnType<typeof useToast>,
   onConnected?: OnIntegrationConnected,
 ) {
-  data.location.integration.invalidate(location)
-  data.location.model.invalidate(location)
-  data.location.provider.invalidate(location)
-  await Promise.all([
-    data.location.integration.sync(location),
-    data.location.model.sync(location),
-    data.location.provider.sync(location),
-  ])
   // Says who signed in. A connection nothing named is labeled after the integration, which the message already says.
   const before = new Set(credentialConnections(integration).map((connection) => connection.id))
   const updated = data.location.integration
@@ -1421,6 +1426,18 @@ async function connected(
     return
   }
   dialog.clear()
+}
+
+async function connected(
+  integration: IntegrationInfo,
+  location: LocationRef,
+  data: ReturnType<typeof useData>,
+  dialog: ReturnType<typeof useDialog>,
+  toast: ReturnType<typeof useToast>,
+  onConnected?: OnIntegrationConnected,
+) {
+  await syncCatalog(location, data)
+  notifyConnected(integration, location, data, dialog, toast, onConnected)
 }
 
 function locationQuery(location: LocationRef) {
