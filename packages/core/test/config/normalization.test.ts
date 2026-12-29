@@ -390,7 +390,7 @@ describe("ConfigNormalize", () => {
       {
         kind: "invalid",
         path: ["providers", "local"],
-        message: "skipped malformed recognized value (invalid field models.some-model.variants)",
+        message: "Skipped invalid setting: models.some-model.variants: Expected array",
       },
     ])
   })

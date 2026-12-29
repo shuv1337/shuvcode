@@ -105,6 +105,7 @@ test("run --fork --title titles the fork, not its parent", async () => {
       requests.push({ method: request.method, path: url.pathname, body: text ? JSON.parse(text) : undefined })
       if (url.pathname === "/api/info")
         return Response.json({ version: "test", pid: 0, urls: [], paths: { tmp: directory.path } })
+      if (url.pathname === "/api/config") return Response.json([])
       if (request.method === "GET" && url.pathname === "/api/location") return Response.json(location)
       if (request.method === "GET" && url.pathname === "/api/session/ses_old")
         return Response.json({ data: session("ses_old") })

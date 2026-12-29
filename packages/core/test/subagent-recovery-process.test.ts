@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import os from "node:os"
 import path from "node:path"
 import { tmpdir } from "./fixture/tmpdir"
 
@@ -28,6 +29,8 @@ describe("confirmed subagent recovery after process death", () => {
       await using dir = await tmpdir("opencode-subagent-recovery-")
       const env = {
         ...process.env,
+        // Reuse transpiled modules across phases while keeping each database and app cache isolated.
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(os.tmpdir(), "opencode-test-transpiler-cache"),
         HOME: dir.path,
         XDG_CONFIG_HOME: path.join(dir.path, "config"),
         XDG_DATA_HOME: path.join(dir.path, "data"),
@@ -35,25 +38,28 @@ describe("confirmed subagent recovery after process death", () => {
         XDG_CACHE_HOME: path.join(dir.path, "cache"),
         OPENCODE_CHANNEL: "latest",
       }
+      let readySeen = false
       const seed = Bun.spawn([process.execPath, fixture, "seed", dir.path, phase], {
         cwd: import.meta.dir,
         env,
         stdout: "pipe",
         stderr: "pipe",
+        // Leave 10s of the 30s test budget for recovery and room for cleanup.
+        timeout: 18_000,
+        ipc(message, child) {
+          if (message !== phase) return
+          readySeen = true
+          child.kill("SIGKILL")
+        },
       })
-      let readySeen = false
-      try {
-        const ready = path.join(dir.path, "ready")
-        const until = Date.now() + 8000
-        while (!(await Bun.file(ready).exists()) && Date.now() < until && seed.exitCode === null) await Bun.sleep(20)
-        readySeen = await Bun.file(ready).exists()
-      } finally {
-        if (seed.exitCode === null) seed.kill("SIGKILL")
-        await seed.exited
-      }
+      const [stdout, stderr] = await Promise.all([
+        new Response(seed.stdout).text(),
+        new Response(seed.stderr).text(),
+        seed.exited,
+      ])
       if (!readySeen)
         throw new Error(
-          `Seed failed before ready (exit=${seed.exitCode} signal=${seed.signalCode}): stdout=${await new Response(seed.stdout).text()} stderr=${await new Response(seed.stderr).text()}`,
+          `Seed failed before ready (exit=${seed.exitCode} signal=${seed.signalCode}): stdout=${stdout} stderr=${stderr}`,
         )
 
       const recovery = Bun.spawnSync({

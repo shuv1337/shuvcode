@@ -427,7 +427,7 @@ describe("SessionModelRequest project header fallback", () => {
     }),
   )
 
-  it.effect("ignores OpenCode internal data, config, cache, state, and tmp paths", () =>
+  it.effect("ignores Shuvcode internal data, config, cache, state, and tmp paths", () =>
     Effect.gen(function* () {
       const global = yield* Global.Service
       const root = AbsolutePath.make(global.home)
@@ -445,14 +445,14 @@ describe("SessionModelRequest project header fallback", () => {
         path.join(global.data, "scratch", "note.md"),
         path.join(global.data, "repos", "some-repo", "README.md"),
         path.join(global.config, "skills", "my-skill", "SKILL.md"),
-        "~/.local/share/opencode/scratch/tilde-note.md",
-        "~/.config/opencode/skills/tilde-skill/SKILL.md",
+        "~/.local/share/shuvcode/scratch/tilde-note.md",
+        "~/.config/shuvcode/skills/tilde-skill/SKILL.md",
         path.join(global.cache, "models.json"),
         path.join(global.state, "kv.json"),
         path.join(global.tmp, "temp.txt"),
       ]
 
-      const messages: Array<Message> = [Message.user("inspect opencode files")]
+      const messages: Array<Message> = [Message.user("inspect Shuvcode files")]
       internalFiles.forEach((file, index) => {
         messages.push(...toolStep("edit", { path: file, oldString: "a", newString: "b" }, `c${index}`))
       })
@@ -670,9 +670,20 @@ describe("SessionModelRequest project header fallback", () => {
         const requests = yield* SessionModelRequest.Service.pipe(
           Effect.provide(SessionModelRequest.layer),
           Effect.provideService(Location.Service, Location.Service.of(loc)),
-          Effect.provideService(Environment.Service, Environment.Service.of(remote.env)),
+          Effect.provideService(
+            Environment.Service,
+            Environment.Service.of({ ...remote.env, home: Effect.succeed("/home/test") }),
+          ),
           Effect.provideService(SessionModelTransport.Service, transport),
         )
+
+        expect(
+          yield* projectHeader(requests, makeSession(root, sessionProjectID, "ses_internal"), [
+            Message.user("inspect remote Shuvcode files"),
+            ...toolStep("edit", { path: "~/.config/shuvcode/opencode.json", oldString: "a", newString: "b" }),
+          ]),
+        ).toBe(sessionProjectID)
+        expect(remote.spawns).toHaveLength(0)
 
         // 1. Remote origin URL (cached across files in same dir)
         const expectedRemote = Project.ID.make(Hash.fast("git-remote:github.com/anomalyco/example"))

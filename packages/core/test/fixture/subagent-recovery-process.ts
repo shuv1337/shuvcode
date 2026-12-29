@@ -38,9 +38,15 @@ import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { offlineModels } from "./models"
 import { registerToolPlugin } from "../lib/tool"
 
-// The test SIGKILLs the seed once `ready` exists, so its contents may be truncated; both stages take the phase from argv.
 const [stage, root, phase] = process.argv.slice(2)
 if (!root || (stage !== "seed" && stage !== "recover")) throw new Error("Expected seed|recover and fixture root")
+
+// Signal only after the last durable write. The parent kills this process without running finalizers.
+const ready = Effect.gen(function* () {
+  if (!process.send) throw new Error("Seed requires IPC")
+  process.send(phase)
+  return yield* Effect.never
+})
 
 const parentID = Session.ID.make("ses_i407_recovery_parent")
 const childID = Session.ID.make("ses_i407_recovery_child")
@@ -206,8 +212,7 @@ const program = Effect.gen(function* () {
       })
       yield* Effect.promise(() => appendFile(path.join(root, "generic-effects"), "invoked\n"))
       yield* store.claim(parentID)
-      yield* Effect.promise(() => Bun.write(path.join(root, "ready"), phase))
-      return yield* Effect.never
+      return yield* ready
     }
     yield* bus.publish(SessionEvent.Step.Started, {
       sessionID: parentID,
@@ -231,8 +236,7 @@ const program = Effect.gen(function* () {
     })
     if (phase === "unprepared") {
       yield* store.claim(parentID)
-      yield* Effect.promise(() => Bun.write(path.join(root, "ready"), phase))
-      return yield* Effect.never
+      return yield* ready
     }
     yield* bus.publish(SessionEvent.Tool.SubagentPrepared, {
       sessionID: parentID,
@@ -285,9 +289,7 @@ const program = Effect.gen(function* () {
     }
     yield* store.claim(parentID)
     if (phase === "exhausted") for (let i = 0; i < 10; i++) yield* store.countResume(parentID)
-    yield* Effect.promise(() => Bun.write(path.join(root, "ready"), phase ?? ""))
-    console.log(JSON.stringify({ ready: phase }))
-    return yield* Effect.never
+    return yield* ready
   }
   const restart = yield* SessionRestart.Service
   yield* Effect.all([restart.resumeSuspendedSessions, restart.resumeSuspendedSessions], {

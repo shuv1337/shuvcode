@@ -202,7 +202,7 @@ describe("experimental.artifacts service and tools", () => {
         const snap = yield* registry.snapshot()
         const listings = snap.codeModeCatalog ? codeModeListings(snap.codeModeCatalog) : []
         expect(listings.map((item) => item.path)).toEqual(expect.arrayContaining(toolPaths))
-        for (const name of ["opencode.artifact_create", "opencode.artifact_update"]) {
+        for (const name of ["shuvcode.artifact_create", "shuvcode.artifact_update"]) {
           expect(listings.find((item) => item.path === name)?.line).toContain(
             "Link the artifact in your reply as [title](url).",
           )
