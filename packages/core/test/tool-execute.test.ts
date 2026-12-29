@@ -1179,7 +1179,7 @@ describe("Code Mode opencode:// fetch", () => {
         method: "POST",
         url: "http://opencode.local/api/session",
         directory: encodeURIComponent("/custom/dir"),
-        body: JSON.stringify({ title: "demo" }),
+        body: JSON.stringify({ title: "demo", parentID: context.sessionID }),
       },
       {
         method: "GET",

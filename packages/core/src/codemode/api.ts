@@ -24,6 +24,9 @@ export const node = makeGlobalNode({
 
 export const origin = "http://opencode.local"
 
+/** Carries the calling session ID to the server's internal `opencode://` gate; scripts cannot set it. */
+export const sessionHeader = "x-opencode-codemode-session"
+
 /**
  * Curated OpenCode API endpoints exposed to `opencode://` and documented in `skill://opencode/api.md`, as
  * `METHOD /path`. A trailing `*` matches the path itself or any child segment; `/*` matches only child segments.
