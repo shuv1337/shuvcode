@@ -2,6 +2,7 @@ use super::{Event, Phase, SLOT, end, now, step};
 use crate::App;
 use opencode_ui::dialog::TITLE;
 use opencode_ui::palette::{Pal, kit};
+use opencode_ui::scroller::scroller;
 use opencode_ui::widgets::{
     BODY, BODY_MED, DialogKind, DialogSize, Fit, button, dialog_card, dialog_window, sized_modal,
 };
@@ -46,9 +47,7 @@ pub(super) fn render(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         .child(guidance.font(BODY).wrap());
     let body = col()
         .w_full()
-        .padding(20.0)
         .gap(12.0)
-        .child(text("Confirm remote support").font(TITLE).color(p.text))
         .child(
             text(review.hostname.clone())
                 .font(TextStyle::new(14.0, 500.0).mono().lh(20.0))
@@ -74,6 +73,10 @@ pub(super) fn render(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 .wrap(),
         )
         .child(verification);
+    let viewport = col().w_full().shrink().min_h(0.0);
+    let review_scroll = scroller("rmm-review")
+        .always_visible()
+        .build::<App>(p, viewport, body);
     let deny = button("Deny", ButtonVariant::Neutral)
         .on_press(end::cancel)
         .build(k)
@@ -97,7 +100,11 @@ pub(super) fn render(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         .role("dialog")
         .label("Confirm remote support")
         .modal_tx(true, end::cancel)
-        .child(body.child(actions));
+        .padding(20.0)
+        .gap(12.0)
+        .child(text("Confirm remote support").font(TITLE).color(p.text))
+        .child(review_scroll)
+        .child(actions);
     sized_modal(
         "rmm",
         p,
