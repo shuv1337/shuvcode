@@ -14,7 +14,7 @@ pub(crate) use helper::finish_quit;
 use opencode_kernel::{AppOverlays, KernelBuilder, OverlayRegistration, Slot};
 use opencode_kit::servers::ServerKey;
 use protocol::{Message, Request, Review};
-use rune::{TextEdit, Tx};
+use rune::Tx;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -34,7 +34,6 @@ struct Flow {
     panels: std::collections::HashMap<String, ServerKey>,
     permit: Option<Permit>,
     phase: Phase,
-    input: TextEdit,
 }
 
 #[derive(Default)]
@@ -254,15 +253,12 @@ fn step(s: &mut App, event: Event, tx: &mut Tx) {
             flow.phase = Phase::Inspecting { bridge, until }
         }
         (Phase::Inspecting { bridge, .. }, Event::Inspected(review)) => {
-            flow.input = TextEdit::default();
             flow.phase = Phase::Asking { bridge, review };
             AppOverlays::on_overlay_opened(s, ID, tx.focused().map(str::to_owned));
-            tx.focus("rmm-cancel", false);
+            tx.focus("rmm-deny", false);
         }
         (Phase::Asking { mut bridge, review }, Event::Approved) => {
-            if review.allows(&flow.input.text, now())
-                && bridge.write("confirm", Some(&review)).is_some()
-            {
+            if review.allows(now()) && bridge.write("confirm", Some(&review)).is_some() {
                 flow.phase = Phase::Submitting {
                     bridge,
                     hostname: review.hostname,
