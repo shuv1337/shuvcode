@@ -43,17 +43,8 @@ impl Review {
             && (1..=120).contains(&self.expires_at.saturating_sub(now))
     }
 
-    pub fn typed(&self) -> bool {
-        // Fail closed for new actions and any new scope on an otherwise familiar action.
-        !matches!(self.action.as_str(), "summon" | "terminal")
-            || !matches!(
-                self.scope.as_str(),
-                "read" | "read-only" | "observe" | "terminal"
-            )
-    }
-
-    pub fn allows(&self, input: &str, now: u64) -> bool {
-        !self.device_key_changed && self.valid(now) && (!self.typed() || input == self.hostname)
+    pub fn allows(&self, now: u64) -> bool {
+        !self.device_key_changed && self.valid(now)
     }
 }
 
