@@ -71,9 +71,18 @@ export async function stageDesktopAsset(
   return { name: asset.name, file, sha256, source }
 }
 
-/** Checks every checksum, the macOS release identity and the Windows installer format. */
-export async function verifyDesktopAssets(input: Release & { readonly directory: string }) {
-  const assets = desktopAssets(input)
+/** Verify the full release unless a PR explicitly selects its build targets. */
+export async function verifyDesktopAssets(
+  input: Release & { readonly directory: string; readonly targets?: readonly string[] },
+) {
+  const all = desktopAssets(input)
+  const targets = input.targets
+  const assets = targets ? all.filter((asset) => targets.includes(asset.target)) : all
+  // Each asset appears once, so unknown and repeated targets both leave the selection short.
+  if (targets && (!targets.length || assets.length !== targets.length))
+    throw new Error(
+      `Invalid Desktop targets: expected a nonempty, unique subset of ${all.map((asset) => asset.target).join(", ")}`,
+    )
   const problems = (
     await Promise.all(
       assets.map(async (asset) => {
@@ -140,7 +149,9 @@ if (import.meta.main) {
     const names = desktopAssets(release).map((asset) => asset.name)
     if (list && names.length > 0) console.log(names.join("\n"))
     if (directory) {
-      const verified = await verifyDesktopAssets({ ...release, directory })
+      const flags = process.argv.filter((arg) => arg === "--targets" || arg.startsWith("--targets="))
+      if (flags.length > 1 || flags[0] === "--targets") throw new Error("Specify --targets=<target,...> once")
+      const verified = await verifyDesktopAssets({ ...release, directory, targets: option("targets")?.split(",") })
       console.log(
         verified.length > 0
           ? `Verified ${verified.join(", ")}`
@@ -156,7 +167,7 @@ if (import.meta.main) {
     const packed = option("packed")
     if (!outdir || !target || !packed)
       throw new Error(
-        "Usage: bun script/desktop-release.ts --target=<target> --packed=<directory> --outdir=<directory> | --list | --verify=<directory>",
+        "Usage: bun script/desktop-release.ts --target=<target> --packed=<directory> --outdir=<directory> | --list | --verify=<directory> [--targets=<target,...>]",
       )
 
     const staged = await stageDesktopAsset({ ...release, target, packed, outdir })

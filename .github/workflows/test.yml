@@ -1,15 +1,12 @@
 name: test
 
-# The full suite gates releases: publish.yml calls it before publishing, and a pushed v* tag runs
-# it too. Pull requests run it only when they are sync or release PRs (title starting with
-# `chore(sync)` or `chore(release)`, or the `upstream-sync` label) or carry the opt-in `full-tests`
-# label, so publish never finds their failures first. Every pull request gets typecheck.yml.
+# publish.yml calls the full suite before publishing. It can also run manually.
+# On PR open, new commits or reopen, run it for `chore(sync)` and `chore(release)` titles
+# or the `upstream-sync` and `full-tests` labels. Title and label changes take effect on
+# the next push or reopen. Every pull request gets typecheck.yml.
 on:
-  push:
-    tags:
-      - "v*"
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened]
   workflow_call:
   workflow_dispatch:
 
@@ -17,10 +14,6 @@ concurrency:
   # Only pull requests share a group, so a release's suite is never cancelled by another run. Under
   # workflow_call `github` is the caller's (publish.yml runs on workflow_dispatch), and the `test-`
   # prefix keeps this group apart from the caller's.
-  #
-  # Every event on a gated PR restarts its suite, description edits and unrelated labels included.
-  # Skipping those events would hide results: a PR's checks and branch protection use only the
-  # newest `unit` and `e2e` check runs, and a skipped run would replace the suite before it.
   group: ${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.pull_request.number) || format('test-run-{0}', github.run_id) }}
   cancel-in-progress: true
 

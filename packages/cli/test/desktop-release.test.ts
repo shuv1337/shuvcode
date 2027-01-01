@@ -246,6 +246,39 @@ test("reads the release as the publish scripts do, and plans nothing it cannot n
   expect(() => desktopAssets({ version: "0.0.0-latest-42", channel: "latest" })).toThrow("must be versioned")
 })
 
+it.live("verifies the PR targets without macOS but still requires macOS for a release", () =>
+  Effect.gen(function* () {
+    const test = yield* workspace
+    const targets = ["linux-x64", "linux-arm64", "windows-x64"]
+    const input = { ...release, directory: test.outdir }
+    yield* test.fs.writeFileString(path.join(test.packed, "desktop.AppImage"), "app")
+    yield* test.fs.writeFile(path.join(test.packed, "desktop-windows-x64-setup.exe"), windowsSetup())
+    yield* Effect.promise(async () => {
+      await Promise.all(
+        targets.map((target) => stageDesktopAsset({ ...release, target, packed: test.packed, outdir: test.outdir })),
+      )
+      const script = path.join(import.meta.dir, "../script/desktop-release.ts")
+      const result = await $`${process.execPath} ${script} --verify=${test.outdir} --targets=${targets.join(",")}`
+        .env({ ...process.env, OPENCODE_VERSION: version, OPENCODE_CHANNEL: release.channel })
+        .quiet()
+      expect(result.text().trim()).toBe(`Verified ${names[0]}, ${names[1]}, ${names[3]}`)
+      await expect(verifyDesktopAssets(input)).rejects.toThrow(`${names[2]} is missing or empty`)
+    })
+    yield* test.fs.remove(path.join(test.outdir, names[1]))
+    yield* Effect.promise(async () => {
+      await expect(verifyDesktopAssets({ ...input, targets })).rejects.toThrow(`${names[1]} is missing or empty`)
+    })
+  }),
+)
+
+test("rejects empty, unknown and duplicate Desktop verification targets", async () => {
+  for (const targets of [[], [""], ["linux-x64", ""], ["linux-x64", "other"], ["linux-x64", "linux-x64"]]) {
+    await expect(verifyDesktopAssets({ ...release, directory: ".", targets })).rejects.toThrow(
+      "Invalid Desktop targets",
+    )
+  }
+})
+
 it.live("verifies that a directory holds every asset of the release, intact", () =>
   Effect.gen(function* () {
     const test = yield* workspace

@@ -2,8 +2,6 @@ name: hygiene
 
 on:
   pull_request:
-  push:
-    branches: [integration-v2]
 
 concurrency:
   group: hygiene-${{ github.ref }}

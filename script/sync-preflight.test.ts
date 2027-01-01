@@ -67,8 +67,8 @@ describe("sync preflight", () => {
     for (const changed of [
       text.replace("shuvcode-desktop-darwin-arm64", "other"),
       text.replace("build-darwin-release:", "other:"),
-      text.replace("build-desktop, build-darwin-pr", "build-desktop"),
-      text.replace("macos-15", "ubuntu-latest"),
+      text.replace("needs: [build-desktop]", "needs: [plan]"),
+      text.replace("--targets=linux-x64,linux-arm64,windows-x64", "--targets=linux-x64"),
       text.replace("desktop-macos.sh --nomac", "other.sh --nomac"),
     ]) {
       expect(desktopReleaseWired(changed, publish)).toBe(false)
@@ -86,6 +86,7 @@ describe("sync preflight", () => {
     expect(desktopReleaseWired(text, publish.replace("default: true", "default: false"))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("- build-desktop", ""))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace("--verify=", "--unused="))).toBe(false)
+    expect(desktopReleaseWired(text, publish.replace(/--verify=.*/, "$& --targets=linux-x64"))).toBe(false)
     expect(desktopReleaseWired(text, publish.replace(/(  publish:[\s\S]+?)--verify=/, "$1--unused="))).toBe(false)
   })
 
@@ -147,7 +148,7 @@ describe("sync preflight", () => {
       desktop.replace("--timeout 2400", "--timeout 3000"),
       desktop.replace("desktop-macos.sh --nomac", "desktop-macos.sh"),
       desktop.replace("NOMAC_NO_AUTO_UPDATE:", "OTHER: ${{ secrets.OTHER }}\n          NOMAC_NO_AUTO_UPDATE:"),
-      desktop.replace("  build-darwin-pr:", "  build-darwin-pr:\n    environment: fork-release"),
+      desktop.replace("  verify-desktop:", "  verify-desktop:\n    environment: fork-release"),
       desktop.replace("ref: ${{ github.sha }}", "ref: main"),
     ]) {
       expect(signingBoundaryWired(changed, smoke, publish, signer)).toBe(false)
