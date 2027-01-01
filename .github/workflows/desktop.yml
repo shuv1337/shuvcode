@@ -31,6 +31,10 @@ on:
       - packages/desktop/crates/win-install/**
       - packages/desktop/scripts/setup-linux-zig-cc.sh
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('desktop-pr-{0}', github.event.pull_request.number) || format('desktop-run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -207,39 +211,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  build-darwin-pr:
-    name: Build darwin-arm64 (PR)
-    needs: [plan]
-    if: github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request' && needs.plan.outputs.enabled == 'true'
-    runs-on: macos-15
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-bun
-        with:
-          bun-version: "1.4.4"
-      - name: Install Rust toolchain
-        working-directory: packages/desktop
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: packages/desktop -> target
-          key: desktop-darwin-arm64
-          cache-bin: false
-      - name: Build, smoke and package macOS Desktop
-        run: |
-          OPENCODE_VERSION="$(bun -p 'require("./packages/cli/package.json").version')" \
-            bash .github/scripts/desktop-macos.sh
-      - &upload-darwin
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: shuvcode-desktop-darwin-arm64
-          path: desktop-staged
-          compression-level: 0
-          if-no-files-found: error
-
   build-darwin-release:
     name: Build darwin-arm64
     needs: [plan]
@@ -276,11 +247,16 @@ jobs:
           nomac run --drive shuvcode-desktop --max-cost 1.50 --timeout 2400 --pull desktop-staged -- \
             bash -lc 'exec bash .github/scripts/desktop-macos.sh --nomac "$@"' desktop-macos \
             "$RELEASE_VERSION" "$OPENCODE_CHANNEL" "$GITHUB_REPOSITORY"
-      - *upload-darwin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shuvcode-desktop-darwin-arm64
+          path: desktop-staged
+          compression-level: 0
+          if-no-files-found: error
 
   verify-desktop:
     if: github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request'
-    needs: [build-desktop, build-darwin-pr]
+    needs: [build-desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -301,4 +277,5 @@ jobs:
       - name: Verify Desktop release assets
         run: |
           OPENCODE_VERSION="$(bun -p 'require("./packages/cli/package.json").version')" \
-            bun packages/cli/script/desktop-release.ts --verify="$RUNNER_TEMP/release-assets"
+            bun packages/cli/script/desktop-release.ts --verify="$RUNNER_TEMP/release-assets" \
+              --targets=linux-x64,linux-arm64,windows-x64

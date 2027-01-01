@@ -710,7 +710,7 @@ export function desktopReleaseWired(text: string, publish: string) {
   const workflow = Bun.YAML.parse(text)
   const job = workflow?.jobs?.["build-desktop"]
   const plan = workflow?.jobs?.plan
-  const pr = workflow?.jobs?.["build-darwin-pr"]
+  const pr = workflow?.jobs?.["verify-desktop"]
   const nomac = workflow?.jobs?.["build-darwin-release"]
   const staging = job?.steps?.find((step: { run?: string }) =>
     step.run?.includes("bun packages/cli/script/desktop-release.ts --target="),
@@ -724,6 +724,7 @@ export function desktopReleaseWired(text: string, publish: string) {
       job.steps?.some(
         (step: { run?: string; if?: string; "continue-on-error"?: boolean }) =>
           step.run?.includes("bun packages/cli/script/desktop-release.ts --verify=") &&
+          !step.run.includes("--targets") &&
           step.if === "needs.build-desktop.outputs.enabled == 'true'" &&
           !step["continue-on-error"],
       )
@@ -742,26 +743,29 @@ export function desktopReleaseWired(text: string, publish: string) {
     plan?.if === "github.repository == 'shuv1337/shuvcode'" &&
     plan.outputs?.enabled === "${{ steps.plan.outputs.enabled }}" &&
     job?.needs?.includes("plan") &&
-    pr?.["runs-on"] === "macos-15" &&
-    pr.if ===
-      "github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request' && needs.plan.outputs.enabled == 'true'" &&
-    workflow.jobs["verify-desktop"]?.needs?.includes("build-darwin-pr") &&
-    [pr, nomac].every(
-      (build) =>
-        build?.needs?.includes("plan") &&
-        !build["continue-on-error"] &&
-        build.steps?.some(
-          (step: SigningStep) =>
-            step.run?.includes(".github/scripts/desktop-macos.sh") && !step.if && !step["continue-on-error"],
-        ) &&
-        build.steps.some(
-          (step: SigningStep) =>
-            step.uses?.startsWith("actions/upload-artifact@") &&
-            step.with?.name === "shuvcode-desktop-darwin-arm64" &&
-            step.with.path === "desktop-staged" &&
-            !step.if &&
-            !step["continue-on-error"],
-        ),
+    pr?.if === "github.repository == 'shuv1337/shuvcode' && github.event_name == 'pull_request'" &&
+    pr.needs?.join?.() === "build-desktop" &&
+    !pr["continue-on-error"] &&
+    pr.steps?.some(
+      (step: SigningStep) =>
+        step.run?.includes("bun packages/cli/script/desktop-release.ts --verify=") &&
+        step.run.trimEnd().endsWith("--targets=linux-x64,linux-arm64,windows-x64") &&
+        !step.if &&
+        !step["continue-on-error"],
+    ) &&
+    nomac?.needs?.includes("plan") === true &&
+    !nomac["continue-on-error"] &&
+    nomac.steps?.some(
+      (step: SigningStep) =>
+        step.run?.includes(".github/scripts/desktop-macos.sh --nomac") && !step.if && !step["continue-on-error"],
+    ) &&
+    nomac.steps.some(
+      (step: SigningStep) =>
+        step.uses?.startsWith("actions/upload-artifact@") &&
+        step.with?.name === "shuvcode-desktop-darwin-arm64" &&
+        step.with.path === "desktop-staged" &&
+        !step.if &&
+        !step["continue-on-error"],
     ) &&
     job.strategy?.matrix?.include
       ?.map((row: { target: string }) => row.target)

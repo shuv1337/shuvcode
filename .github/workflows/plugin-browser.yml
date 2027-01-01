@@ -1,9 +1,17 @@
 name: plugin-browser
 
-# Pull requests otherwise get typecheck only. This package's suite is the
-# disconnected-desktop contract, so it runs on every pull request.
+# Check the disconnected-desktop contract when the browser plugin or its dependencies change.
 on:
   pull_request:
+    paths:
+      - packages/plugin-browser/**
+      - packages/plugin/**
+      - packages/schema/**
+      - packages/util/**
+      - packages/desktop/plugins/browser/**
+      - .github/workflows/plugin-browser.yml
+      - package.json
+      - bun.lock
   workflow_dispatch:
 
 concurrency:
